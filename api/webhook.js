@@ -15,7 +15,8 @@
 import crypto from "node:crypto";
 import parser from "../lib/parser.cjs";
 
-const SIGNATURE_PREFIX = "फ़्रॉम";
+const SIGNATURE_WORD = "फ़्रॉम";
+const SIGNATURE_PREFIX = SIGNATURE_WORD + "："; // 全形冒號
 const DEFAULT_SIGNATURE =
   "🌈彩虹巨星阿仁的經紀人🌈\n🐬鄭阿仁男神粉絲後援會🐬";
 const USAGE =
@@ -306,14 +307,20 @@ function normalizeSignature(text) {
   return lines.join("\n");
 }
 
-// 輸出時署名第一行加天城文 फ़्रॉम（如 फ़्रॉम🌈鄭阿仁）；
+// 輸出時署名第一行加天城文 फ़्रॉम：全形冒號（如 फ़्रॉम：彩虹🌈鄭阿仁）；
 // 預設與自訂署名都套用，但不改儲存的原文。保留第一行開頭空格，
-// फ़्रॉम 放在空格之後；已以 फ़्रॉम 開頭不重複加；空署名維持空。
+// 前綴放在空格之後；已以 फ़्रॉम：開頭不重複加；
+// 已以 फ़्रॉम（無冒號或半形冒號）開頭只補／換成全形冒號；空署名維持空。
 function formatSignature(signature) {
   const s = String(signature || "");
   if (!s) return s;
   const m = s.match(/^([ \t]*)([^\n]*)([\s\S]*)$/);
-  if (!m || m[2].startsWith(SIGNATURE_PREFIX)) return s;
+  if (!m) return s;
+  if (m[2].startsWith(SIGNATURE_PREFIX)) return s;
+  if (m[2].startsWith(SIGNATURE_WORD)) {
+    const rest = m[2].slice(SIGNATURE_WORD.length).replace(/^:/, "");
+    return m[1] + SIGNATURE_PREFIX + rest + m[3];
+  }
   return m[1] + SIGNATURE_PREFIX + m[2] + m[3];
 }
 
