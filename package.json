@@ -1,1 +1,13 @@
-{"description":"LINE 機器人：Pokémon GO 報怪解析 webhook","engines":{"node":">=18"},"name":"pokemon-spawn-parser-line-bot","private":true,"scripts":{"test":"node test/webhook.test.js"},"version":"1.0.0"}
+{
+  "description": "LINE 機器人：Pokémon GO 報怪解析 webhook",
+  "engines": {
+    "node": ">=18"
+  },
+  "name": "pokemon-spawn-parser-line-bot",
+  "private": true,
+  "scripts": {
+    "test": "node test/webhook.test.mjs"
+  },
+  "version": "1.0.0",
+  "type": "module"
+}
