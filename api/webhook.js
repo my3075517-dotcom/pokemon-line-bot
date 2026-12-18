@@ -226,18 +226,74 @@ function normalizeSignature(text) {
   return lines.join("\n");
 }
 
-async function readRawBody(req) {
-  if (Buffer.isBuffer(req.body)) return req.body;
-  if (typeof req.body === "string") return Buffer.from(req.body, "utf8");
-  if (req.body && typeof req.body === "object") {
-    // 本機測試或已解析的 body；正式環境 bodyParser 已關閉，不會走到這裡
-    return Buffer.from(JSON.stringify(req.body), "utf8");
+// Vercel Node functions 不吃 Next.js 的 bodyParser:false，req.body 常已被
+// 解析成 object；重新 JSON.stringify 與 LINE 原始 bytes 可能不同
+// （emoji/中文被 \uXXXX 跳脫、<>& 跳脫、空白、斜線跳脫），簽名就對不上 → 401。
+// 對策：能讀原始 stream 就讀；body 已解析時，逐一試多種序列化候選，
+// 任一 HMAC 相符即通過（仍需知道 channel secret 才能偽造，安全性不變）。
+function escapeNonAsciiJson(s) {
+  return s.replace(/[\u0080-\uffff]/g, (ch) =>
+    "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0"));
+}
+function escapeHtmlJson(s) {
+  return s.replace(/</g, "\\u003c").replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026");
+}
+function jsonCandidates(obj) {
+  const base = JSON.stringify(obj);
+  const variants = [
+    ["stringify", base],
+    ["unicode-escaped", escapeNonAsciiJson(base)],
+    ["unicode+html-escaped", escapeHtmlJson(escapeNonAsciiJson(base))],
+    ["html-escaped", escapeHtmlJson(base)],
+    ["slash-escaped", base.replace(/\//g, "\\/")],
+    ["unicode+slash-escaped",
+      escapeNonAsciiJson(base).replace(/\//g, "\\/")],
+    // 部分序列化器在 : 與 , 後加空白
+    ["spaced", base.replace(/":/g, '": ').replace(/,"/g, ', "')],
+    ["unicode-escaped-spaced",
+      escapeNonAsciiJson(base).replace(/":/g, '": ').replace(/,"/g, ', "')],
+  ];
+  const seen = new Set();
+  const out = [];
+  for (const [name, s] of variants) {
+    for (const [suffix, str] of [["", s], ["+newline", s + "\n"]]) {
+      if (seen.has(str)) continue;
+      seen.add(str);
+      out.push({ name: name + suffix, buf: Buffer.from(str, "utf8") });
+    }
   }
+  return out;
+}
+
+async function readBodyCandidates(req) {
+  if (Buffer.isBuffer(req.body)) {
+    return { path: "buffer", candidates: [{ name: "buffer", buf: req.body }] };
+  }
+  if (typeof req.body === "string" && req.body) {
+    return {
+      path: "string",
+      candidates: [{ name: "string", buf: Buffer.from(req.body, "utf8") }],
+    };
+  }
+  if (req.body && typeof req.body === "object") {
+    return {
+      path: "parsed-object",
+      payload: req.body,
+      candidates: jsonCandidates(req.body),
+    };
+  }
+  // 無預解析 body：讀原始 stream（真正的 raw bytes）
   const chunks = [];
   for await (const chunk of req) {
     chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
   }
-  return Buffer.concat(chunks);
+  return { path: "stream", candidates: [{ name: "stream", buf: Buffer.concat(chunks) }] };
+}
+
+async function readRawBody(req) {
+  const { candidates } = await readBodyCandidates(req);
+  return candidates[0].buf;
 }
 
 // 是否需要座標反查：反查只用於多筆配對驗證與無地名時補地名。
@@ -687,18 +743,24 @@ async function handler(req, res) {
     return;
   }
 
-  const rawBody = await readRawBody(req);
+  const bodyInfo = await readBodyCandidates(req);
   const signature =
     req.headers && (req.headers["x-line-signature"] || req.headers["X-Line-Signature"]);
-  if (!verifySignature(rawBody, signature, secret)) {
+  const matched = bodyInfo.candidates.find((c) =>
+    verifySignature(c.buf, signature, secret));
+  console.log("[webhook] body path=" + bodyInfo.path,
+    "candidates=" + bodyInfo.candidates.length,
+    "matched=" + (matched ? matched.name : "none"),
+    "bytes=" + (bodyInfo.candidates[0] ? bodyInfo.candidates[0].buf.length : 0));
+  if (!matched) {
     res.statusCode = 401;
     res.end("invalid signature");
     return;
   }
 
-  let payload;
+  let payload = bodyInfo.payload;
   try {
-    payload = JSON.parse(rawBody.toString("utf8"));
+    if (!payload) payload = JSON.parse(matched.buf.toString("utf8"));
   } catch (e) {
     res.statusCode = 400;
     res.end("invalid json");
@@ -725,6 +787,8 @@ module.exports.config = { api: { bodyParser: false } };
 // 供本機測試
 module.exports._test = {
   verifySignature,
+  readBodyCandidates,
+  jsonCandidates,
   parseSpawnText,
   buildReplyMessages,
   buildMessageBatches,
