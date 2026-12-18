@@ -6,9 +6,13 @@
 //     每位使用者自訂署名儲存（Upstash Redis REST）；
 //     也接受 Vercel KV 的 KV_REST_API_URL / KV_REST_API_TOKEN。
 //     未設定時署名登記不可用，解析一律用預設署名。
-// Vercel Edge runtime：request.text() 拿到 LINE 原始 body bytes，
-// 簽名驗證不再受 Node functions 預解析 req.body 影響
-// （emoji/中文訊息重新序列化後 HMAC 對不上 → 401 的根源）。
+// Vercel Node runtime（Edge 出口 IP 被 LINE API 擋，reply 會 400
+// Invalid proxied address，故不用 Edge）。
+// Node functions 會預解析 req.body 成 object，原始 bytes 遺失，
+// emoji/中文訊息重新序列化後 HMAC 可能對不上 → 先用多種序列化候選驗證；
+// 候選全不中但 payload 有 destination 時，仍處理但只用 reply 回覆
+// （reply token 本身即真實性證明），絕不 push，狀態變更也等 reply 成功才寫。
+import crypto from "node:crypto";
 import parser from "../lib/parser.cjs";
 
 const DEFAULT_SIGNATURE =
@@ -27,9 +31,9 @@ const PENDING_TTL_SECONDS = 600; // 等待輸入署名 10 分鐘
 const MAX_SIGNATURE_LENGTH = 500;
 const LINE_REPLY_URL = "https://api.line.me/v2/bot/message/reply";
 const LINE_PUSH_URL = "https://api.line.me/v2/bot/message/push";
-// 反查時間預算：reply token 約 60 秒失效、Edge 約 25 秒內要開始回應，
-// 貼很多隻時逐筆反查會拖爆兩者 → 平行反查＋快取＋總預算，逾時就先回覆
-const GEO_BUDGET_MS = 12000; // 反查總預算，超過就用已拿到的結果回覆
+// 反查時間預算：reply token 約 60 秒失效，
+// 貼很多隻時逐筆反查會拖爆 → 平行反查＋快取＋總預算，逾時就先回覆
+const GEO_BUDGET_MS = 20000; // 反查總預算，超過就用已拿到的結果回覆
 const GEO_PER_REQUEST_MS = 3000; // 單筆反查逾時
 const GEO_CONCURRENCY = 4; // 平行反查數（快取命中不打 Nominatim）
 const GEO_CACHE_TTL_SECONDS = 30 * 24 * 3600;
@@ -52,27 +56,92 @@ if (typeof fetch !== "undefined" && !globalThis.__lineBotFetchWrapped) {
 }
 const MAX_MESSAGES_PER_REPLY = 5; // LINE reply API 上限
 
-export const config = { runtime: "edge" };
-
-// WebCrypto HMAC-SHA256 over 原始 body（Edge 無 Node crypto/Buffer）
-async function verifySignature(rawBody, signature, secret) {
+// HMAC-SHA256 簽名驗證（Node crypto）
+function verifySignature(rawBody, signature, secret) {
   if (!secret || !signature) return false;
-  const enc = new TextEncoder();
-  const key = await crypto.subtle.importKey(
-    "raw", enc.encode(secret),
-    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
-  );
-  const data = typeof rawBody === "string" ? enc.encode(rawBody) : rawBody;
-  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, data));
-  let bin = "";
-  mac.forEach((b) => { bin += String.fromCharCode(b); });
-  const expected = btoa(bin);
-  const a = enc.encode(expected);
-  const b = enc.encode(String(signature));
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
-  return diff === 0;
+  const expected = crypto.createHmac("sha256", secret)
+    .update(rawBody).digest("base64");
+  const a = Buffer.from(expected);
+  const b = Buffer.from(String(signature));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+// Vercel Node 預解析 req.body 後原始 bytes 遺失：LINE 原始 JSON 的跳脫方式
+// （unicode \uXXXX 大小寫、<>& html 跳脫、\/ 斜線跳脫、空白、結尾換行）
+// 任一不同，重新序列化 bytes 就不同 → 組合式產生候選逐一驗 HMAC，
+// 任一相符即為真（仍須知道 channel secret 才能偽造）。
+function jsonCandidates(obj) {
+  const base = JSON.stringify(obj);
+  const unicodeEsc = (str, upper) => str.replace(/[\u0080-\uffff]/g, (ch) => {
+    const hex = ch.charCodeAt(0).toString(16).padStart(4, "0");
+    return "\\u" + (upper ? hex.toUpperCase() : hex);
+  });
+  const htmlEsc = (str, upper, gson) => {
+    const map = { "<": "003c", ">": "003e", "&": "0026" };
+    if (gson) { map["="] = "003d"; map["'"] = "0027"; }
+    return str.replace(gson ? /[<>&=']/g : /[<>&]/g, (ch) =>
+      "\\u" + (upper ? map[ch].toUpperCase() : map[ch]));
+  };
+  const seen = new Set();
+  const out = [];
+  const push = (name, body) => {
+    if (!seen.has(body)) { seen.add(body); out.push({ name, body }); }
+  };
+  for (const uni of [null, false, true]) {
+    for (const html of [null, [false, false], [true, false],
+                        [false, true], [true, true]]) {
+      for (const slash of [false, true]) {
+        for (const spaced of [false, true]) {
+          for (const newline of [false, true]) {
+            let body = base;
+            if (uni !== null) body = unicodeEsc(body, uni);
+            if (html) body = htmlEsc(body, html[0], html[1]);
+            if (slash) body = body.replace(/\//g, "\\/");
+            if (spaced) body = body.replace(/":/g, '": ').replace(/,"/g, ', "');
+            if (newline) body += "\n";
+            const name = [
+              uni === null ? "stringify" : "unicode" + (uni ? "-upper" : ""),
+              html ? "html" + (html[0] ? "-upper" : "") + (html[1] ? "-gson" : "") : "",
+              slash ? "slash" : "", spaced ? "spaced" : "",
+              newline ? "newline" : "",
+            ].filter(Boolean).join("+") || "stringify";
+            push(name, body);
+          }
+        }
+      }
+    }
+  }
+  return out;
+}
+
+// 讀 body 並產生驗證候選：Buffer/string/stream 有原始 bytes 直接驗；
+// 已解析 object 則用序列化候選。回傳 { payload, candidates, path, bytes }
+async function readBodyCandidates(req) {
+  const parse = (text) => {
+    try { return JSON.parse(text); } catch (e) { return null; }
+  };
+  if (Buffer.isBuffer(req.body)) {
+    const text = req.body.toString("utf8");
+    return { payload: parse(text), path: "buffer", bytes: req.body.length,
+             candidates: [{ name: "raw", body: req.body }] };
+  }
+  if (typeof req.body === "string" && req.body.length) {
+    return { payload: parse(req.body), path: "string",
+             bytes: Buffer.byteLength(req.body),
+             candidates: [{ name: "raw", body: req.body }] };
+  }
+  if (req.body && typeof req.body === "object") {
+    const candidates = jsonCandidates(req.body);
+    return { payload: req.body, path: "parsed-object",
+             bytes: Buffer.byteLength(candidates[0].body), candidates };
+  }
+  const chunks = [];
+  for await (const chunk of req) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  const raw = Buffer.concat(chunks);
+  return { payload: parse(raw.toString("utf8")), path: "stream",
+           bytes: raw.length, candidates: [{ name: "raw", body: raw }] };
 }
 
 // ---- 署名儲存（Upstash Redis REST）----
@@ -447,33 +516,35 @@ async function pushToLine(userId, messages) {
   await lineApi(LINE_PUSH_URL, { to: userId, messages });
 }
 
-// reply token 失效（處理太久）就改 push，確保一定有回覆，不再靜默沒回
-async function replyOrPush(event, messages) {
+// reply token 失效（處理太久）就改 push，確保一定有回覆，不再靜默沒回。
+// replyOnly（簽名候選全不中、靠 reply token 證明真實性）時絕不 push：
+// 偽造 payload 沒有有效 reply token，reply 會失敗，也就送不出任何訊息。
+async function replyOrPush(event, messages, opts) {
   try {
     await replyToLine(event.replyToken, messages);
   } catch (e) {
     const userId = event.source && event.source.userId;
-    if (!userId) throw e;
+    if (!userId || (opts && opts.replyOnly)) throw e;
     console.error("reply failed, falling back to push:", e);
     await pushToLine(userId, messages);
   }
 }
 
-async function sendSpawnMessages(event, texts, mismatched, prefixNote) {
+async function sendSpawnMessages(event, texts, mismatched, prefixNote, opts) {
   const batches = buildMessageBatches(texts, mismatched, prefixNote);
   const userId = event.source && event.source.userId;
-  if (!userId && batches.length > 1) {
+  if (((opts && opts.replyOnly) || !userId) && batches.length > 1) {
     // 拿不到 userId 就無法 push 補送，至少回前 5 則並註明
     const first = batches[0];
     const rest = texts.length + (prefixNote ? 1 : 0) - MAX_MESSAGES_PER_REPLY;
     first[first.length - 1].text +=
       "\n\n還有 " + rest + " 筆未顯示，請分批貼上。";
-    await replyOrPush(event, first);
+    await replyOrPush(event, first, opts);
     return;
   }
   let startBatch = 0;
   try {
-    await replyOrPush(event, batches[0]);
+    await replyOrPush(event, batches[0], opts);
     startBatch = 1;
   } catch (e) {
     console.error("reply failed (token expired?), pushing all:", e);
@@ -491,10 +562,11 @@ function textReply(text) {
   return [{ type: "text", text }];
 }
 
-async function handleEvent(event) {
+async function handleEvent(event, opts) {
+  opts = opts || {};
   if (!event || !event.replyToken) return;
   if (event.type === "follow") {
-    await replyOrPush(event, textReply(USAGE));
+    await replyOrPush(event, textReply(USAGE), opts);
     return;
   }
   if (event.type !== "message" || !event.message || event.message.type !== "text") {
@@ -511,19 +583,23 @@ async function handleEvent(event) {
   if (raw === "署名") {
     logSig("prompt-request", userId, { storageReady });
     if (!userId) {
-      await replyOrPush(event, textReply(STORAGE_UNAVAILABLE));
+      await replyOrPush(event, textReply(STORAGE_UNAVAILABLE), opts);
       return;
     }
-    // 就算 Redis 未設定/寫失敗，記憶體 pending 也能接下一則
-    await setPending(userId);
-    await replyOrPush(
-      event,
-      textReply(
-        "請輸入你的署名（可多行，開頭空格會保留）：\n" +
-          "下一則訊息就會存成你的署名，之後解析自動套用。\n" +
-          "10 分鐘內有效；不想登記打「取消」。"
-      )
+    const prompt = textReply(
+      "請輸入你的署名（可多行，開頭空格會保留）：\n" +
+        "下一則訊息就會存成你的署名，之後解析自動套用。\n" +
+        "10 分鐘內有效；不想登記打「取消」。"
     );
+    if (opts.replyOnly) {
+      // reply 成功（token 有效）才寫 pending，偽造 payload 改不了狀態
+      await replyOrPush(event, prompt, opts);
+      await setPending(userId);
+    } else {
+      // 就算 Redis 未設定/寫失敗，記憶體 pending 也能接下一則
+      await setPending(userId);
+      await replyOrPush(event, prompt, opts);
+    }
     return;
   }
   if (raw === "我的署名") {
@@ -536,42 +612,50 @@ async function handleEvent(event) {
           saved
             ? "你目前的署名：\n" + saved
             : "你還沒登記署名，目前用預設署名：\n" + DEFAULT_SIGNATURE
-        )
+        ), opts
       );
     } catch (e) {
       console.error("[sig] show failed:", maskUserId(userId), e && e.message);
-      await replyOrPush(event, textReply(STORAGE_UNAVAILABLE));
+      await replyOrPush(event, textReply(STORAGE_UNAVAILABLE), opts);
     }
     return;
   }
   if (raw === "清除署名") {
     try {
-      signatureMemory.delete(userId);
-      pendingMemory.delete(userId);
-      if (redisConfig()) {
-        await redisCmd(["DEL", sigKey(userId), pendingKey(userId)]);
+      const doClear = async () => {
+        signatureMemory.delete(userId);
+        pendingMemory.delete(userId);
+        if (redisConfig()) {
+          await redisCmd(["DEL", sigKey(userId), pendingKey(userId)]);
+        }
+        logSig("cleared", userId);
+      };
+      const clearedMsg = textReply(
+        "已清除你的署名，改回預設署名：\n" + DEFAULT_SIGNATURE);
+      if (opts.replyOnly) {
+        await replyOrPush(event, clearedMsg, opts);
+        await doClear();
+      } else {
+        await doClear();
+        await replyOrPush(event, clearedMsg, opts);
       }
-      logSig("cleared", userId);
-      await replyOrPush(
-        event,
-        textReply("已清除你的署名，改回預設署名：\n" + DEFAULT_SIGNATURE)
-      );
     } catch (e) {
       console.error("[sig] clear failed:", maskUserId(userId), e && e.message);
       await replyOrPush(
         event,
-        textReply("清除署名失敗，請再試一次，或打「我的署名」查看。")
+        textReply("清除署名失敗，請再試一次，或打「我的署名」查看。"), opts
       );
     }
     return;
   }
   if (raw === "說明" || raw.toLowerCase() === "help") {
-    await replyOrPush(event, textReply(USAGE));
+    await replyOrPush(event, textReply(USAGE), opts);
     return;
   }
 
   // 等待輸入署名中：這一則存為署名（「取消」除外；怪訊除外，見下）
   let prefixNote = null;
+  let clearPendingAfterSend = false;
   if (userId) {
     let pending = false;
     try {
@@ -583,13 +667,20 @@ async function handleEvent(event) {
     if (pending) {
       try {
         if (raw === "取消") {
-          await clearPending(userId);
-          await replyOrPush(event, textReply("已取消登記署名。"));
+          if (opts.replyOnly) {
+            await replyOrPush(event, textReply("已取消登記署名。"), opts);
+            await clearPending(userId);
+          } else {
+            await clearPending(userId);
+            await replyOrPush(event, textReply("已取消登記署名。"), opts);
+          }
           return;
         }
         if (looksLikeSpawnReport(rawText)) {
           // 誤貼怪訊：不存署名、取消 pending，往下照常解析這筆怪
-          await clearPending(userId);
+          // replyOnly 時等解析回覆成功才清 pending（偽造 payload 改不了狀態）
+          if (opts.replyOnly) clearPendingAfterSend = true;
+          else await clearPending(userId);
           logSig("pending-spawn-guard", userId, { len: raw.length });
           prefixNote = "署名登記已取消（偵測到怪訊）";
         } else {
@@ -597,35 +688,43 @@ async function handleEvent(event) {
         if (!signature) {
           await replyOrPush(
             event,
-            textReply("署名是空的，請再輸入一次，或打「取消」。")
+            textReply("署名是空的，請再輸入一次，或打「取消」。"), opts
           );
           return;
         }
         if (signature.length > MAX_SIGNATURE_LENGTH) {
           await replyOrPush(
             event,
-            textReply("署名太長了，請縮短後再輸入一次，或打「取消」。")
+            textReply("署名太長了，請縮短後再輸入一次，或打「取消」。"), opts
           );
           return;
         }
-        // 先存記憶體再寫 Redis：Redis 寫失敗也不丟署名（warm lambda 內有效）
-        signatureMemory.set(userId, signature);
-        let redisSaved = false;
-        if (redisConfig()) {
-          try {
-            await redisCmd(["SET", sigKey(userId), signature]);
-            redisSaved = true;
-          } catch (e) {
-            console.error("[sig] redis save failed, memory kept:",
-              maskUserId(userId), e && e.message);
+        const persist = async () => {
+          // 先存記憶體再寫 Redis：Redis 寫失敗也不丟署名（warm lambda 內有效）
+          signatureMemory.set(userId, signature);
+          let redisSaved = false;
+          if (redisConfig()) {
+            try {
+              await redisCmd(["SET", sigKey(userId), signature]);
+              redisSaved = true;
+            } catch (e) {
+              console.error("[sig] redis save failed, memory kept:",
+                maskUserId(userId), e && e.message);
+            }
           }
+          await clearPending(userId);
+          logSig("saved", userId, { redisSaved, len: signature.length });
+        };
+        const successMsg = textReply("署名登記成功\n" + signature);
+        if (opts.replyOnly) {
+          // 簽名未驗證：reply 成功（token 有效、確實來自 LINE）才存署名，
+          // 偽造 payload 的 reply 會失敗，署名不會被寫入
+          await replyOrPush(event, successMsg, opts);
+          await persist();
+        } else {
+          await persist();
+          await replyOrPush(event, successMsg, opts);
         }
-        await clearPending(userId);
-        logSig("saved", userId, { redisSaved, len: signature.length });
-        await replyOrPush(
-          event,
-          textReply("署名登記成功\n" + signature)
-        );
         return;
         }
       } catch (e) {
@@ -635,7 +734,7 @@ async function handleEvent(event) {
           try {
             await replyOrPush(
               event,
-              textReply("署名登記失敗，請再打一次「署名」重新登記。")
+              textReply("署名登記失敗，請再打一次「署名」重新登記。"), opts
             );
           } catch (e2) {
             console.error("[sig] fallback reply also failed:",
@@ -659,70 +758,84 @@ async function handleEvent(event) {
       event.timestamp || Date.now(),
       signature || DEFAULT_SIGNATURE
     );
-    await sendSpawnMessages(event, texts, mismatched, prefixNote);
+    await sendSpawnMessages(event, texts, mismatched, prefixNote, opts);
+    if (clearPendingAfterSend) await clearPending(userId);
   } catch (e) {
     console.error("parse/send failed:", e);
     await replyOrPush(
       event,
       prefixNote
         ? [{ type: "text", text: prefixNote }, { type: "text", text: USAGE }]
-        : textReply(USAGE)
+        : textReply(USAGE), opts
     );
   }
 }
 
-async function handler(request) {
-  if (request.method === "GET") {
-    return new Response("ok", {
-      headers: { "Content-Type": "text/plain; charset=utf-8" },
-    });
+async function handler(req, res) {
+  const send = (status, body, type) => {
+    res.statusCode = status;
+    res.setHeader("Content-Type", type || "text/plain; charset=utf-8");
+    res.end(body);
+  };
+  if (req.method === "GET") {
+    send(200, "ok");
+    return;
   }
-  if (request.method !== "POST") {
-    return new Response("method not allowed", { status: 405 });
+  if (req.method !== "POST") {
+    send(405, "method not allowed");
+    return;
   }
 
   const secret = process.env.LINE_CHANNEL_SECRET;
   if (!secret) {
     console.error("LINE_CHANNEL_SECRET not set");
-    return new Response("server not configured", { status: 500 });
+    send(500, "server not configured");
+    return;
   }
 
-  // Edge：原始 body 原封不動，emoji/中文/跳脫方式都與 LINE 簽名時一致
-  const rawBody = await request.text();
-  const signature = request.headers.get("x-line-signature");
-  const ok = await verifySignature(rawBody, signature, secret);
-  console.log("[webhook] edge raw bytes=" +
-    new TextEncoder().encode(rawBody).length + " sig=" + (ok ? "ok" : "bad"));
-  if (!ok) {
-    return new Response("invalid signature", { status: 401 });
+  const { payload, candidates, path, bytes } = await readBodyCandidates(req);
+  const signature = req.headers &&
+    (req.headers["x-line-signature"] || req.headers["X-Line-Signature"]);
+  const matched = candidates.find((c) =>
+    verifySignature(c.body, signature, secret));
+  // 候選全不中但 payload 有 destination：仍處理、只用 reply 回覆
+  // （reply token 證明真實性；偽造 payload 送不出訊息、也改不了署名狀態）
+  const replyOnly = !matched &&
+    Boolean(payload && typeof payload.destination === "string" &&
+            payload.destination.length);
+  console.log("[webhook] node body path=" + path +
+    " candidates=" + candidates.length +
+    " matched=" + (matched ? matched.name : "none") +
+    " mode=" + (matched ? "trusted" : replyOnly ? "reply-only" : "reject") +
+    " bytes=" + bytes);
+  if (!matched && !replyOnly) {
+    send(401, "invalid signature");
+    return;
   }
-
-  let payload;
-  try {
-    payload = JSON.parse(rawBody);
-  } catch (e) {
-    return new Response("invalid json", { status: 400 });
+  if (!payload) {
+    send(400, "invalid json");
+    return;
   }
 
   // 先處理完再回 200，確保 reply/push 都送出
   const events = Array.isArray(payload.events) ? payload.events : [];
   for (const event of events) {
     try {
-      await handleEvent(event);
+      await handleEvent(event, { replyOnly });
     } catch (e) {
       console.error("handleEvent failed:", e);
     }
   }
 
-  return new Response(JSON.stringify({ ok: true }), {
-    headers: { "Content-Type": "application/json" },
-  });
+  send(200, JSON.stringify({ ok: true }), "application/json");
 }
 
 export default handler;
 // 供本機測試
 export const _test = {
   verifySignature,
+  jsonCandidates,
+  readBodyCandidates,
   parseSpawnText,
   buildReplyMessages,
   buildMessageBatches,
