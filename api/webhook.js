@@ -344,7 +344,17 @@ function needsGeocode(spawns, coords) {
   const structural =
     coords.length === spawns.length &&
     coords.every((co, i) => co.block === i);
-  if (structural && spawns.every(hasDisplayPlace)) return false;
+  if (structural && spawns.every(hasDisplayPlace)) {
+    // 結構配對免反查（多隻快速回覆），但座標明顯不在原文國家附近時
+    // 仍要反查核對，避免國家矛盾的座標被硬配（與網頁版一致不硬配）；
+    // 大國/海外領地距離較遠，門檻放寬，超過只是多打一次反查、不影響正確性
+    const suspicious = spawns.some((sp, i) => {
+      const c =
+        sp.countryCode && parser.countryCentroid[sp.countryCode];
+      return c && parser.distKm(coords[i].lat, coords[i].lon, c[0], c[1]) > 3000;
+    });
+    if (!suspicious) return false;
+  }
   return true;
 }
 
