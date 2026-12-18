@@ -517,8 +517,10 @@ async function pushToLine(userId, messages) {
 }
 
 // reply token 失效（處理太久）就改 push，確保一定有回覆，不再靜默沒回。
-// replyOnly（簽名候選全不中、靠 reply token 證明真實性）時絕不 push：
-// 偽造 payload 沒有有效 reply token，reply 會失敗，也就送不出任何訊息。
+// replyOnly（簽名候選全不中、靠 reply token 證明真實性）時，單批訊息
+// 不以 push 代替 reply：偽造 payload 沒有有效 reply token，reply 會失敗，
+// 也就送不出任何訊息。多批報怪則在第一批 reply 成功後才 push 其餘批次
+// （見 sendSpawnMessages），同樣以 reply 成功證明事件真實性。
 async function replyOrPush(event, messages, opts) {
   try {
     await replyToLine(event.replyToken, messages);
@@ -533,13 +535,34 @@ async function replyOrPush(event, messages, opts) {
 async function sendSpawnMessages(event, texts, mismatched, prefixNote, opts) {
   const batches = buildMessageBatches(texts, mismatched, prefixNote);
   const userId = event.source && event.source.userId;
-  if (((opts && opts.replyOnly) || !userId) && batches.length > 1) {
+  if (!userId && batches.length > 1) {
     // 拿不到 userId 就無法 push 補送，至少回前 5 則並註明
     const first = batches[0];
     const rest = texts.length + (prefixNote ? 1 : 0) - MAX_MESSAGES_PER_REPLY;
     first[first.length - 1].text +=
       "\n\n還有 " + rest + " 筆未顯示，請分批貼上。";
     await replyOrPush(event, first, opts);
+    return;
+  }
+  if (opts && opts.replyOnly) {
+    // 簽名候選全不中：先用 reply 送第一批，reply 成功證明 reply token
+    // 有效（事件真實），才 push 其餘批次，超過 5 隻也全部送出。
+    // reply 失敗（偽造／token 無效）直接拋出，絕不 push。
+    await replyToLine(event.replyToken, batches[0]);
+    for (let i = 1; i < batches.length; i++) {
+      try {
+        await pushToLine(userId, batches[i]);
+      } catch (e) {
+        // reply token 已用掉、無法再回覆註明，只能記錄未送出筆數
+        const undisplayed = batches.slice(i)
+          .reduce((sum, batch) => sum + batch.length, 0);
+        console.error(
+          "reply-only push batch " + i + " failed, " +
+          undisplayed + " message(s) undisplayed:", e
+        );
+        break;
+      }
+    }
     return;
   }
   let startBatch = 0;
