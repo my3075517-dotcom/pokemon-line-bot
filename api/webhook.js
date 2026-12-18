@@ -15,6 +15,7 @@
 import crypto from "node:crypto";
 import parser from "../lib/parser.cjs";
 
+const SIGNATURE_PREFIX = "फ़्रॉम";
 const DEFAULT_SIGNATURE =
   "🌈彩虹巨星阿仁的經紀人🌈\n🐬鄭阿仁男神粉絲後援會🐬";
 const USAGE =
@@ -26,7 +27,8 @@ const USAGE =
   "・打「清除署名」改回預設署名\n" +
   "・打「說明」看這個說明";
 const STORAGE_UNAVAILABLE =
-  "署名登記暫時無法使用，先用預設署名解析。\n預設署名：\n" + DEFAULT_SIGNATURE;
+  "署名登記暫時無法使用，先用預設署名解析。\n預設署名：\n" +
+  formatSignature(DEFAULT_SIGNATURE);
 const PENDING_TTL_SECONDS = 600; // 等待輸入署名 10 分鐘
 const MAX_SIGNATURE_LENGTH = 500;
 const LINE_REPLY_URL = "https://api.line.me/v2/bot/message/reply";
@@ -304,6 +306,17 @@ function normalizeSignature(text) {
   return lines.join("\n");
 }
 
+// 輸出時署名第一行加天城文 फ़्रॉम（如 फ़्रॉम🌈鄭阿仁）；
+// 預設與自訂署名都套用，但不改儲存的原文。保留第一行開頭空格，
+// फ़्रॉम 放在空格之後；已以 फ़्रॉम 開頭不重複加；空署名維持空。
+function formatSignature(signature) {
+  const s = String(signature || "");
+  if (!s) return s;
+  const m = s.match(/^([ \t]*)([^\n]*)([\s\S]*)$/);
+  if (!m || m[2].startsWith(SIGNATURE_PREFIX)) return s;
+  return m[1] + SIGNATURE_PREFIX + m[2] + m[3];
+}
+
 // 是否需要座標反查：反查只用於多筆配對驗證與無地名時補地名。
 // 每隻怪自己區塊裡剛好一組座標、且原文都有地名時，配對是結構性的、
 // 顯示地名照原文、時區用座標本地 tz-lookup 算 → 完全不用反查（貼很多隻最常見）。
@@ -448,7 +461,7 @@ async function parseSpawnText(raw, now, signature, opts) {
   const mismatched = parser.assignCoords(spawns, coords) || [];
   spawns.forEach((s) => parser.reconcileSpawnGeo(s));
   const texts = spawns.map((s) =>
-    parser.formatSpawn(s, signature || DEFAULT_SIGNATURE)
+    parser.formatSpawn(s, formatSignature(signature || DEFAULT_SIGNATURE))
   );
   return { texts, mismatched };
 }
@@ -633,8 +646,9 @@ async function handleEvent(event, opts) {
         event,
         textReply(
           saved
-            ? "你目前的署名：\n" + saved
-            : "你還沒登記署名，目前用預設署名：\n" + DEFAULT_SIGNATURE
+            ? "你目前的署名：\n" + formatSignature(saved)
+            : "你還沒登記署名，目前用預設署名：\n" +
+              formatSignature(DEFAULT_SIGNATURE)
         ), opts
       );
     } catch (e) {
@@ -654,7 +668,7 @@ async function handleEvent(event, opts) {
         logSig("cleared", userId);
       };
       const clearedMsg = textReply(
-        "已清除你的署名，改回預設署名：\n" + DEFAULT_SIGNATURE);
+        "已清除你的署名，改回預設署名：\n" + formatSignature(DEFAULT_SIGNATURE));
       if (opts.replyOnly) {
         await replyOrPush(event, clearedMsg, opts);
         await doClear();
@@ -738,7 +752,8 @@ async function handleEvent(event, opts) {
           await clearPending(userId);
           logSig("saved", userId, { redisSaved, len: signature.length });
         };
-        const successMsg = textReply("署名登記成功\n" + signature);
+        const successMsg = textReply(
+          "署名登記成功\n" + formatSignature(signature));
         if (opts.replyOnly) {
           // 簽名未驗證：reply 成功（token 有效、確實來自 LINE）才存署名，
           // 偽造 payload 的 reply 會失敗，署名不會被寫入
@@ -870,6 +885,7 @@ export const _test = {
   signatureMemory,
   handleEvent,
   normalizeSignature,
+  formatSignature,
   looksLikeSpawnReport,
   redisConfig,
   DEFAULT_SIGNATURE,
