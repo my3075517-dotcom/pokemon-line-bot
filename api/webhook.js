@@ -2,6 +2,10 @@
 // 環境變數（在 Vercel 設定，勿寫進程式碼）：
 //   LINE_CHANNEL_SECRET        Messaging API channel secret（驗證簽名）
 //   LINE_CHANNEL_ACCESS_TOKEN  Messaging API channel access token（回覆訊息）
+//   UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN
+//     每位使用者自訂署名儲存（Upstash Redis REST）；
+//     也接受 Vercel KV 的 KV_REST_API_URL / KV_REST_API_TOKEN。
+//     未設定時署名登記不可用，解析一律用預設署名。
 "use strict";
 
 const crypto = require("crypto");
@@ -11,7 +15,16 @@ const DEFAULT_SIGNATURE =
   "🌈彩虹巨星阿仁的經紀人🌈\n🐬鄭阿仁男神粉絲後援會🐬";
 const USAGE =
   "把報怪文字貼給我，我會解析成可複製的格式回你。\n" +
-  "支援 Discord 報怪、:flag_xx: 格式、暴力攻格式，可一次貼多隻。";
+  "支援 Discord 報怪、:flag_xx: 格式、暴力攻格式，可一次貼多隻。\n\n" +
+  "署名指令：\n" +
+  "・打「署名」登記自己的署名（下一則訊息就是署名，可多行）\n" +
+  "・打「我的署名」查看目前署名\n" +
+  "・打「清除署名」改回預設署名\n" +
+  "・打「說明」看這個說明";
+const STORAGE_UNAVAILABLE =
+  "署名登記暫時無法使用，先用預設署名解析。\n預設署名：\n" + DEFAULT_SIGNATURE;
+const PENDING_TTL_SECONDS = 600; // 等待輸入署名 10 分鐘
+const MAX_SIGNATURE_LENGTH = 500;
 const LINE_REPLY_URL = "https://api.line.me/v2/bot/message/reply";
 
 // Nominatim 使用政策要求可識別的 User-Agent；解析核心的 fetch 沒帶，這裡補上
@@ -45,6 +58,60 @@ function verifySignature(rawBody, signature, secret) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+// ---- 署名儲存（Upstash Redis REST）----
+function redisConfig() {
+  const url =
+    process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL;
+  const token =
+    process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN;
+  if (!url || !token) return null;
+  return { url: String(url).replace(/\/+$/, ""), token };
+}
+
+async function redisCmd(args) {
+  const cfg = redisConfig();
+  if (!cfg) throw new Error("redis storage not configured");
+  const res = await fetch(cfg.url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + cfg.token,
+    },
+    body: JSON.stringify(args),
+  });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => "");
+    throw new Error("redis REST " + res.status + ": " + detail);
+  }
+  const data = await res.json();
+  return data ? data.result : null;
+}
+
+const sigKey = (userId) => "sig:" + userId;
+const pendingKey = (userId) => "pending:" + userId;
+
+async function getSavedSignature(userId) {
+  if (!userId || !redisConfig()) return null;
+  try {
+    const value = await redisCmd(["GET", sigKey(userId)]);
+    return value ? String(value) : null;
+  } catch (e) {
+    console.error("get signature failed:", e);
+    return null;
+  }
+}
+
+// 保留每行開頭空格（對齊用）；去掉頭尾空行與行尾空白
+function normalizeSignature(text) {
+  const lines = String(text || "")
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) => line.replace(/[ \t]+$/, ""));
+  while (lines.length && lines[0].trim() === "") lines.shift();
+  while (lines.length && lines[lines.length - 1].trim() === "") lines.pop();
+  return lines.join("\n");
+}
+
 async function readRawBody(req) {
   if (Buffer.isBuffer(req.body)) return req.body;
   if (typeof req.body === "string") return Buffer.from(req.body, "utf8");
@@ -61,7 +128,7 @@ async function readRawBody(req) {
 
 // 與網頁解析器 doParse 相同流程：解析 → 座標反查（只配對/驗證國旗時區）
 // → assignCoords（對不上不硬配）→ reconcileSpawnGeo → formatSpawn
-async function parseSpawnText(raw, now) {
+async function parseSpawnText(raw, now, signature) {
   const parsed = parser.parseAll(raw, now || Date.now());
   // 讀不到寶可夢名稱的段落（sp 為 null）不算報怪，避免閒聊也回一筆假解析
   const spawns = parsed.spawns.filter((s) => s.sp);
@@ -96,7 +163,9 @@ async function parseSpawnText(raw, now) {
 
   const mismatched = parser.assignCoords(spawns, coords) || [];
   spawns.forEach((s) => parser.reconcileSpawnGeo(s));
-  const texts = spawns.map((s) => parser.formatSpawn(s, DEFAULT_SIGNATURE));
+  const texts = spawns.map((s) =>
+    parser.formatSpawn(s, signature || DEFAULT_SIGNATURE)
+  );
   return { texts, mismatched };
 }
 
@@ -152,27 +221,130 @@ async function replyToLine(replyToken, messages) {
   }
 }
 
+function textReply(text) {
+  return [{ type: "text", text }];
+}
+
 async function handleEvent(event) {
   if (!event || !event.replyToken) return;
   if (event.type === "follow") {
-    await replyToLine(event.replyToken, [{ type: "text", text: USAGE }]);
+    await replyToLine(event.replyToken, textReply(USAGE));
     return;
   }
   if (event.type !== "message" || !event.message || event.message.type !== "text") {
     return;
   }
-  const raw = String(event.message.text || "").trim();
+  const rawText = String(event.message.text || "");
+  const raw = rawText.trim();
   if (!raw) return;
+  const userId = event.source && event.source.userId;
+  const storageReady = Boolean(userId && redisConfig());
+
+  // 署名指令（引導式登記：打「署名」→ 下一則訊息存為署名）
+  if (raw === "署名") {
+    if (!storageReady) {
+      await replyToLine(event.replyToken, textReply(STORAGE_UNAVAILABLE));
+      return;
+    }
+    await redisCmd([
+      "SET", pendingKey(userId), "1", "EX", String(PENDING_TTL_SECONDS),
+    ]);
+    await replyToLine(
+      event.replyToken,
+      textReply(
+        "請輸入你的署名（可多行，開頭空格會保留）：\n" +
+          "下一則訊息就會存成你的署名，之後解析自動套用。\n" +
+          "10 分鐘內有效；不想登記打「取消」。"
+      )
+    );
+    return;
+  }
+  if (raw === "我的署名") {
+    if (!storageReady) {
+      await replyToLine(event.replyToken, textReply(STORAGE_UNAVAILABLE));
+      return;
+    }
+    const saved = await getSavedSignature(userId);
+    await replyToLine(
+      event.replyToken,
+      textReply(
+        saved
+          ? "你目前的署名：\n" + saved
+          : "你還沒登記署名，目前用預設署名：\n" + DEFAULT_SIGNATURE
+      )
+    );
+    return;
+  }
+  if (raw === "清除署名") {
+    if (!storageReady) {
+      await replyToLine(event.replyToken, textReply(STORAGE_UNAVAILABLE));
+      return;
+    }
+    await redisCmd(["DEL", sigKey(userId), pendingKey(userId)]);
+    await replyToLine(
+      event.replyToken,
+      textReply("已清除你的署名，改回預設署名：\n" + DEFAULT_SIGNATURE)
+    );
+    return;
+  }
+  if (raw === "說明" || raw.toLowerCase() === "help") {
+    await replyToLine(event.replyToken, textReply(USAGE));
+    return;
+  }
+
+  // 等待輸入署名中：這一則存為署名（「取消」除外）
+  if (storageReady) {
+    let pending = null;
+    try {
+      pending = await redisCmd(["GET", pendingKey(userId)]);
+    } catch (e) {
+      console.error("get pending failed:", e);
+    }
+    if (pending) {
+      if (raw === "取消") {
+        await redisCmd(["DEL", pendingKey(userId)]);
+        await replyToLine(event.replyToken, textReply("已取消登記署名。"));
+        return;
+      }
+      const signature = normalizeSignature(rawText);
+      if (!signature) {
+        await replyToLine(
+          event.replyToken,
+          textReply("署名是空的，請再輸入一次，或打「取消」。")
+        );
+        return;
+      }
+      if (signature.length > MAX_SIGNATURE_LENGTH) {
+        await replyToLine(
+          event.replyToken,
+          textReply("署名太長了，請縮短後再輸入一次，或打「取消」。")
+        );
+        return;
+      }
+      await redisCmd(["SET", sigKey(userId), signature]);
+      await redisCmd(["DEL", pendingKey(userId)]);
+      await replyToLine(
+        event.replyToken,
+        textReply("署名登記好了，之後解析會用這個署名：\n" + signature)
+      );
+      return;
+    }
+  }
+
   let messages;
   try {
+    const signature = storageReady
+      ? await getSavedSignature(userId)
+      : null;
     const { texts, mismatched } = await parseSpawnText(
       raw,
-      event.timestamp || Date.now()
+      event.timestamp || Date.now(),
+      signature || DEFAULT_SIGNATURE
     );
     messages = buildReplyMessages(texts, mismatched);
   } catch (e) {
     console.error("parse failed:", e);
-    messages = [{ type: "text", text: USAGE }];
+    messages = textReply(USAGE);
   }
   await replyToLine(event.replyToken, messages);
 }
@@ -239,6 +411,9 @@ module.exports._test = {
   parseSpawnText,
   buildReplyMessages,
   handleEvent,
+  normalizeSignature,
+  redisConfig,
   DEFAULT_SIGNATURE,
   USAGE,
+  STORAGE_UNAVAILABLE,
 };
