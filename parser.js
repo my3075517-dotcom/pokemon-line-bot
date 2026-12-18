@@ -1,0 +1,2584 @@
+// Pokémon GO 報怪解析核心邏輯
+// 由公開解析器 bao-guai-jie-xi-qi-2.html 抽出（資料表 + parseAll/formatSpawn/geo/時區），
+// 介面（DOM）部分已移除。解析器改版後請重新抽出同步，勿手改此檔的資料表。
+"use strict";
+var SPECIES_DATA="Bulbasaur|妙蛙種子|ld;Ivysaur|妙蛙草|ld;Venusaur|妙蛙花|ld;Charmander|小火龍|j;Charmeleon|火恐龍|j;Charizard|噴火龍|jc;Squirtle|傑尼龜|k;Wartortle|卡咪龜|k;Blastoise|水箭龜|k;Caterpie|綠毛蟲|g;Metapod|鐵甲蛹|g;Butterfree|巴大蝶|gc;Weedle|獨角蟲|gd;Kakuna|鐵殼蛹|gd;Beedrill|大針蜂|gd;Pidgey|波波|ac;Pidgeotto|比比鳥|ac;Pidgeot|大比鳥|ac;Rattata|小拉達|a;Raticate|拉達|a;Spearow|烈雀|ac;Fearow|大嘴雀|ac;Ekans|阿柏蛇|d;Arbok|阿柏怪|d;Pikachu|皮卡丘|m;Raichu|雷丘|m;Sandshrew|穿山鼠|e;Sandslash|穿山王|e;Nidoran♀|尼多蘭|d;Nidorina|尼多娜|d;Nidoqueen|尼多后|de;Nidoran♂|尼多朗|d;Nidorino|尼多力諾|d;Nidoking|尼多王|de;Clefairy|皮皮|r;Clefable|皮可西|r;Vulpix|六尾|j;Ninetales|九尾|j;Jigglypuff|胖丁|ar;Wigglytuff|胖可丁|ar;Zubat|超音蝠|dc;Golbat|大嘴蝠|dc;Oddish|走路草|ld;Gloom|臭臭花|ld;Vileplume|霸王花|ld;Paras|派拉斯|gl;Parasect|派拉斯特|gl;Venonat|毛球|gd;Venomoth|摩魯蛾|gd;Diglett|地鼠|e;Dugtrio|三地鼠|e;Meowth|喵喵|a;Persian|貓老大|a;Psyduck|可達鴨|k;Golduck|哥達鴨|k;Mankey|猴怪|b;Primeape|火爆猴|b;Growlithe|卡蒂狗|j;Arcanine|風速狗|j;Poliwag|蚊香蝌蚪|k;Poliwhirl|蚊香君|k;Poliwrath|蚊香泳士|kb;Abra|凱西|n;Kadabra|勇基拉|n;Alakazam|胡地|n;Machop|腕力|b;Machoke|豪力|b;Machamp|怪力|b;Bellsprout|喇叭芽|ld;Weepinbell|口呆花|ld;Victreebel|大食花|ld;Tentacool|瑪瑙水母|kd;Tentacruel|毒刺水母|kd;Geodude|小拳石|fe;Graveler|隆隆石|fe;Golem|隆隆岩|fe;Ponyta|小火馬|j;Rapidash|烈焰馬|j;Slowpoke|呆呆獸|kn;Slowbro|呆殼獸|kn;Magnemite|小磁怪|mi;Magneton|三合一磁怪|mi;Farfetch’d|大蔥鴨|ac;Doduo|嘟嘟|ac;Dodrio|嘟嘟利|ac;Seel|小海獅|k;Dewgong|白海獅|ko;Grimer|臭泥|d;Muk|臭臭泥|d;Shellder|大舌貝|k;Cloyster|刺甲貝|ko;Gastly|鬼斯|hd;Haunter|鬼斯通|hd;Gengar|耿鬼|hd;Onix|大岩蛇|fe;Drowzee|催眠貘|n;Hypno|引夢貘人|n;Krabby|大鉗蟹|k;Kingler|巨鉗蟹|k;Voltorb|霹靂電球|m;Electrode|頑皮雷彈|m;Exeggcute|蛋蛋|ln;Exeggutor|椰蛋樹|ln;Cubone|卡拉卡拉|e;Marowak|嘎啦嘎啦|e;Hitmonlee|飛腿郎|b;Hitmonchan|快拳郎|b;Lickitung|大舌頭|a;Koffing|瓦斯彈|d;Weezing|雙彈瓦斯|d;Rhyhorn|獨角犀牛|ef;Rhydon|鑽角犀獸|ef;Chansey|吉利蛋|a;Tangela|蔓藤怪|l;Kangaskhan|袋獸|a;Horsea|墨海馬|k;Seadra|海刺龍|k;Goldeen|角金魚|k;Seaking|金魚王|k;Staryu|海星星|k;Starmie|寶石海星|kn;Mr. Mime|魔牆人偶|nr;Scyther|飛天螳螂|gc;Jynx|迷唇姐|on;Electabuzz|電擊獸|m;Magmar|鴨嘴火獸|j;Pinsir|凱羅斯|g;Tauros|肯泰羅|a;Magikarp|鯉魚王|k;Gyarados|暴鯉龍|kc;Lapras|拉普拉斯|ko;Ditto|百變怪|a;Eevee|伊布|a;Vaporeon|水伊布|k;Jolteon|雷伊布|m;Flareon|火伊布|j;Porygon|多邊獸|a;Omanyte|菊石獸|fk;Omastar|多刺菊石獸|fk;Kabuto|化石盔|fk;Kabutops|鐮刀盔|fk;Aerodactyl|化石翼龍|fc;Snorlax|卡比獸|a;Articuno|急凍鳥|oc;Zapdos|閃電鳥|mc;Moltres|火焰鳥|jc;Dratini|迷你龍|p;Dragonair|哈克龍|p;Dragonite|快龍|pc;Mewtwo|超夢|n;Mew|夢幻|n;Chikorita|菊草葉|l;Bayleef|月桂葉|l;Meganium|大竺葵|l;Cyndaquil|火球鼠|j;Quilava|火岩鼠|j;Typhlosion|火爆獸|j;Totodile|小鋸鱷|k;Croconaw|藍鱷|k;Feraligatr|大力鱷|k;Sentret|尾立|a;Furret|大尾立|a;Hoothoot|咕咕|ac;Noctowl|貓頭夜鷹|ac;Ledyba|芭瓢蟲|gc;Ledian|安瓢蟲|gc;Spinarak|圓絲蛛|gd;Ariados|阿利多斯|gd;Crobat|叉字蝠|dc;Chinchou|燈籠魚|km;Lanturn|電燈怪|km;Pichu|皮丘|m;Cleffa|皮寶寶|r;Igglybuff|寶寶丁|ar;Togepi|波克比|r;Togetic|波克基古|rc;Natu|天然雀|nc;Xatu|天然鳥|nc;Mareep|咩利羊|m;Flaaffy|茸茸羊|m;Ampharos|電龍|m;Bellossom|美麗花|l;Marill|瑪力露|kr;Azumarill|瑪力露麗|kr;Sudowoodo|樹才怪|f;Politoed|蚊香蛙皇|k;Hoppip|毽子草|lc;Skiploom|毽子花|lc;Jumpluff|毽子棉|lc;Aipom|長尾怪手|a;Sunkern|向日種子|l;Sunflora|向日花怪|l;Yanma|蜻蜻蜓|gc;Wooper|烏波|ke;Quagsire|沼王|ke;Espeon|太陽伊布|n;Umbreon|月亮伊布|q;Murkrow|黑暗鴉|qc;Slowking|呆呆王|kn;Misdreavus|夢妖|h;Unown|未知圖騰|n;Wobbuffet|果然翁|n;Girafarig|麒麟奇|an;Pineco|榛果球|g;Forretress|佛烈托斯|gi;Dunsparce|土龍弟弟|a;Gligar|天蠍|ec;Steelix|大鋼蛇|ie;Snubbull|布魯|r;Granbull|布魯皇|r;Qwilfish|千針魚|kd;Scizor|巨鉗螳螂|gi;Shuckle|壺壺|gf;Heracross|赫拉克羅斯|gb;Sneasel|狃拉|qo;Teddiursa|熊寶寶|a;Ursaring|圈圈熊|a;Slugma|熔岩蟲|j;Magcargo|熔岩蝸牛|jf;Swinub|小山豬|oe;Piloswine|長毛豬|oe;Corsola|太陽珊瑚|kf;Remoraid|鐵炮魚|k;Octillery|章魚桶|k;Delibird|信使鳥|oc;Mantine|巨翅飛魚|kc;Skarmory|盔甲鳥|ic;Houndour|戴魯比|qj;Houndoom|黑魯加|qj;Kingdra|刺龍王|kp;Phanpy|小小象|e;Donphan|頓甲|e;Porygon2|多邊獸Ⅱ|a;Stantler|驚角鹿|a;Smeargle|圖圖犬|a;Tyrogue|無畏小子|b;Hitmontop|戰舞郎|b;Smoochum|迷唇娃|on;Elekid|電擊怪|m;Magby|鴨嘴寶寶|j;Miltank|大奶罐|a;Blissey|幸福蛋|a;Raikou|雷公|m;Entei|炎帝|j;Suicune|水君|k;Larvitar|幼基拉斯|fe;Pupitar|沙基拉斯|fe;Tyranitar|班基拉斯|fq;Lugia|洛奇亞|nc;Ho-Oh|鳳王|jc;Celebi|時拉比|nl;Treecko|木守宮|l;Grovyle|森林蜥蜴|l;Sceptile|蜥蜴王|l;Torchic|火稚雞|j;Combusken|力壯雞|jb;Blaziken|火焰雞|jb;Mudkip|水躍魚|k;Marshtomp|沼躍魚|ke;Swampert|巨沼怪|ke;Poochyena|土狼犬|q;Mightyena|大狼犬|q;Zigzagoon|蛇紋熊|a;Linoone|直衝熊|a;Wurmple|刺尾蟲|g;Silcoon|甲殼繭|g;Beautifly|狩獵鳳蝶|gc;Cascoon|盾甲繭|g;Dustox|毒粉蛾|gd;Lotad|蓮葉童子|kl;Lombre|蓮帽小童|kl;Ludicolo|樂天河童|kl;Seedot|橡實果|l;Nuzleaf|長鼻葉|lq;Shiftry|狡猾天狗|lq;Taillow|傲骨燕|ac;Swellow|大王燕|ac;Wingull|長翅鷗|kc;Pelipper|大嘴鷗|kc;Ralts|拉魯拉絲|nr;Kirlia|奇魯莉安|nr;Gardevoir|沙奈朵|nr;Surskit|溜溜糖球|gk;Masquerain|雨翅蛾|gc;Shroomish|蘑蘑菇|l;Breloom|斗笠菇|lb;Slakoth|懶人獺|a;Vigoroth|過動猿|a;Slaking|請假王|a;Nincada|土居忍士|ge;Ninjask|鐵面忍者|gc;Shedinja|脫殼忍者|gh;Whismur|咕妞妞|a;Loudred|吼爆彈|a;Exploud|爆音怪|a;Makuhita|幕下力士|b;Hariyama|鐵掌力士|b;Azurill|露力麗|ar;Nosepass|朝北鼻|f;Skitty|向尾喵|a;Delcatty|優雅貓|a;Sableye|勾魂眼|qh;Mawile|大嘴娃|ir;Aron|可可多拉|if;Lairon|可多拉|if;Aggron|波士可多拉|if;Meditite|瑪沙那|bn;Medicham|恰雷姆|bn;Electrike|落雷獸|m;Manectric|雷電獸|m;Plusle|正電拍拍|m;Minun|負電拍拍|m;Volbeat|電螢蟲|g;Illumise|甜甜螢|g;Roselia|毒薔薇|ld;Gulpin|溶食獸|d;Swalot|吞食獸|d;Carvanha|利牙魚|kq;Sharpedo|巨牙鯊|kq;Wailmer|吼吼鯨|k;Wailord|吼鯨王|k;Numel|呆火駝|je;Camerupt|噴火駝|je;Torkoal|煤炭龜|j;Spoink|跳跳豬|n;Grumpig|噗噗豬|n;Spinda|晃晃斑|a;Trapinch|大顎蟻|e;Vibrava|超音波幼蟲|ep;Flygon|沙漠蜻蜓|ep;Cacnea|刺球仙人掌|l;Cacturne|夢歌仙人掌|lq;Swablu|青綿鳥|ac;Altaria|七夕青鳥|pc;Zangoose|貓鼬斬|a;Seviper|飯匙蛇|d;Lunatone|月石|fn;Solrock|太陽岩|fn;Barboach|泥泥鰍|ke;Whiscash|鯰魚王|ke;Corphish|龍蝦小兵|k;Crawdaunt|鐵螯龍蝦|kq;Baltoy|天秤偶|en;Claydol|念力土偶|en;Lileep|觸手百合|fl;Cradily|搖籃百合|fl;Anorith|太古羽蟲|fg;Armaldo|太古盔甲|fg;Feebas|醜醜魚|k;Milotic|美納斯|k;Castform|飄浮泡泡|a;Kecleon|變隱龍|a;Shuppet|怨影娃娃|h;Banette|詛咒娃娃|h;Duskull|夜巡靈|h;Dusclops|彷徨夜靈|h;Tropius|熱帶龍|lc;Chimecho|風鈴鈴|n;Absol|阿勃梭魯|q;Wynaut|小果然|n;Snorunt|雪童子|o;Glalie|冰鬼護|o;Spheal|海豹球|ok;Sealeo|海魔獅|ok;Walrein|帝牙海獅|ok;Clamperl|珍珠貝|k;Huntail|獵斑魚|k;Gorebyss|櫻花魚|k;Relicanth|古空棘魚|kf;Luvdisc|愛心魚|k;Bagon|寶貝龍|p;Shelgon|甲殼龍|p;Salamence|暴飛龍|pc;Beldum|鐵啞鈴|in;Metang|金屬怪|in;Metagross|巨金怪|in;Regirock|雷吉洛克|f;Regice|雷吉艾斯|o;Registeel|雷吉斯奇魯|i;Latias|拉帝亞斯|pn;Latios|拉帝歐斯|pn;Kyogre|蓋歐卡|k;Groudon|固拉多|e;Rayquaza|烈空坐|pc;Jirachi|基拉祈|in;Deoxys|代歐奇希斯|n;Turtwig|草苗龜|l;Grotle|樹林龜|l;Torterra|土台龜|le;Chimchar|小火焰猴|j;Monferno|猛火猴|jb;Infernape|烈焰猴|jb;Piplup|波加曼|k;Prinplup|波皇子|k;Empoleon|帝王拿波|ki;Starly|姆克兒|ac;Staravia|姆克鳥|ac;Staraptor|姆克鷹|ac;Bidoof|大牙狸|a;Bibarel|大尾狸|ak;Kricketot|圓法師|g;Kricketune|音箱蟀|g;Shinx|小貓怪|m;Luxio|勒克貓|m;Luxray|倫琴貓|m;Budew|含羞苞|ld;Roserade|羅絲雷朵|ld;Cranidos|頭蓋龍|f;Rampardos|戰槌龍|f;Shieldon|盾甲龍|fi;Bastiodon|護城龍|fi;Burmy|結草兒|g;Wormadam|結草貴婦|gl;Mothim|紳士蛾|gc;Combee|三蜜蜂|gc;Vespiquen|蜂女王|gc;Pachirisu|帕奇利茲|m;Buizel|泳圈鼬|k;Floatzel|浮潛鼬|k;Cherubi|櫻花寶|l;Cherrim|櫻花兒|l;Shellos|無殼海兔|k;Gastrodon|海兔獸|ke;Ambipom|雙尾怪手|a;Drifloon|飄飄球|hc;Drifblim|隨風球|hc;Buneary|捲捲耳|a;Lopunny|長耳兔|a;Mismagius|夢妖魔|h;Honchkrow|烏鴉頭頭|qc;Glameow|魅力喵|a;Purugly|東施喵|a;Chingling|鈴鐺響|n;Stunky|臭鼬噗|dq;Skuntank|坦克臭鼬|dq;Bronzor|銅鏡怪|in;Bronzong|青銅鐘|in;Bonsly|盆才怪|f;Mime Jr.|魔尼尼|nr;Happiny|小福蛋|a;Chatot|聒噪鳥|ac;Spiritomb|花岩怪|hq;Gible|圓陸鯊|pe;Gabite|尖牙陸鯊|pe;Garchomp|烈咬陸鯊|pe;Munchlax|小卡比獸|a;Riolu|利歐路|b;Lucario|路卡利歐|bi;Hippopotas|沙河馬|e;Hippowdon|河馬獸|e;Skorupi|鉗尾蠍|dg;Drapion|龍王蠍|dq;Croagunk|不良蛙|db;Toxicroak|毒骷蛙|db;Carnivine|尖牙籠|l;Finneon|螢光魚|k;Lumineon|霓虹魚|k;Mantyke|小球飛魚|kc;Snover|雪笠怪|lo;Abomasnow|暴雪王|lo;Weavile|瑪狃拉|qo;Magnezone|自爆磁怪|mi;Lickilicky|大舌舔|a;Rhyperior|超甲狂犀|ef;Tangrowth|巨蔓藤|l;Electivire|電擊魔獸|m;Magmortar|鴨嘴炎獸|j;Togekiss|波克基斯|rc;Yanmega|遠古巨蜓|gc;Leafeon|葉伊布|l;Glaceon|冰伊布|o;Gliscor|天蠍王|ec;Mamoswine|象牙豬|oe;Porygon-Z|多邊獸Ｚ|a;Gallade|艾路雷朵|nb;Probopass|大朝北鼻|fi;Dusknoir|黑夜魔靈|h;Froslass|雪妖女|oh;Rotom|洛托姆|mh;Uxie|由克希|n;Mesprit|艾姆利多|n;Azelf|亞克諾姆|n;Dialga|帝牙盧卡|ip;Palkia|帕路奇亞|kp;Heatran|席多藍恩|ji;Regigigas|雷吉奇卡斯|a;Giratina|騎拉帝納|hp;Cresselia|克雷色利亞|n;Phione|霏歐納|k;Manaphy|瑪納霏|k;Darkrai|達克萊伊|q;Shaymin|謝米|l;Arceus|阿爾宙斯|a;Victini|比克提尼|nj;Snivy|藤藤蛇|l;Servine|青藤蛇|l;Serperior|君主蛇|l;Tepig|暖暖豬|j;Pignite|炒炒豬|jb;Emboar|炎武王|jb;Oshawott|水水獺|k;Dewott|雙刃丸|k;Samurott|大劍鬼|k;Patrat|探探鼠|a;Watchog|步哨鼠|a;Lillipup|小約克|a;Herdier|哈約克|a;Stoutland|長毛狗|a;Purrloin|扒手貓|q;Liepard|酷豹|q;Pansage|花椰猴|l;Simisage|花椰猿|l;Pansear|爆香猴|j;Simisear|爆香猿|j;Panpour|冷水猴|k;Simipour|冷水猿|k;Munna|食夢夢|n;Musharna|夢夢蝕|n;Pidove|豆豆鴿|ac;Tranquill|咕咕鴿|ac;Unfezant|高傲雉雞|ac;Blitzle|斑斑馬|m;Zebstrika|雷電斑馬|m;Roggenrola|石丸子|f;Boldore|地幔岩|f;Gigalith|龐岩怪|f;Woobat|滾滾蝙蝠|nc;Swoobat|心蝙蝠|nc;Drilbur|螺釘地鼠|e;Excadrill|龍頭地鼠|ei;Audino|差不多娃娃|a;Timburr|搬運小匠|b;Gurdurr|鐵骨土人|b;Conkeldurr|修建老匠|b;Tympole|圓蝌蚪|k;Palpitoad|藍蟾蜍|ke;Seismitoad|蟾蜍王|ke;Throh|投摔鬼|b;Sawk|打擊鬼|b;Sewaddle|蟲寶包|gl;Swadloon|寶包繭|gl;Leavanny|保母蟲|gl;Venipede|百足蜈蚣|gd;Whirlipede|車輪毬|gd;Scolipede|蜈蚣王|gd;Cottonee|木棉球|lr;Whimsicott|風妖精|lr;Petilil|百合根娃娃|l;Lilligant|裙兒小姐|l;Basculin|野蠻鱸魚|k;Sandile|黑眼鱷|eq;Krokorok|混混鱷|eq;Krookodile|流氓鱷|eq;Darumaka|火紅不倒翁|j;Darmanitan|達摩狒狒|j;Maractus|沙鈴仙人掌|l;Dwebble|石居蟹|gf;Crustle|岩殿居蟹|gf;Scraggy|滑滑小子|qb;Scrafty|頭巾混混|qb;Sigilyph|象徵鳥|nc;Yamask|哭哭面具|h;Cofagrigus|死神棺|h;Tirtouga|原蓋海龜|kf;Carracosta|肋骨海龜|kf;Archen|始祖小鳥|fc;Archeops|始祖大鳥|fc;Trubbish|破破袋|d;Garbodor|灰塵山|d;Zorua|索羅亞|q;Zoroark|索羅亞克|q;Minccino|泡沫栗鼠|a;Cinccino|奇諾栗鼠|a;Gothita|哥德寶寶|n;Gothorita|哥德小童|n;Gothitelle|哥德小姐|n;Solosis|單卵細胞球|n;Duosion|雙卵細胞球|n;Reuniclus|人造細胞卵|n;Ducklett|鴨寶寶|kc;Swanna|舞天鵝|kc;Vanillite|迷你冰|o;Vanillish|多多冰|o;Vanilluxe|雙倍多多冰|o;Deerling|四季鹿|al;Sawsbuck|萌芽鹿|al;Emolga|電飛鼠|mc;Karrablast|蓋蓋蟲|g;Escavalier|騎士蝸牛|gi;Foongus|哎呀球菇|ld;Amoonguss|敗露球菇|ld;Frillish|輕飄飄|kh;Jellicent|胖嘟嘟|kh;Alomomola|保母曼波|k;Joltik|電電蟲|gm;Galvantula|電蜘蛛|gm;Ferroseed|種子鐵球|li;Ferrothorn|堅果啞鈴|li;Klink|齒輪兒|i;Klang|齒輪組|i;Klinklang|齒輪怪|i;Tynamo|麻麻小魚|m;Eelektrik|麻麻鰻|m;Eelektross|麻麻鰻魚王|m;Elgyem|小灰怪|n;Beheeyem|大宇怪|n;Litwick|燭光靈|hj;Lampent|燈火幽靈|hj;Chandelure|水晶燈火靈|hj;Axew|牙牙|p;Fraxure|斧牙龍|p;Haxorus|雙斧戰龍|p;Cubchoo|噴嚏熊|o;Beartic|凍原熊|o;Cryogonal|幾何雪花|o;Shelmet|小嘴蝸|g;Accelgor|敏捷蟲|g;Stunfisk|泥巴魚|em;Mienfoo|功夫鼬|b;Mienshao|師父鼬|b;Druddigon|赤面龍|p;Golett|泥偶小人|eh;Golurk|泥偶巨人|eh;Pawniard|駒刀小兵|qi;Bisharp|劈斬司令|qi;Bouffalant|爆炸頭水牛|a;Rufflet|毛頭小鷹|ac;Braviary|勇士雄鷹|ac;Vullaby|禿鷹丫頭|qc;Mandibuzz|禿鷹娜|qc;Heatmor|熔蟻獸|j;Durant|鐵蟻|gi;Deino|單首龍|qp;Zweilous|雙首暴龍|qp;Hydreigon|三首惡龍|qp;Larvesta|燃燒蟲|gj;Volcarona|火神蛾|gj;Cobalion|勾帕路翁|ib;Terrakion|代拉基翁|fb;Virizion|畢力吉翁|lb;Tornadus|龍捲雲|c;Thundurus|雷電雲|mc;Reshiram|萊希拉姆|pj;Zekrom|捷克羅姆|pm;Landorus|土地雲|ec;Kyurem|酋雷姆|po;Keldeo|凱路迪歐|kb;Meloetta|美洛耶塔|an;Genesect|蓋諾賽克特|gi;Chespin|哈力栗|l;Quilladin|胖胖哈力|l;Chesnaught|布里卡隆|lb;Fennekin|火狐狸|j;Braixen|長尾火狐|j;Delphox|妖火紅狐|jn;Froakie|呱呱泡蛙|k;Frogadier|呱頭蛙|k;Greninja|甲賀忍蛙|kq;Bunnelby|掘掘兔|a;Diggersby|掘地兔|ae;Fletchling|小箭雀|ac;Fletchinder|火箭雀|jc;Talonflame|烈箭鷹|jc;Scatterbug|粉蝶蟲|g;Spewpa|粉蝶蛹|g;Vivillon|彩粉蝶|gc;Litleo|小獅獅|ja;Pyroar|火炎獅|ja;Flabébé|花蓓蓓|r;Floette|花葉蒂|r;Florges|花潔夫人|r;Skiddo|坐騎小羊|l;Gogoat|坐騎山羊|l;Pancham|頑皮熊貓|b;Pangoro|流氓熊貓|bq;Furfrou|多麗米亞|a;Espurr|妙喵|n;Meowstic|超能妙喵|n;Honedge|獨劍鞘|ih;Doublade|雙劍鞘|ih;Aegislash|堅盾劍怪|ih;Spritzee|粉香香|r;Aromatisse|芳香精|r;Swirlix|綿綿泡芙|r;Slurpuff|胖甜妮|r;Inkay|好啦魷|qn;Malamar|烏賊王|qn;Binacle|龜腳腳|fk;Barbaracle|龜足巨鎧|fk;Skrelp|垃垃藻|dk;Dragalge|毒藻龍|dp;Clauncher|鐵臂槍蝦|k;Clawitzer|鋼炮臂蝦|k;Helioptile|傘電蜥|ma;Heliolisk|光電傘蜥|ma;Tyrunt|寶寶暴龍|fp;Tyrantrum|怪顎龍|fp;Amaura|冰雪龍|fo;Aurorus|冰雪巨龍|fo;Sylveon|仙子伊布|r;Hawlucha|摔角鷹人|bc;Dedenne|咚咚鼠|mr;Carbink|小碎鑽|fr;Goomy|黏黏寶|p;Sliggoo|黏美兒|p;Goodra|黏美龍|p;Klefki|鑰圈兒|ir;Phantump|小木靈|hl;Trevenant|朽木妖|hl;Pumpkaboo|南瓜精|hl;Gourgeist|南瓜怪人|hl;Bergmite|冰寶|o;Avalugg|冰岩怪|o;Noibat|嗡蝠|cp;Noivern|音波龍|cp;Xerneas|哲爾尼亞斯|r;Yveltal|伊裴爾塔爾|qc;Zygarde|基格爾德|pe;Diancie|蒂安希|fr;Hoopa|胡帕|nh;Volcanion|波爾凱尼恩|jk;Rowlet|木木梟|lc;Dartrix|投羽梟|lc;Decidueye|狙射樹梟|lh;Litten|火斑喵|j;Torracat|炎熱喵|j;Incineroar|熾焰咆哮虎|jq;Popplio|球球海獅|k;Brionne|花漾海獅|k;Primarina|西獅海壬|kr;Pikipek|小篤兒|ac;Trumbeak|喇叭啄鳥|ac;Toucannon|銃嘴大鳥|ac;Yungoos|貓鼬少|a;Gumshoos|貓鼬探長|a;Grubbin|強顎雞母蟲|g;Charjabug|蟲電寶|gm;Vikavolt|鍬農炮蟲|gm;Crabrawler|好勝蟹|b;Crabominable|好勝毛蟹|bo;Oricorio|花舞鳥|jc;Cutiefly|萌虻|gr;Ribombee|蝶結萌虻|gr;Rockruff|岩狗狗|f;Lycanroc|鬃岩狼人|f;Wishiwashi|弱丁魚|k;Mareanie|好壞星|dk;Toxapex|超壞星|dk;Mudbray|泥驢仔|e;Mudsdale|重泥挽馬|e;Dewpider|滴蛛|kg;Araquanid|滴蛛霸|kg;Fomantis|偽螳草|l;Lurantis|蘭螳花|l;Morelull|睡睡菇|lr;Shiinotic|燈罩夜菇|lr;Salandit|夜盜火蜥|dj;Salazzle|焰后蜥|dj;Stufful|童偶熊|ab;Bewear|穿著熊|ab;Bounsweet|甜竹竹|l;Steenee|甜舞妮|l;Tsareena|甜冷美后|l;Comfey|花療環環|r;Oranguru|智揮猩|an;Passimian|投擲猴|b;Wimpod|膽小蟲|gk;Golisopod|具甲武者|gk;Sandygast|沙丘娃|he;Palossand|噬沙堡爺|he;Pyukumuku|拳海參|k;Type: Null|屬性：空|a;Silvally|銀伴戰獸|a;Minior|小隕星|fc;Komala|樹枕尾熊|a;Turtonator|爆焰龜獸|jp;Togedemaru|托戈德瑪爾|mi;Mimikyu|謎擬Ｑ|hr;Bruxish|磨牙彩皮魚|kn;Drampa|老翁龍|ap;Dhelmise|破破舵輪|hl;Jangmo-o|心鱗寶|p;Hakamo-o|鱗甲龍|pb;Kommo-o|杖尾鱗甲龍|pb;Tapu Koko|卡璞・鳴鳴|mr;Tapu Lele|卡璞・蝶蝶|nr;Tapu Bulu|卡璞・哞哞|lr;Tapu Fini|卡璞・鰭鰭|kr;Cosmog|科斯莫古|n;Cosmoem|科斯莫姆|n;Solgaleo|索爾迦雷歐|ni;Lunala|露奈雅拉|nh;Nihilego|虛吾伊德|fd;Buzzwole|爆肌蚊|gb;Pheromosa|費洛美螂|gb;Xurkitree|電束木|m;Celesteela|鐵火輝夜|ic;Kartana|紙御劍|li;Guzzlord|惡食大王|qp;Necrozma|奈克洛茲瑪|n;Magearna|瑪機雅娜|ir;Marshadow|瑪夏多|bh;Poipole|毒貝比|d;Naganadel|四顎針龍|dp;Stakataka|壘磊石|fi;Blacephalon|砰頭小丑|jh;Zeraora|捷拉奧拉|m;Meltan|美錄坦|i;Melmetal|美錄梅塔|i;Grookey|敲音猴|l;Thwackey|啪咚猴|l;Rillaboom|轟擂金剛猩|l;Scorbunny|炎兔兒|j;Raboot|騰蹴小將|j;Cinderace|閃焰王牌|j;Sobble|淚眼蜥|k;Drizzile|變澀蜥|k;Inteleon|千面避役|k;Skwovet|貪心栗鼠|a;Greedent|藏飽栗鼠|a;Rookidee|稚山雀|c;Corvisquire|藍鴉|c;Corviknight|鋼鎧鴉|ci;Blipbug|索偵蟲|g;Dottler|天罩蟲|gn;Orbeetle|以歐路普|gn;Nickit|偷兒狐|q;Thievul|狐大盜|q;Gossifleur|幼棉棉|l;Eldegoss|白蓬蓬|l;Wooloo|毛辮羊|a;Dubwool|毛毛角羊|a;Chewtle|咬咬龜|k;Drednaw|暴噬龜|kf;Yamper|來電汪|m;Boltund|逐電犬|m;Rolycoly|小炭仔|f;Carkol|大炭車|fj;Coalossal|巨炭山|fj;Applin|啃果蟲|lp;Flapple|蘋裹龍|lp;Appletun|豐蜜龍|lp;Silicobra|沙包蛇|e;Sandaconda|沙螺蟒|e;Cramorant|古月鳥|ck;Arrokuda|刺梭魚|k;Barraskewda|戽斗尖梭|k;Toxel|毒電嬰|md;Toxtricity|顫弦蠑螈|md;Sizzlipede|燒火蚣|jg;Centiskorch|焚焰蚣|jg;Clobbopus|拳拳蛸|b;Grapploct|八爪武師|b;Sinistea|來悲茶|h;Polteageist|怖思壺|h;Hatenna|迷布莉姆|n;Hattrem|提布莉姆|n;Hatterene|布莉姆溫|nr;Impidimp|搗蛋小妖|qr;Morgrem|詐唬魔|qr;Grimmsnarl|長毛巨魔|qr;Obstagoon|堵攔熊|qa;Perrserker|喵頭目|i;Cursola|魔靈珊瑚|h;Sirfetch’d|蔥遊兵|b;Mr. Rime|踏冰人偶|on;Runerigus|死神板|eh;Milcery|小仙奶|r;Alcremie|霜奶仙|r;Falinks|列陣兵|b;Pincurchin|啪嚓海膽|m;Snom|雪吞蟲|og;Frosmoth|雪絨蛾|og;Stonjourner|巨石丁|f;Eiscue|冰砌鵝|o;Indeedee|愛管侍|na;Morpeko|莫魯貝可|mq;Cufant|銅象|i;Copperajah|大王銅象|i;Dracozolt|雷鳥龍|mp;Arctozolt|雷鳥海獸|mo;Dracovish|鰓魚龍|kp;Arctovish|鰓魚海獸|ko;Duraludon|鋁鋼龍|ip;Dreepy|多龍梅西亞|ph;Drakloak|多龍奇|ph;Dragapult|多龍巴魯托|ph;Zacian|蒼響|r;Zamazenta|藏瑪然特|b;Eternatus|無極汰那|dp;Kubfu|熊徒弟|b;Urshifu|武道熊師|bq;Zarude|薩戮德|ql;Regieleki|雷吉艾勒奇|m;Regidrago|雷吉鐸拉戈|p;Glastrier|雪暴馬|o;Spectrier|靈幽馬|h;Calyrex|蕾冠王|nl;Wyrdeer|詭角鹿|an;Kleavor|劈斧螳螂|gf;Ursaluna|月月熊|ea;Basculegion|幽尾玄魚|kh;Sneasler|大狃拉|bd;Overqwil|萬針魚|qd;Enamorus|眷戀雲|rc;Sprigatito|新葉喵|l;Floragato|蒂蕾喵|l;Meowscarada|魔幻假面喵|lq;Fuecoco|呆火鱷|j;Crocalor|炙燙鱷|j;Skeledirge|骨紋巨聲鱷|jh;Quaxly|潤水鴨|k;Quaxwell|湧躍鴨|k;Quaquaval|狂歡浪舞鴨|kb;Lechonk|愛吃豚|a;Oinkologne|飄香豚|a;Tarountula|團珠蛛|g;Spidops|操陷蛛|g;Nymble|豆蟋蟀|g;Lokix|烈腿蝗|gq;Pawmi|布撥|m;Pawmo|布土撥|mb;Pawmot|巴布土撥|mb;Tandemaus|一對鼠|a;Maushold|一家鼠|a;Fidough|狗仔包|r;Dachsbun|麻花犬|r;Smoliv|迷你芙|la;Dolliv|奧利紐|la;Arboliva|奧利瓦|la;Squawkabilly|怒鸚哥|ac;Nacli|鹽石寶|f;Naclstack|鹽石壘|f;Garganacl|鹽石巨靈|f;Charcadet|炭小侍|j;Armarouge|紅蓮鎧騎|jn;Ceruledge|蒼炎刃鬼|jh;Tadbulb|光蚪仔|m;Bellibolt|電肚蛙|m;Wattrel|電海燕|mc;Kilowattrel|大電海燕|mc;Maschiff|偶叫獒|q;Mabosstiff|獒教父|q;Shroodle|滋汁鼴|da;Grafaiai|塗標客|da;Bramblin|納噬草|lh;Brambleghast|怖納噬草|lh;Toedscool|原野水母|el;Toedscruel|陸地水母|el;Klawf|毛崖蟹|f;Capsakid|熱辣娃|l;Scovillain|狠辣椒|lj;Rellor|蟲滾泥|g;Rabsca|蟲甲聖|gn;Flittle|飄飄雛|n;Espathra|超能豔鴕|n;Tinkatink|小鍛匠|ri;Tinkatuff|巧鍛匠|ri;Tinkaton|巨鍛匠|ri;Wiglett|海地鼠|k;Wugtrio|三海地鼠|k;Bombirdier|下石鳥|cq;Finizen|波普海豚|k;Palafin|海豚俠|k;Varoom|噗隆隆|id;Revavroom|普隆隆姆|id;Cyclizar|摩托蜥|pa;Orthworm|拖拖蚓|i;Glimmet|晶光芽|fd;Glimmora|晶光花|fd;Greavard|墓仔狗|h;Houndstone|墓揚犬|h;Flamigo|纏紅鶴|cb;Cetoddle|走鯨|o;Cetitan|浩大鯨|o;Veluza|輕身鱈|kn;Dondozo|吃吼霸|k;Tatsugiri|米立龍|pk;Annihilape|棄世猴|bh;Clodsire|土王|de;Farigiraf|奇麒麟|an;Dudunsparce|土龍節節|a;Kingambit|仆斬將軍|qi;Great Tusk|雄偉牙|eb;Scream Tail|吼叫尾|rn;Brute Bonnet|猛惡菇|lq;Flutter Mane|振翼髮|hr;Slither Wing|爬地翅|gb;Sandy Shocks|沙鐵皮|me;Iron Treads|鐵轍跡|ei;Iron Bundle|鐵包袱|ok;Iron Hands|鐵臂膀|bm;Iron Jugulis|鐵脖頸|qc;Iron Moth|鐵毒蛾|jd;Iron Thorns|鐵荊棘|fm;Frigibax|涼脊龍|po;Arctibax|凍脊龍|po;Baxcalibur|戟脊龍|po;Gimmighoul|索財靈|h;Gholdengo|賽富豪|ih;Wo-Chien|古簡蝸|ql;Chien-Pao|古劍豹|qo;Ting-Lu|古鼎鹿|qe;Chi-Yu|古玉魚|qj;Roaring Moon|轟鳴月|pq;Iron Valiant|鐵武者|rb;Koraidon|故勒頓|bp;Miraidon|密勒頓|mp;Walking Wake|波盪水|kp;Iron Leaves|鐵斑葉|ln;Dipplin|裹蜜蟲|lp;Poltchageist|斯魔茶|lh;Sinistcha|來悲粗茶|lh;Okidogi|夠讚狗|db;Munkidori|願增猿|dn;Fezandipiti|吉雉雞|dr;Ogerpon|厄鬼椪|l;Archaludon|鋁鋼橋龍|ip;Hydrapple|蜜集大蛇|lp;Gouging Fire|破空焰|jp;Raging Bolt|猛雷鼓|mp;Iron Boulder|鐵磐岩|fn;Iron Crown|鐵頭殼|in;Terapagos|太樂巴戈斯|a;Pecharunt|桃歹郎|dh";
+var FORM_DATA={"deoxys-attack":[386,"n"],"deoxys-defense":[386,"n"],"deoxys-speed":[386,"n"],"wormadam-sandy":[413,"ge"],"wormadam-trash":[413,"gi"],"shaymin-sky":[492,"lc"],"giratina-origin":[487,"hp"],"rotom-heat":[479,"mj"],"rotom-wash":[479,"mk"],"rotom-frost":[479,"mo"],"rotom-fan":[479,"mc"],"rotom-mow":[479,"ml"],"castform-sunny":[351,"j"],"castform-rainy":[351,"k"],"castform-snowy":[351,"o"],"basculin-blue-striped":[550,"k"],"darmanitan-zen":[555,"jn"],"meloetta-pirouette":[648,"ab"],"tornadus-therian":[641,"c"],"thundurus-therian":[642,"mc"],"landorus-therian":[645,"ec"],"kyurem-black":[646,"po"],"kyurem-white":[646,"po"],"keldeo-resolute":[647,"kb"],"meowstic-female":[678,"n"],"aegislash-blade":[681,"ih"],"pumpkaboo-small":[710,"hl"],"pumpkaboo-large":[710,"hl"],"pumpkaboo-super":[710,"hl"],"gourgeist-small":[711,"hl"],"gourgeist-large":[711,"hl"],"gourgeist-super":[711,"hl"],"venusaur-mega":[3,"ld"],"charizard-mega-x":[6,"jp"],"charizard-mega-y":[6,"jc"],"blastoise-mega":[9,"k"],"alakazam-mega":[65,"n"],"gengar-mega":[94,"hd"],"kangaskhan-mega":[115,"a"],"pinsir-mega":[127,"gc"],"gyarados-mega":[130,"kq"],"aerodactyl-mega":[142,"fc"],"mewtwo-mega-x":[150,"nb"],"mewtwo-mega-y":[150,"n"],"ampharos-mega":[181,"mp"],"scizor-mega":[212,"gi"],"heracross-mega":[214,"gb"],"houndoom-mega":[229,"qj"],"tyranitar-mega":[248,"fq"],"blaziken-mega":[257,"jb"],"gardevoir-mega":[282,"nr"],"mawile-mega":[303,"ir"],"aggron-mega":[306,"i"],"medicham-mega":[308,"bn"],"manectric-mega":[310,"m"],"banette-mega":[354,"h"],"absol-mega":[359,"q"],"garchomp-mega":[445,"pe"],"lucario-mega":[448,"bi"],"abomasnow-mega":[460,"lo"],"floette-eternal":[670,"r"],"latias-mega":[380,"pn"],"latios-mega":[381,"pn"],"swampert-mega":[260,"ke"],"sceptile-mega":[254,"lp"],"sableye-mega":[302,"qh"],"altaria-mega":[334,"pr"],"gallade-mega":[475,"nb"],"audino-mega":[531,"ar"],"sharpedo-mega":[319,"kq"],"slowbro-mega":[80,"kn"],"steelix-mega":[208,"ie"],"pidgeot-mega":[18,"ac"],"glalie-mega":[362,"o"],"diancie-mega":[719,"fr"],"metagross-mega":[376,"in"],"kyogre-primal":[382,"k"],"groudon-primal":[383,"ej"],"rayquaza-mega":[384,"pc"],"pikachu-rock-star":[25,"m"],"pikachu-belle":[25,"m"],"pikachu-pop-star":[25,"m"],"pikachu-phd":[25,"m"],"pikachu-libre":[25,"m"],"pikachu-cosplay":[25,"m"],"hoopa-unbound":[720,"nq"],"camerupt-mega":[323,"je"],"lopunny-mega":[428,"ab"],"salamence-mega":[373,"pc"],"beedrill-mega":[15,"gd"],"rattata-alola":[19,"qa"],"raticate-alola":[20,"qa"],"raticate-totem-alola":[20,"qa"],"pikachu-original-cap":[25,"m"],"pikachu-hoenn-cap":[25,"m"],"pikachu-sinnoh-cap":[25,"m"],"pikachu-unova-cap":[25,"m"],"pikachu-kalos-cap":[25,"m"],"pikachu-alola-cap":[25,"m"],"raichu-alola":[26,"mn"],"sandshrew-alola":[27,"oi"],"sandslash-alola":[28,"oi"],"vulpix-alola":[37,"o"],"ninetales-alola":[38,"or"],"diglett-alola":[50,"ei"],"dugtrio-alola":[51,"ei"],"meowth-alola":[52,"q"],"persian-alola":[53,"q"],"geodude-alola":[74,"fm"],"graveler-alola":[75,"fm"],"golem-alola":[76,"fm"],"grimer-alola":[88,"dq"],"muk-alola":[89,"dq"],"exeggutor-alola":[103,"lp"],"marowak-alola":[105,"jh"],"greninja-battle-bond":[658,"kq"],"greninja-ash":[658,"kq"],"zygarde-10-power-construct":[718,"pe"],"zygarde-50-power-construct":[718,"pe"],"zygarde-complete":[718,"pe"],"gumshoos-totem":[735,"a"],"vikavolt-totem":[738,"gm"],"oricorio-pom-pom":[741,"mc"],"oricorio-pau":[741,"nc"],"oricorio-sensu":[741,"hc"],"lycanroc-midnight":[745,"f"],"wishiwashi-school":[746,"k"],"lurantis-totem":[754,"l"],"salazzle-totem":[758,"dj"],"minior-orange-meteor":[774,"fc"],"minior-yellow-meteor":[774,"fc"],"minior-green-meteor":[774,"fc"],"minior-blue-meteor":[774,"fc"],"minior-indigo-meteor":[774,"fc"],"minior-violet-meteor":[774,"fc"],"minior-red":[774,"fc"],"minior-orange":[774,"fc"],"minior-yellow":[774,"fc"],"minior-green":[774,"fc"],"minior-blue":[774,"fc"],"minior-indigo":[774,"fc"],"minior-violet":[774,"fc"],"mimikyu-busted":[778,"hr"],"mimikyu-totem-disguised":[778,"hr"],"mimikyu-totem-busted":[778,"hr"],"kommo-o-totem":[784,"pb"],"magearna-original":[801,"ir"],"pikachu-partner-cap":[25,"m"],"marowak-totem":[105,"jh"],"ribombee-totem":[743,"gr"],"rockruff-own-tempo":[744,"f"],"lycanroc-dusk":[745,"f"],"araquanid-totem":[752,"kg"],"togedemaru-totem":[777,"mi"],"necrozma-dusk":[800,"ni"],"necrozma-dawn":[800,"nh"],"necrozma-ultra":[800,"np"],"pikachu-starter":[25,"m"],"eevee-starter":[133,"a"],"pikachu-world-cap":[25,"m"],"meowth-galar":[52,"i"],"ponyta-galar":[77,"n"],"rapidash-galar":[78,"nr"],"slowpoke-galar":[79,"n"],"slowbro-galar":[80,"dn"],"farfetchd-galar":[83,"b"],"weezing-galar":[110,"dr"],"mr-mime-galar":[122,"on"],"articuno-galar":[144,"nc"],"zapdos-galar":[145,"bc"],"moltres-galar":[146,"qc"],"slowking-galar":[199,"dn"],"corsola-galar":[222,"h"],"zigzagoon-galar":[263,"qa"],"linoone-galar":[264,"qa"],"darumaka-galar":[554,"o"],"darmanitan-galar-standard":[555,"o"],"darmanitan-galar-zen":[555,"oj"],"yamask-galar":[562,"eh"],"stunfisk-galar":[618,"ei"],"zygarde-10":[718,"pe"],"cramorant-gulping":[845,"ck"],"cramorant-gorging":[845,"ck"],"toxtricity-low-key":[849,"md"],"eiscue-noice":[875,"o"],"indeedee-female":[876,"na"],"morpeko-hangry":[877,"mq"],"zacian-crowned":[888,"ri"],"zamazenta-crowned":[889,"bi"],"eternatus-eternamax":[890,"dp"],"urshifu-rapid-strike":[892,"bk"],"zarude-dada":[893,"ql"],"calyrex-ice":[898,"no"],"calyrex-shadow":[898,"nh"],"venusaur-gmax":[3,"ld"],"charizard-gmax":[6,"jc"],"blastoise-gmax":[9,"k"],"butterfree-gmax":[12,"gc"],"pikachu-gmax":[25,"m"],"meowth-gmax":[52,"a"],"machamp-gmax":[68,"b"],"gengar-gmax":[94,"hd"],"kingler-gmax":[99,"k"],"lapras-gmax":[131,"ko"],"eevee-gmax":[133,"a"],"snorlax-gmax":[143,"a"],"garbodor-gmax":[569,"d"],"melmetal-gmax":[809,"i"],"rillaboom-gmax":[812,"l"],"cinderace-gmax":[815,"j"],"inteleon-gmax":[818,"k"],"corviknight-gmax":[823,"ci"],"orbeetle-gmax":[826,"gn"],"drednaw-gmax":[834,"kf"],"coalossal-gmax":[839,"fj"],"flapple-gmax":[841,"lp"],"appletun-gmax":[842,"lp"],"sandaconda-gmax":[844,"e"],"toxtricity-amped-gmax":[849,"md"],"centiskorch-gmax":[851,"jg"],"hatterene-gmax":[858,"nr"],"grimmsnarl-gmax":[861,"qr"],"alcremie-gmax":[869,"r"],"copperajah-gmax":[879,"i"],"duraludon-gmax":[884,"ip"],"urshifu-single-strike-gmax":[892,"bq"],"urshifu-rapid-strike-gmax":[892,"bk"],"toxtricity-low-key-gmax":[849,"md"],"growlithe-hisui":[58,"jf"],"arcanine-hisui":[59,"jf"],"voltorb-hisui":[100,"ml"],"electrode-hisui":[101,"ml"],"typhlosion-hisui":[157,"jh"],"qwilfish-hisui":[211,"qd"],"sneasel-hisui":[215,"bd"],"samurott-hisui":[503,"kq"],"lilligant-hisui":[549,"lb"],"zorua-hisui":[570,"ah"],"zoroark-hisui":[571,"ah"],"braviary-hisui":[628,"nc"],"sliggoo-hisui":[705,"ip"],"goodra-hisui":[706,"ip"],"avalugg-hisui":[713,"of"],"decidueye-hisui":[724,"lb"],"dialga-origin":[483,"ip"],"palkia-origin":[484,"kp"],"basculin-white-striped":[550,"k"],"basculegion-female":[902,"kh"],"enamorus-therian":[905,"rc"],"tauros-paldea-combat-breed":[128,"b"],"tauros-paldea-blaze-breed":[128,"bj"],"tauros-paldea-aqua-breed":[128,"bk"],"wooper-paldea":[194,"de"],"oinkologne-female":[916,"a"],"dudunsparce-three-segment":[982,"a"],"palafin-hero":[964,"k"],"maushold-family-of-three":[925,"a"],"tatsugiri-droopy":[978,"pk"],"tatsugiri-stretchy":[978,"pk"],"squawkabilly-blue-plumage":[931,"ac"],"squawkabilly-yellow-plumage":[931,"ac"],"squawkabilly-white-plumage":[931,"ac"],"gimmighoul-roaming":[999,"h"],"koraidon-limited-build":[1007,"bp"],"koraidon-sprinting-build":[1007,"bp"],"koraidon-swimming-build":[1007,"bp"],"koraidon-gliding-build":[1007,"bp"],"miraidon-low-power-mode":[1008,"mp"],"miraidon-drive-mode":[1008,"mp"],"miraidon-aquatic-mode":[1008,"mp"],"miraidon-glide-mode":[1008,"mp"],"ursaluna-bloodmoon":[901,"ea"],"ogerpon-wellspring-mask":[1017,"lk"],"ogerpon-hearthflame-mask":[1017,"lj"],"ogerpon-cornerstone-mask":[1017,"lf"],"terapagos-terastal":[1024,"a"],"terapagos-stellar":[1024,"a"],"clefable-mega":[36,"rc"],"victreebel-mega":[71,"ld"],"starmie-mega":[121,"kn"],"dragonite-mega":[149,"pc"],"meganium-mega":[154,"lr"],"feraligatr-mega":[160,"kp"],"skarmory-mega":[227,"ic"],"froslass-mega":[478,"oh"],"emboar-mega":[500,"jb"],"excadrill-mega":[530,"ei"],"scolipede-mega":[545,"gd"],"scrafty-mega":[560,"qb"],"eelektross-mega":[604,"m"],"chandelure-mega":[609,"hj"],"chesnaught-mega":[652,"lb"],"delphox-mega":[655,"jn"],"greninja-mega":[658,"kq"],"pyroar-mega":[668,"ja"],"floette-mega":[670,"r"],"malamar-mega":[687,"qn"],"barbaracle-mega":[689,"fb"],"dragalge-mega":[691,"dp"],"hawlucha-mega":[701,"bc"],"zygarde-mega":[718,"pe"],"drampa-mega":[780,"ap"],"falinks-mega":[870,"b"],"raichu-mega-x":[26,"m"],"raichu-mega-y":[26,"m"],"chimecho-mega":[358,"ni"],"absol-mega-z":[359,"qh"],"staraptor-mega":[398,"bc"],"garchomp-mega-z":[445,"p"],"lucario-mega-z":[448,"bi"],"heatran-mega":[485,"ji"],"darkrai-mega":[491,"q"],"golurk-mega":[623,"eh"],"meowstic-male-mega":[678,"n"],"crabominable-mega":[740,"bo"],"golisopod-mega":[768,"gi"],"magearna-mega":[801,"ir"],"magearna-original-mega":[801,"ir"],"zeraora-mega":[807,"m"],"scovillain-mega":[952,"lj"],"glimmora-mega":[970,"fd"],"tatsugiri-curly-mega":[978,"pk"],"tatsugiri-droopy-mega":[978,"pk"],"tatsugiri-stretchy-mega":[978,"pk"],"baxcalibur-mega":[998,"po"],"meowstic-female-mega":[678,"n"]};
+var MOVE_DATA={"Pound":"拍擊","Karate Chop":"空手劈","Double Slap":"連環巴掌","Comet Punch":"連續拳","Mega Punch":"百萬噸重拳","Pay Day":"聚寶功","Fire Punch":"火焰拳","Ice Punch":"冰凍拳","Thunder Punch":"雷電拳","Scratch":"抓","Vise Grip":"夾住","Guillotine":"斷頭鉗","Razor Wind":"旋風刀","Swords Dance":"劍舞","Cut":"居合斬","Gust":"起風","Wing Attack":"翅膀攻擊","Whirlwind":"吹飛","Fly":"飛翔","Bind":"綁緊","Slam":"摔打","Vine Whip":"藤鞭","Stomp":"踩踏","Double Kick":"二連踢","Mega Kick":"百萬噸重踢","Jump Kick":"飛踢","Rolling Kick":"迴旋踢","Sand Attack":"潑沙","Headbutt":"頭錘","Horn Attack":"角撞","Fury Attack":"亂擊","Horn Drill":"角鑽","Tackle":"撞擊","Body Slam":"泰山壓頂","Wrap":"緊束","Take Down":"猛撞","Thrash":"大鬧一番","Double-Edge":"捨身衝撞","Tail Whip":"搖尾巴","Poison Sting":"毒針","Twineedle":"雙針","Pin Missile":"飛彈針","Leer":"瞪眼","Bite":"咬住","Growl":"叫聲","Roar":"吼叫","Sing":"唱歌","Supersonic":"超音波","Sonic Boom":"音爆","Disable":"定身法","Acid":"溶解液","Ember":"火花","Flamethrower":"噴射火焰","Mist":"白霧","Water Gun":"水槍","Hydro Pump":"水炮","Surf":"衝浪","Ice Beam":"冰凍光束","Blizzard":"暴風雪","Psybeam":"幻象光線","Bubble Beam":"泡沫光線","Aurora Beam":"極光束","Hyper Beam":"破壞光線","Peck":"啄","Drill Peck":"啄鑽","Submission":"地獄翻滾","Low Kick":"踢倒","Counter":"雙倍奉還","Seismic Toss":"地球上投","Strength":"怪力","Absorb":"吸取","Mega Drain":"超級吸取","Leech Seed":"寄生種子","Growth":"生長","Razor Leaf":"飛葉快刀","Solar Beam":"日光束","Poison Powder":"毒粉","Stun Spore":"麻痺粉","Sleep Powder":"催眠粉","Petal Dance":"花瓣舞","String Shot":"吐絲","Dragon Rage":"龍之怒","Fire Spin":"火焰旋渦","Thunder Shock":"電擊","Thunderbolt":"十萬伏特","Thunder Wave":"電磁波","Thunder":"打雷","Rock Throw":"落石","Earthquake":"地震","Fissure":"地裂","Dig":"挖洞","Toxic":"劇毒","Confusion":"念力","Psychic":"精神強念","Hypnosis":"催眠術","Meditate":"瑜伽姿勢","Agility":"高速移動","Quick Attack":"電光一閃","Rage":"憤怒","Teleport":"瞬間移動","Night Shade":"黑夜魔影","Mimic":"模仿","Screech":"刺耳聲","Double Team":"影子分身","Recover":"自我再生","Harden":"變硬","Minimize":"變小","Smokescreen":"煙幕","Confuse Ray":"奇異之光","Withdraw":"縮入殼中","Defense Curl":"變圓","Barrier":"屏障","Light Screen":"光牆","Haze":"黑霧","Reflect":"反射壁","Focus Energy":"聚氣","Bide":"忍耐","Metronome":"揮指","Mirror Move":"鸚鵡學舌","Self-Destruct":"自爆","Egg Bomb":"炸蛋","Lick":"舌舔","Smog":"濁霧","Sludge":"污泥攻擊","Bone Club":"骨棒","Fire Blast":"大字爆炎","Waterfall":"攀瀑","Clamp":"貝殼夾擊","Swift":"高速星星","Skull Bash":"火箭頭錘","Spike Cannon":"尖刺加農炮","Constrict":"纏繞","Amnesia":"瞬間失憶","Kinesis":"折彎湯匙","Soft-Boiled":"生蛋","High Jump Kick":"飛膝踢","Glare":"大蛇瞪眼","Dream Eater":"食夢","Poison Gas":"毒瓦斯","Barrage":"投球","Leech Life":"吸血","Lovely Kiss":"惡魔之吻","Sky Attack":"神鳥猛擊","Transform":"變身","Bubble":"泡沫","Dizzy Punch":"迷昏拳","Spore":"蘑菇孢子","Flash":"閃光","Psywave":"精神波","Splash":"躍起","Acid Armor":"溶化","Crabhammer":"蟹鉗錘","Explosion":"大爆炸","Fury Swipes":"亂抓","Bonemerang":"骨頭回力鏢","Rest":"睡覺","Rock Slide":"岩崩","Hyper Fang":"必殺門牙","Sharpen":"稜角化","Conversion":"紋理","Tri Attack":"三重攻擊","Super Fang":"憤怒門牙","Slash":"劈開","Substitute":"替身","Struggle":"掙扎","Sketch":"寫生","Triple Kick":"三連踢","Thief":"小偷","Spider Web":"蛛網","Mind Reader":"心之眼","Nightmare":"惡夢","Flame Wheel":"火焰輪","Snore":"打鼾","Curse":"詛咒","Flail":"抓狂","Conversion 2":"紋理２","Aeroblast":"氣旋攻擊","Cotton Spore":"棉孢子","Reversal":"起死回生","Spite":"怨恨","Powder Snow":"細雪","Protect":"守住","Mach Punch":"音速拳","Scary Face":"鬼面","Feint Attack":"出奇一擊","Sweet Kiss":"天使之吻","Belly Drum":"腹鼓","Sludge Bomb":"污泥炸彈","Mud-Slap":"擲泥","Octazooka":"章魚桶炮","Spikes":"撒菱","Zap Cannon":"電磁炮","Foresight":"識破","Destiny Bond":"同命","Perish Song":"滅亡之歌","Icy Wind":"冰凍之風","Detect":"看穿","Bone Rush":"骨棒亂打","Lock-On":"鎖定","Outrage":"逆鱗","Sandstorm":"沙暴","Giga Drain":"終極吸取","Endure":"挺住","Charm":"撒嬌","Rollout":"滾動","False Swipe":"點到為止","Swagger":"虛張聲勢","Milk Drink":"喝牛奶","Spark":"電光","Fury Cutter":"連斬","Steel Wing":"鋼翼","Mean Look":"黑色目光","Attract":"迷人","Sleep Talk":"夢話","Heal Bell":"治癒鈴聲","Return":"報恩","Present":"禮物","Frustration":"遷怒","Safeguard":"神秘守護","Pain Split":"分擔痛楚","Sacred Fire":"神聖之火","Magnitude":"震級","Dynamic Punch":"爆裂拳","Megahorn":"超級角擊","Dragon Breath":"龍息","Baton Pass":"接棒","Encore":"再來一次","Pursuit":"追打","Rapid Spin":"高速旋轉","Sweet Scent":"甜甜香氣","Iron Tail":"鐵尾","Metal Claw":"金屬爪","Vital Throw":"借力摔","Morning Sun":"晨光","Synthesis":"光合作用","Moonlight":"月光","Hidden Power":"覺醒力量","Cross Chop":"十字劈","Twister":"龍捲風","Rain Dance":"求雨","Sunny Day":"大晴天","Crunch":"咬碎","Mirror Coat":"鏡面反射","Psych Up":"自我暗示","Extreme Speed":"神速","Ancient Power":"原始之力","Shadow Ball":"暗影球","Future Sight":"預知未來","Rock Smash":"碎岩","Whirlpool":"潮旋","Beat Up":"圍攻","Fake Out":"擊掌奇襲","Uproar":"吵鬧","Stockpile":"蓄力","Spit Up":"噴出","Swallow":"吞下","Heat Wave":"熱風","Hail":"冰雹","Torment":"無理取鬧","Flatter":"吹捧","Will-O-Wisp":"鬼火","Memento":"臨別禮物","Facade":"硬撐","Focus Punch":"真氣拳","Smelling Salts":"清醒","Follow Me":"看我嘛","Nature Power":"自然之力","Charge":"充電","Taunt":"挑釁","Helping Hand":"幫助","Trick":"戲法","Role Play":"扮演","Wish":"祈願","Assist":"借助","Ingrain":"扎根","Superpower":"蠻力","Magic Coat":"魔法反射","Recycle":"回收利用","Revenge":"報復","Brick Break":"劈瓦","Yawn":"哈欠","Knock Off":"拍落","Endeavor":"蠻幹","Eruption":"噴火","Skill Swap":"特性互換","Imprison":"封印","Refresh":"煥然一新","Grudge":"怨念","Snatch":"搶奪","Secret Power":"秘密之力","Dive":"潛水","Arm Thrust":"猛推","Camouflage":"保護色","Tail Glow":"螢火","Luster Purge":"潔淨光芒","Mist Ball":"薄霧球","Feather Dance":"羽毛舞","Teeter Dance":"搖晃舞","Blaze Kick":"火焰踢","Mud Sport":"玩泥巴","Ice Ball":"冰球","Needle Arm":"尖刺臂","Slack Off":"偷懶","Hyper Voice":"巨聲","Poison Fang":"劇毒牙","Crush Claw":"撕裂爪","Blast Burn":"爆炸烈焰","Hydro Cannon":"加農水炮","Meteor Mash":"彗星拳","Astonish":"驚嚇","Weather Ball":"氣象球","Aromatherapy":"芳香治療","Fake Tears":"假哭","Air Cutter":"空氣利刃","Overheat":"過熱","Odor Sleuth":"氣味偵測","Rock Tomb":"岩石封鎖","Silver Wind":"銀色旋風","Metal Sound":"金屬音","Grass Whistle":"草笛","Tickle":"搔癢","Cosmic Power":"宇宙力量","Water Spout":"噴水","Signal Beam":"信號光束","Shadow Punch":"暗影拳","Extrasensory":"神通力","Sky Uppercut":"衝天拳","Sand Tomb":"流沙地獄","Sheer Cold":"絕對零度","Muddy Water":"濁流","Bullet Seed":"種子機關槍","Aerial Ace":"燕返","Icicle Spear":"冰錐","Iron Defense":"鐵壁","Block":"擋路","Howl":"長嚎","Dragon Claw":"龍爪","Frenzy Plant":"瘋狂植物","Bulk Up":"健美","Bounce":"彈跳","Mud Shot":"泥巴射擊","Poison Tail":"毒尾","Covet":"渴望","Volt Tackle":"伏特攻擊","Magical Leaf":"魔法葉","Water Sport":"玩水","Calm Mind":"冥想","Leaf Blade":"葉刃","Dragon Dance":"龍之舞","Rock Blast":"岩石爆擊","Shock Wave":"電擊波","Water Pulse":"水之波動","Doom Desire":"破滅之願","Psycho Boost":"精神突進","Roost":"羽棲","Gravity":"重力","Miracle Eye":"奇跡之眼","Wake-Up Slap":"喚醒巴掌","Hammer Arm":"臂錘","Gyro Ball":"陀螺球","Healing Wish":"治癒之願","Brine":"鹽水","Natural Gift":"自然之恩","Feint":"佯攻","Pluck":"啄食","Tailwind":"順風","Acupressure":"點穴","Metal Burst":"金屬爆炸","U-turn":"急速折返","Close Combat":"近身戰","Payback":"以牙還牙","Assurance":"惡意追擊","Embargo":"查封","Fling":"投擲","Psycho Shift":"精神轉移","Trump Card":"王牌","Heal Block":"回復封鎖","Wring Out":"絞緊","Power Trick":"力量戲法","Gastro Acid":"胃液","Lucky Chant":"幸運咒語","Me First":"搶先一步","Copycat":"仿效","Power Swap":"力量互換","Guard Swap":"防守互換","Punishment":"懲罰","Last Resort":"珍藏","Worry Seed":"煩惱種子","Sucker Punch":"突襲","Toxic Spikes":"毒菱","Heart Swap":"心靈互換","Aqua Ring":"水流環","Magnet Rise":"電磁飄浮","Flare Blitz":"閃焰衝鋒","Force Palm":"發勁","Aura Sphere":"波導彈","Rock Polish":"岩石打磨","Poison Jab":"毒擊","Dark Pulse":"惡之波動","Night Slash":"暗襲要害","Aqua Tail":"水流尾","Seed Bomb":"種子炸彈","Air Slash":"空氣斬","X-Scissor":"十字剪","Bug Buzz":"蟲鳴","Dragon Pulse":"龍之波動","Dragon Rush":"龍之俯衝","Power Gem":"力量寶石","Drain Punch":"吸取拳","Vacuum Wave":"真空波","Focus Blast":"真氣彈","Energy Ball":"能量球","Brave Bird":"勇鳥猛攻","Earth Power":"大地之力","Switcheroo":"掉包","Giga Impact":"終極衝擊","Nasty Plot":"詭計","Bullet Punch":"子彈拳","Avalanche":"雪崩","Ice Shard":"冰礫","Shadow Claw":"暗影爪","Thunder Fang":"雷電牙","Ice Fang":"冰凍牙","Fire Fang":"火焰牙","Shadow Sneak":"影子偷襲","Mud Bomb":"泥巴炸彈","Psycho Cut":"精神利刃","Zen Headbutt":"意念頭錘","Mirror Shot":"鏡光射擊","Flash Cannon":"加農光炮","Rock Climb":"攀岩","Defog":"清除濃霧","Trick Room":"戲法空間","Draco Meteor":"流星群","Discharge":"放電","Lava Plume":"噴煙","Leaf Storm":"飛葉風暴","Power Whip":"強力鞭打","Rock Wrecker":"岩石炮","Cross Poison":"十字毒刃","Gunk Shot":"垃圾射擊","Iron Head":"鐵頭","Magnet Bomb":"磁鐵炸彈","Stone Edge":"尖石攻擊","Captivate":"誘惑","Stealth Rock":"隱形岩","Grass Knot":"打草結","Chatter":"喋喋不休","Judgment":"制裁光礫","Bug Bite":"蟲咬","Charge Beam":"充電光束","Wood Hammer":"木槌","Aqua Jet":"水流噴射","Attack Order":"攻擊指令","Defend Order":"防禦指令","Heal Order":"回復指令","Head Smash":"雙刃頭錘","Double Hit":"二連擊","Roar of Time":"時光咆哮","Spacial Rend":"亞空裂斬","Lunar Dance":"新月舞","Crush Grip":"捏碎","Magma Storm":"熔岩風暴","Dark Void":"暗黑洞","Seed Flare":"種子閃光","Ominous Wind":"奇異之風","Shadow Force":"暗影潛襲","Hone Claws":"磨爪","Wide Guard":"廣域防守","Guard Split":"防守平分","Power Split":"力量平分","Wonder Room":"奇妙空間","Psyshock":"精神衝擊","Venoshock":"毒液衝擊","Autotomize":"身體輕量化","Rage Powder":"憤怒粉","Telekinesis":"意念移物","Magic Room":"魔法空間","Smack Down":"擊落","Storm Throw":"山嵐摔","Flame Burst":"烈焰濺射","Sludge Wave":"污泥波","Quiver Dance":"蝶舞","Heavy Slam":"重磅衝撞","Synchronoise":"同步干擾","Electro Ball":"電球","Soak":"浸水","Flame Charge":"蓄能焰襲","Coil":"盤蜷","Low Sweep":"下盤踢","Acid Spray":"酸液炸彈","Foul Play":"欺詐","Simple Beam":"單純光束","Entrainment":"找夥伴","After You":"您先請","Round":"輪唱","Echoed Voice":"回聲","Chip Away":"逐步擊破","Clear Smog":"清除之煙","Stored Power":"輔助力量","Quick Guard":"快速防守","Ally Switch":"交換場地","Scald":"熱水","Shell Smash":"破殼","Heal Pulse":"治癒波動","Hex":"禍不單行","Sky Drop":"自由落體","Shift Gear":"換檔","Circle Throw":"巴投","Incinerate":"燒盡","Quash":"延後","Acrobatics":"雜技","Reflect Type":"鏡面屬性","Retaliate":"報仇","Final Gambit":"搏命","Bestow":"傳遞禮物","Inferno":"煉獄","Water Pledge":"水之誓約","Fire Pledge":"火之誓約","Grass Pledge":"草之誓約","Volt Switch":"伏特替換","Struggle Bug":"蟲之抵抗","Bulldoze":"重踏","Frost Breath":"冰息","Dragon Tail":"龍尾","Work Up":"自我激勵","Electroweb":"電網","Wild Charge":"瘋狂伏特","Drill Run":"直衝鑽","Dual Chop":"二連劈","Heart Stamp":"愛心印章","Horn Leech":"木角","Sacred Sword":"聖劍","Razor Shell":"貝殼刃","Heat Crash":"高溫重壓","Leaf Tornado":"青草攪拌器","Steamroller":"瘋狂滾壓","Cotton Guard":"棉花防守","Night Daze":"暗黑爆破","Psystrike":"精神擊破","Tail Slap":"掃尾拍打","Hurricane":"暴風","Head Charge":"爆炸頭突擊","Gear Grind":"齒輪飛盤","Searing Shot":"火焰彈","Techno Blast":"高科技光炮","Relic Song":"古老之歌","Secret Sword":"神秘之劍","Glaciate":"冰封世界","Bolt Strike":"雷擊","Blue Flare":"青焰","Fiery Dance":"火之舞","Freeze Shock":"冰凍伏特","Ice Burn":"極寒冷焰","Snarl":"大聲咆哮","Icicle Crash":"冰柱墜擊","V-create":"Ｖ熱焰","Fusion Flare":"交錯火焰","Fusion Bolt":"交錯閃電","Flying Press":"飛身重壓","Mat Block":"掀榻榻米","Belch":"打嗝","Rototiller":"耕地","Sticky Web":"黏黏網","Fell Stinger":"致命針刺","Phantom Force":"潛靈奇襲","Trick-or-Treat":"萬聖夜","Noble Roar":"戰吼","Ion Deluge":"等離子浴","Parabolic Charge":"拋物面充電","Forest’s Curse":"森林詛咒","Petal Blizzard":"落英繽紛","Freeze-Dry":"冷凍乾燥","Disarming Voice":"魅惑之聲","Parting Shot":"拋下狠話","Topsy-Turvy":"顛倒","Draining Kiss":"吸取之吻","Crafty Shield":"戲法防守","Flower Shield":"鮮花防守","Grassy Terrain":"青草場地","Misty Terrain":"薄霧場地","Electrify":"輸電","Play Rough":"嬉鬧","Fairy Wind":"妖精之風","Moonblast":"月亮之力","Boomburst":"爆音波","Fairy Lock":"妖精之鎖","King’s Shield":"王者盾牌","Play Nice":"和睦相處","Confide":"密語","Diamond Storm":"鑽石風暴","Steam Eruption":"蒸汽爆炸","Hyperspace Hole":"異次元洞","Water Shuriken":"飛水手裡劍","Mystical Fire":"魔法火焰","Spiky Shield":"尖刺防守","Aromatic Mist":"芳香薄霧","Eerie Impulse":"怪異電波","Venom Drench":"毒液陷阱","Powder":"粉塵","Geomancy":"大地掌控","Magnetic Flux":"磁場操控","Happy Hour":"歡樂時光","Electric Terrain":"電氣場地","Dazzling Gleam":"魔法閃耀","Celebrate":"慶祝","Hold Hands":"牽手","Baby-Doll Eyes":"圓瞳","Nuzzle":"蹭蹭臉頰","Hold Back":"手下留情","Infestation":"死纏爛打","Power-Up Punch":"增強拳","Oblivion Wing":"死亡之翼","Thousand Arrows":"千箭齊發","Thousand Waves":"千波激盪","Land’s Wrath":"大地神力","Light of Ruin":"破滅之光","Origin Pulse":"根源波動","Precipice Blades":"斷崖之劍","Dragon Ascent":"畫龍點睛","Hyperspace Fury":"異次元猛攻","Breakneck Blitz":"究極無敵大衝撞","All-Out Pummeling":"全力無雙激烈拳","Supersonic Skystrike":"極速俯衝轟烈撞","Acid Downpour":"強酸劇毒滅絕雨","Tectonic Rage":"地隆嘯天大終結","Continental Crush":"毀天滅地巨岩墜","Savage Spin-Out":"絕對捕食迴旋斬","Never-Ending Nightmare":"無盡暗夜之誘惑","Corkscrew Crash":"超絕螺旋連擊","Inferno Overdrive":"超強極限爆焰彈","Hydro Vortex":"超級水流大漩渦","Bloom Doom":"絢爛繽紛花怒放","Gigavolt Havoc":"終極伏特狂雷閃","Shattered Psyche":"至高精神破壞波","Subzero Slammer":"激狂大地萬里冰","Devastating Drake":"究極巨龍震天地","Black Hole Eclipse":"黑洞吞噬萬物滅","Twinkle Tackle":"可愛星星飛天撞","Catastropika":"皮卡皮卡必殺擊","Shore Up":"集沙","First Impression":"迎頭一擊","Baneful Bunker":"碉堡","Spirit Shackle":"縫影","Darkest Lariat":"ＤＤ金勾臂","Sparkling Aria":"泡影的詠歎調","Ice Hammer":"冰錘","Floral Healing":"花療","High Horsepower":"十萬馬力","Strength Sap":"吸取力量","Solar Blade":"日光刃","Leafage":"樹葉","Spotlight":"聚光燈","Toxic Thread":"毒絲","Laser Focus":"磨礪","Gear Up":"輔助齒輪","Throat Chop":"地獄突刺","Pollen Puff":"花粉團","Anchor Shot":"擲錨","Psychic Terrain":"精神場地","Lunge":"猛撲","Fire Lash":"火焰鞭","Power Trip":"囂張","Burn Up":"燃盡","Speed Swap":"速度互換","Smart Strike":"修長之角","Purify":"淨化","Revelation Dance":"覺醒之舞","Core Enforcer":"核心懲罰者","Trop Kick":"熱帶踢","Instruct":"號令","Beak Blast":"鳥嘴加農炮","Clanging Scales":"鱗片噪音","Dragon Hammer":"龍錘","Brutal Swing":"狂舞揮打","Aurora Veil":"極光幕","Sinister Arrow Raid":"遮天蔽日暗影箭","Malicious Moonsault":"極惡飛躍粉碎擊","Oceanic Operetta":"海神莊嚴交響樂","Guardian of Alola":"巨人衛士・阿羅拉","Soul-Stealing 7-Star Strike":"七星奪魂腿","Stoked Sparksurfer":"駕雷馭電戲衝浪","Pulverizing Pancake":"認真起來大爆擊","Extreme Evoboost":"九彩昇華齊聚頂","Genesis Supernova":"起源超新星大爆炸","Shell Trap":"陷阱甲殼","Fleur Cannon":"花朵加農炮","Psychic Fangs":"精神之牙","Stomping Tantrum":"跺腳","Shadow Bone":"暗影之骨","Accelerock":"衝岩","Liquidation":"水流裂破","Prismatic Laser":"稜鏡鐳射","Spectral Thief":"暗影偷盜","Sunsteel Strike":"流星閃衝","Moongeist Beam":"暗影之光","Tearful Look":"淚眼汪汪","Zing Zap":"麻麻刺刺","Nature’s Madness":"自然之怒","Multi-Attack":"多屬性攻擊","10,000,000 Volt Thunderbolt":"千萬伏特","Mind Blown":"驚爆大頭","Plasma Fists":"等離子閃電拳","Photon Geyser":"光子噴湧","Light That Burns the Sky":"焚天滅世熾光爆","Searing Sunraze Smash":"日光迴旋下蒼穹","Menacing Moonraze Maelstrom":"月華飛濺落靈霄","Let’s Snuggle Forever":"親密無間大亂揍","Splintered Stormshards":"狼嘯石牙颶風暴","Clangorous Soulblaze":"熾魂熱舞烈音爆","Zippy Zap":"電電加速","Splishy Splash":"滔滔衝浪","Floaty Fall":"飄飄墜落","Pika Papow":"閃閃雷光","Bouncy Bubble":"活活氣泡","Buzzy Buzz":"麻麻電擊","Sizzly Slide":"熊熊火爆","Glitzy Glow":"嘩嘩氣場","Baddy Bad":"壞壞領域","Sappy Seed":"茁茁轟炸","Freezy Frost":"冰冰霜凍","Sparkly Swirl":"亮亮風暴","Veevee Volley":"砰砰擊破","Double Iron Bash":"鋼拳雙擊","Max Guard":"極巨防壁","Dynamax Cannon":"極巨炮","Snipe Shot":"狙擊","Jaw Lock":"緊咬不放","Stuff Cheeks":"大快朵頤","No Retreat":"背水一戰","Tar Shot":"瀝青射擊","Magic Powder":"魔法粉","Dragon Darts":"龍箭","Teatime":"茶會","Octolock":"蛸固","Bolt Beak":"電喙","Fishious Rend":"鰓咬","Court Change":"換場","Max Flare":"極巨火爆","Max Flutterby":"極巨蟲蠱","Max Lightning":"極巨閃電","Max Strike":"極巨攻擊","Max Knuckle":"極巨拳鬥","Max Phantasm":"極巨幽魂","Max Hailstorm":"極巨寒冰","Max Ooze":"極巨酸毒","Max Geyser":"極巨水流","Max Airstream":"極巨飛衝","Max Starfall":"極巨妖精","Max Wyrmwind":"極巨龍騎","Max Mindstorm":"極巨超能","Max Rockfall":"極巨岩石","Max Quake":"極巨大地","Max Darkness":"極巨惡霸","Max Overgrowth":"極巨草原","Max Steelspike":"極巨鋼鐵","Clangorous Soul":"魂舞烈音爆","Body Press":"撲擊","Decorate":"裝飾","Drum Beating":"鼓擊","Snap Trap":"捕獸夾","Pyro Ball":"火焰球","Behemoth Blade":"巨獸斬","Behemoth Bash":"巨獸彈","Aura Wheel":"氣場輪","Breaking Swipe":"廣域破壞","Branch Poke":"木枝突刺","Overdrive":"破音","Apple Acid":"蘋果酸","Grav Apple":"萬有引力","Spirit Break":"靈魂衝擊","Strange Steam":"神奇蒸汽","Life Dew":"生命水滴","Obstruct":"攔堵","False Surrender":"假跪真撞","Meteor Assault":"流星突擊","Eternabeam":"無極光束","Steel Beam":"鐵蹄光線","Expanding Force":"廣域戰力","Steel Roller":"鐵滾輪","Scale Shot":"鱗射","Meteor Beam":"流星光束","Shell Side Arm":"臂貝武器","Misty Explosion":"薄霧炸裂","Grassy Glide":"青草滑梯","Rising Voltage":"電力上升","Terrain Pulse":"大地波動","Skitter Smack":"爬擊","Burning Jealousy":"妒火","Lash Out":"洩憤","Poltergeist":"靈騷","Corrosive Gas":"腐蝕氣體","Coaching":"指導","Flip Turn":"快速折返","Triple Axel":"三旋擊","Dual Wingbeat":"雙翼","Scorching Sands":"熱沙大地","Jungle Healing":"叢林治療","Wicked Blow":"暗冥強擊","Surging Strikes":"水流連打","Thunder Cage":"雷電囚籠","Dragon Energy":"巨龍威能","Freezing Glare":"冰冷視線","Fiery Wrath":"怒火中燒","Thunderous Kick":"雷鳴蹴擊","Glacial Lance":"雪矛","Astral Barrage":"星碎","Eerie Spell":"詭異咒語","Dire Claw":"剋命爪","Psyshield Bash":"屏障猛攻","Power Shift":"力量轉換","Stone Axe":"岩斧","Springtide Storm":"陽春風暴","Mystical Power":"神秘之力","Raging Fury":"大憤慨","Wave Crash":"波動衝","Chloroblast":"葉綠爆震","Mountain Gale":"冰山風","Victory Dance":"勝利之舞","Headlong Rush":"突飛猛撲","Barb Barrage":"毒千針","Esper Wing":"氣場之翼","Bitter Malice":"冤冤相報","Shelter":"閉關","Triple Arrows":"三連箭","Infernal Parade":"群魔亂舞","Ceaseless Edge":"秘劍・千重濤","Bleakwind Storm":"枯葉風暴","Wildbolt Storm":"鳴雷風暴","Sandsear Storm":"熱沙風暴","Lunar Blessing":"新月祈禱","Take Heart":"勇氣填充","Tera Blast":"太晶爆發","Silk Trap":"線阱","Axe Kick":"下壓踢","Last Respects":"掃墓","Lumina Crash":"琉光衝激","Order Up":"上菜","Jet Punch":"噴射拳","Spicy Extract":"辣椒精華","Spin Out":"疾速轉輪","Population Bomb":"鼠數兒","Ice Spinner":"冰旋","Glaive Rush":"巨劍突擊","Revival Blessing":"復生祈禱","Salt Cure":"鹽醃","Triple Dive":"三連鑽","Mortal Spin":"晶光轉轉","Doodle":"描繪","Fillet Away":"甩肉","Kowtow Cleave":"仆斬","Flower Trick":"千變萬花","Torch Song":"閃焰高歌","Aqua Step":"流水旋舞","Raging Bull":"怒牛","Make It Rain":"淘金潮","Psyblade":"精神劍","Hydro Steam":"水蒸氣","Ruination":"大災難","Collision Course":"全開猛撞","Electro Drift":"閃電猛衝","Shed Tail":"斷尾","Chilly Reception":"冷笑話","Tidy Up":"大掃除","Snowscape":"雪景","Pounce":"蟲撲","Trailblaze":"起草","Chilling Water":"潑冷水","Hyper Drill":"強力鑽","Twin Beam":"雙光束","Rage Fist":"憤怒之拳","Armor Cannon":"鎧農炮","Bitter Blade":"悔念劍","Double Shock":"電光雙擊","Gigaton Hammer":"巨力錘","Comeuppance":"復仇","Aqua Cutter":"水波刀","Blazing Torque":"灼熱暴衝","Wicked Torque":"黑暗暴衝","Noxious Torque":"劇毒暴衝","Combat Torque":"格鬥暴衝","Magical Torque":"魔法暴衝","Blood Moon":"血月","Matcha Gotcha":"刷刷茶炮","Syrup Bomb":"糖漿炸彈","Ivy Cudgel":"棘藤棒","Electro Shot":"電光束","Tera Starstorm":"晶光星群","Fickle Beam":"隨機光","Burning Bulwark":"火焰守護","Thunderclap":"迅雷","Mighty Cleave":"強刃攻擊","Tachyon Cutter":"迅子利刃","Hard Press":"硬壓","Dragon Cheer":"龍聲鼓舞","Alluring Voice":"魅誘之聲","Temper Flare":"豁出去","Supercell Slam":"閃電強襲","Psychic Noise":"精神噪音","Upper Hand":"快手還擊","Malignant Chain":"邪毒鎖鏈","Nihil Light":"歸無之光","Shadow Rush":"黑暗猛撞","Shadow Blast":"黑暗氣旋","Shadow Blitz":"黑暗突擊","Shadow Bolt":"黑暗十萬伏特","Shadow Break":"黑暗碎擊","Shadow Chill":"黑暗急凍","Shadow End":"黑暗終結","Shadow Fire":"黑暗烈焰","Shadow Rave":"黑暗狂歡","Shadow Storm":"黑暗暴風","Shadow Wave":"黑暗波動","Shadow Down":"黑暗降防","Shadow Half":"黑暗半減","Shadow Hold":"黑暗束縛","Shadow Mist":"黑暗黑霧","Shadow Panic":"黑暗恐慌","Shadow Shed":"黑暗消除","Shadow Sky":"黑暗天空"};
+var SHINY_RANGES="1-488,491-492,495-717,719,722-745,747-763,765-770,775-777,779-788,791-800,805-806,808-823,827-828,831-832,840-842,848-851,854-867,870,872-873,876-877,884,888-889,894-895,899-901,903-904,906-916,919-930,935-939,944-945,948-949,957-962,965-966,968,971-975,977,979-980,982-983,996-1000";
+
+"use strict";
+/* ---------- 資料表 ---------- */
+var TYPE_ICONS = {a:"⚪",b:"🥊",c:"🪽",d:"☠️",e:"🌍",f:"🪨",g:"🐛",h:"👻",i:"⚙️",j:"🔥",k:"💧",l:"🌿",m:"⚡️",n:"🔮",o:"❄️",p:"🐉",q:"😈",r:"🧚"};
+var SPECIES = SPECIES_DATA.split(";").map(function(s,i){
+  var p = s.split("|");
+  return {dex:i+1, en:p[0], zh:p[1], types:p[2]||""};
+});
+var SHINY = {};
+SHINY_RANGES.split(",").forEach(function(r){
+  var p=r.split("-"), a=+p[0], b=+(p[1]||p[0]);
+  for(var i=a;i<=b;i++) SHINY[i]=true;
+});
+function normName(s){
+  /* 先拆掉重音符號再比對：報怪常寫 Flabebe（無 é），資料表是 Flabébé，
+     不拆的話 é 會被當分隔符切成 "flab b"，主怪抓不到、進化名被誤當主怪 */
+  return (s||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"")
+    .replace(/['’‘]/g,"").replace(/♀/g," female ").replace(/♂/g," male ")
+    .replace(/[^a-z0-9]+/g," ").trim().replace(/\s+/g," ");
+}
+var SPECIES_BY_NORM = {};
+SPECIES.forEach(function(sp){
+  SPECIES_BY_NORM[normName(sp.en)] = sp;
+});
+SPECIES_BY_NORM["nidoran female"]=SPECIES[28];
+SPECIES_BY_NORM["nidoran male"]=SPECIES[31];
+SPECIES_BY_NORM["nidoran"]=SPECIES[28];
+var MOVE_BY_NORM = {};
+Object.keys(MOVE_DATA).forEach(function(k){ MOVE_BY_NORM[normName(k)] = MOVE_DATA[k]; });
+/* GO 專用／別名招式 */
+var MOVE_ALIAS = {
+  "land s wrath":"大地神力","lands wrath":"大地神力",
+  "sand attack":"潑沙","lock on":"鎖定","weather ball":"氣象球",
+  "hidden power":"覺醒力量","return":"報恩","frustration":"遷怒","struggle":"掙扎",
+  "psystrike":"精神擊破","sacred sword":"聖劍","techno blast":"高科技光炮",
+  "aeroblast":"氣旋攻擊","origin pulse":"根源波動","precipice blades":"斷崖之劍",
+  "dragon ascent":"畫龍點睛","oblivion wing":"死亡之翼","thousand arrows":"千箭齊發",
+  "thousand waves":"千波激盪","core enforcer":"核心懲罰者","fleur cannon":"花朵加農炮",
+  "multi attack":"多屬性攻擊","prismatic laser":"稜鏡鐳射","spectral thief":"暗影偷盜",
+  "sunsteel strike":"流星閃衝","moongeist beam":"暗影之光","photon geyser":"光子噴湧",
+  "plasma fists":"等離子閃電拳","mind blown":"驚爆大頭","double iron bash":"鋼拳雙擊",
+  "dynamax cannon":"極巨炮","eternabeam":"無極光束","behemoth blade":"巨獸斬",
+  "behemoth bash":"巨獸彈","glacial lance":"雪矛","astral barrage":"星碎",
+  "wicked blow":"暗冥強擊","surging strikes":"水流連打","sparkling aria":"泡影的詠歎調",
+  "shadow bone":"暗影之骨","aura wheel":"氣場輪","flying press":"飛身重壓",
+  "v create":"Ｖ熱焰","freeze shock":"冰凍伏特","ice burn":"極寒冷焰",
+  "secret sword":"神秘之劍","relic song":"古老之歌","nature s madness":"自然之怒",
+  "natures madness":"自然之怒","trailblaze":"起草","chilling water":"潑冷水",
+  "raging bull":"怒牛","order up":"上菜","ivy cudgel":"棘藤棒",
+  "matcha gotcha":"刷刷茶炮","syrup bomb":"糖漿炸彈","burning bulwark":"火焰守護",
+  "thunderclap":"迅雷","mighty cleave":"強刃攻擊","tachyon cutter":"迅子利刃",
+  "hard press":"硬壓","dragon cheer":"龍聲鼓舞","alluring voice":"魅誘之聲",
+  "temper flare":"豁出去","supercell slam":"閃電強襲","psychic noise":"精神噪音",
+  "upper hand":"快手還擊","malignant chain":"邪毒鎖鏈","fickle beam":"隨機光",
+  "burning jealousy":"妒火","lash out":"洩憤","poltergeist":"靈騷",
+  "corrosive gas":"腐蝕氣體","coaching":"指導","flip turn":"快速折返",
+  "triple axel":"三旋擊","dual wingbeat":"雙翼","scorching sands":"熱沙大地",
+  "jungle healing":"叢林治療","surging strikes":"水流連打","thunderous kick":"雷鳴蹴擊",
+  "dragon darts":"龍箭","bolt beak":"電喙","fishious rend":"鰓咬",
+  "apple acid":"蘋果酸","grav apple":"萬有引力","spirit break":"靈魂衝擊",
+  "strange steam":"神奇蒸氣","life dew":"生命水滴","obstruct":"攔堵",
+  "false surrender":"假跪真撞","meteor assault":"流星突擊","eternabeam":"無極光束",
+  "steel beam":"鐵蹄光線","expanding force":"廣域戰力","steel roller":"鐵滾輪",
+  "scale shot":"鱗射","meteor beam":"流星光束","shell side arm":"臂貝武器",
+  "misty explosion":"薄霧炸裂","grassy glide":"青草滑梯","rising voltage":"電力上升",
+  "terrain pulse":"大地波動","skitter smack":"爬擊","burning jealousy":"妒火",
+  "lash out":"洩憤","flip turn":"快速折返","triple axel":"三旋擊"
+};
+Object.keys(MOVE_ALIAS).forEach(function(k){ if(!MOVE_BY_NORM[k]) MOVE_BY_NORM[k]=MOVE_ALIAS[k]; });
+/* GO 專用／本傳表沒有的招式：超極巨招式、極巨回復等（繁中依 GO 官方名） */
+MOVE_BY_NORM["gulp missile"]="一口飛彈";
+MOVE_BY_NORM["pyroball"]="火焰球";
+MOVE_BY_NORM["vice grip"]="夾住";
+MOVE_BY_NORM["max spirit"]="極巨回復";
+MOVE_BY_NORM["max attack"]="極巨攻擊";
+MOVE_BY_NORM["max behemoth blade"]="巨獸斬";
+MOVE_BY_NORM["max behemoth bash"]="巨獸彈";
+MOVE_BY_NORM["max dynamax cannon"]="極巨炮";
+[["g max vine lash","超極巨灰飛鞭滅"],["g max wildfire","超極巨地獄滅焰"],
+ ["g max cannonade","超極巨水砲轟滅"],["g max befuddle","超極巨蝶影蠱惑"],
+ ["g max volt crash","超極巨萬雷轟頂"],["g max gold rush","超極巨特大金幣"],
+ ["g max chi strike","超極巨會心一擊"],["g max terror","超極巨幻影幽魂"],
+ ["g max foam burst","超極巨激漩泡渦"],["g max resonance","超極巨極光旋律"],
+ ["g max cuddle","超極巨熱情擁抱"],["g max replenish","超極巨資源再生"],
+ ["g max malodor","超極巨臭氣沖天"],["g max meltdown","超極巨液金熔擊"],
+ ["g max drum solo","超極巨狂擂亂打"],["g max fireball","超極巨破陣火球"],
+ ["g max hydrosnipe","超極巨狙擊神射"],["g max wind rage","超極巨旋風襲捲"],
+ ["g max gravitas","超極巨天道七星"],["g max stonesurge","超極巨岩陣以待"],
+ ["g max volcalith","超極巨炎石噴發"],["g max tartness","超極巨酸不溜丟"],
+ ["g max sweetness","超極巨瓊漿玉液"],["g max sandblast","超極巨沙塵漫天"],
+ ["g max stun shock","超極巨異毒電場"],["g max centiferno","超極巨百火焚野"],
+ ["g max smite","超極巨天譴雷誅"],["g max snooze","超極巨睡魔降臨"],
+ ["g max finale","超極巨幸福圓滿"],["g max steelsurge","超極巨鋼鐵陣法"],
+ ["g max depletion","超極巨劣化衰變"],["g max one blow","超極巨奪命一擊"],
+ ["g max rapid flow","超極巨流水連擊"]
+].forEach(function(p){ MOVE_BY_NORM[p[0]]=p[1]; });
+/* 屬性變體招式：Weather Ball Ice、Weather Ball (Ice)、Hidden Power Fighting、
+   Techno Blast (Fire)、Aura Wheel Dark … 一律翻成「招式名（屬性）」 */
+var MOVE_TYPE_ZH={normal:"一般",fire:"火",water:"水",electric:"電",grass:"草",ice:"冰",
+  fighting:"格鬥",poison:"毒",ground:"地面",flying:"飛行",psychic:"超能力",bug:"蟲",
+  rock:"岩石",ghost:"幽靈",dragon:"龍",dark:"惡",steel:"鋼",fairy:"妖精"};
+["weather ball","hidden power","techno blast","aura wheel","multi attack","judgment",
+ "terrain pulse","revelation dance","natural gift","ivy cudgel","raging bull"].forEach(function(base){
+  if(!MOVE_BY_NORM[base]) return;
+  Object.keys(MOVE_TYPE_ZH).forEach(function(t){
+    MOVE_BY_NORM[base+" "+t]=MOVE_BY_NORM[base]+"（"+MOVE_TYPE_ZH[t]+"）";
+  });
+});
+/* 驅動卡／形態寫法：Techno Blast Burn、Raging Bull Blaze、Ivy Cudgel Wellspring … */
+[["techno blast burn","高科技光炮（火）"],["techno blast chill","高科技光炮（冰）"],
+ ["techno blast douse","高科技光炮（水）"],["techno blast shock","高科技光炮（電）"],
+ ["raging bull combat","怒牛（格鬥）"],["raging bull blaze","怒牛（火）"],
+ ["raging bull aqua","怒牛（水）"],["ivy cudgel hearthflame","棘藤棒（火）"],
+ ["ivy cudgel wellspring","棘藤棒（水）"],["ivy cudgel cornerstone","棘藤棒（岩石）"]
+].forEach(function(p){ MOVE_BY_NORM[p[0]]=p[1]; });
+/* 連寫寫法（Pyroball、Solarbeam）也能比對；有歧義的連寫不收 */
+var MOVE_BY_NOSPACE={};
+Object.keys(MOVE_BY_NORM).forEach(function(k){
+  var ns=k.replace(/ /g,"");
+  if(ns in MOVE_BY_NOSPACE){ if(MOVE_BY_NOSPACE[ns]!==MOVE_BY_NORM[k]) MOVE_BY_NOSPACE[ns]=null; }
+  else MOVE_BY_NOSPACE[ns]=MOVE_BY_NORM[k];
+});
+/* 已知中文招式名集合：招式行中英混合（如「細雪 / Weather Ball Ice」）時，
+   中文那側直接辨識保留，英文那側照常翻譯 */
+var MOVE_ZH_SET={};
+Object.keys(MOVE_BY_NORM).forEach(function(k){ MOVE_ZH_SET[MOVE_BY_NORM[k]]=true; });
+var MOVE_ZH_ALIAS={"冰焰":"極寒冷焰","一口導彈":"一口飛彈","逆麟":"逆鱗"};
+["氣象球","覺醒力量","高科技光炮","氣場輪","多屬性攻擊","制裁光礫","大地波動",
+ "覺醒之舞","自然之恩","棘藤棒","怒牛"].forEach(function(base){
+  Object.keys(MOVE_TYPE_ZH).forEach(function(t){
+    var zh=base+"（"+MOVE_TYPE_ZH[t]+"）";
+    MOVE_ZH_ALIAS[base+MOVE_TYPE_ZH[t]]=zh;
+    MOVE_ZH_ALIAS[MOVE_TYPE_ZH[t]+"系"+base]=zh;
+  });
+});
+Object.keys(MOVE_ZH_ALIAS).forEach(function(k){ MOVE_ZH_SET[k]=true; });
+var MOVE_ZH_LIST=Object.keys(MOVE_ZH_SET).filter(function(z){return z.length>=2;})
+  .sort(function(a,b){return b.length-a.length;});
+function translateMove(rm){
+  var raw=(rm||"").trim().replace(/\s+/g," ");
+  var pm=raw.match(/(\+\+?)(?=\s|$|[（(])/)||raw.match(/(\+\+?)\s*$/), plus=pm?pm[1]:"";
+  var core=raw.replace(/\+\+?/g,"").replace(/[*＊]+$/,"")
+    .replace(/\s*[（(](?:legacy|elite|絕版)[）)]$/i,"").trim();
+  var zhCore=core.replace(/\s+/g,"").replace(/\(/g,"（").replace(/\)/g,"）");
+  if(MOVE_ZH_ALIAS[zhCore]) return MOVE_ZH_ALIAS[zhCore]+plus;
+  if(MOVE_ZH_SET[zhCore]) return zhCore+plus;
+  var n=normName(core).replace(/\s+(legacy|elite tm|elite)$/,"").replace(/\s+type$/,"");
+  var zh=MOVE_BY_NORM[n]||MOVE_BY_NOSPACE[n.replace(/ /g,"")];
+  if(!zh){
+    /* 通用屬性後綴：已知招式名＋屬性字（如 Judgment Fire） */
+    var parts=n.split(" "), last=parts[parts.length-1];
+    if(parts.length>1 && MOVE_TYPE_ZH[last]){
+      var b=parts.slice(0,-1).join(" ");
+      if(MOVE_BY_NORM[b]) zh=MOVE_BY_NORM[b]+"（"+MOVE_TYPE_ZH[last]+"）";
+    }
+  }
+  return zh?zh+plus:null;
+}
+
+/* 天城文音譯（常見怪固定寫法，其餘自動音譯） */
+var DEV_OVERRIDE = {
+  "Mesprit":"एम्स्प्रिट","Azelf":"एज़ेल्फ़","Uxie":"युक्सी","Gible":"गिब्ल",
+  "Lucario":"लुकारियो","Cinderace":"सिंडरएस","Crobat":"क्रोबैट","Charizard":"चारिज़ार्ड",
+  "Pikachu":"पिकाचू","Mewtwo":"म्यूटू","Mew":"म्यू","Rayquaza":"रेक्वाज़ा",
+  "Kyogre":"क्योग्रे","Groudon":"ग्राउडॉन","Dialga":"डियाल्गा","Palkia":"पाल्किया",
+  "Giratina":"जिराटीना","Arceus":"आर्सियस","Dragonite":"ड्रैगनाइट","Tyranitar":"टायरैनिटार",
+  "Garchomp":"गारचॉम्प","Metagross":"मेटाग्रॉस","Salamence":"सैलामेंस","Hydreigon":"हाइड्राइगॉन",
+  "Volcarona":"वोल्कारोना","Zekrom":"ज़ेक्रोम","Reshiram":"रेशिराम","Kyurem":"क्यूरम",
+  "Landorus":"लैंडोरस","Thundurus":"थंडरस","Tornadus":"टॉरनेडस","Enamorus":"एनामोरस",
+  "Xerneas":"ज़र्नियस","Yveltal":"इवेल्टल","Zygarde":"ज़ाइगार्ड","Solgaleo":"सोल्गैलियो",
+  "Lunala":"लुनाला","Necrozma":"नेक्रोज़्मा","Zacian":"ज़ेशियन","Zamazenta":"ज़ामाज़ेंटा",
+  "Eternatus":"इटर्नेटस","Urshifu":"उर्शिफू","Calyrex":"कैलिरेक्स","Regigigas":"रेजीगिगास",
+  "Heatran":"हीट्रान","Cresselia":"क्रेसेलिया","Darkrai":"डार्कराई","Shaymin":"शेमिन",
+  "Manaphy":"मनाफी","Jirachi":"जिराची","Celebi":"सेलेबी","Lugia":"लूगिया","Ho-Oh":"हो-ओह",
+  "Suicune":"सुइकून","Raikou":"राइको","Entei":"एंटेई","Articuno":"आर्टिकूनो",
+  "Zapdos":"ज़ैप्डोस","Moltres":"मोल्ट्रेस","Snorlax":"स्नोर्लैक्स","Gengar":"गेंगार",
+  "Machamp":"मचैम्प","Rhyperior":"राइपेरियर","Togekiss":"टोगेकिस","Mamoswine":"मैमोस्वाइन",
+  "Electivire":"इलेक्टिवायर","Magmortar":"मैग्मोर्टार","Roserade":"रोज़रेड",
+  "Chandelure":"शैन्डेल्योर","Excadrill":"एक्सकाड्रिल","Conkeldurr":"कंकल्डर",
+  "Darmanitan":"डार्मैनिटन","Haxorus":"हैक्सोरस","Terrakion":"टेराकियन","Virizion":"विरिज़ियन",
+  "Cobalion":"कोबैलियन","Keldeo":"केल्डियो","Genesect":"जेनेसेक्ट","Greninja":"ग्रेनिंजा",
+  "Talonflame":"टैलेनफ्लेम","Aegislash":"एजिस्लैश","Goodra":"गुड्रा","Noivern":"नॉइवर्न",
+  "Decidueye":"डिसिड्यूआई","Incineroar":"इन्सिनरोर","Primarina":"प्राइमारिना",
+  "Rillaboom":"रिल्लाबूम","Inteleon":"इंटेलियन","Corviknight":"कोर्विनाइट",
+  "Toxtricity":"टॉक्सट्रिसिटी","Dragapult":"ड्रैगापुल्ट","Melmetal":"मेलमेटल",
+  "Gardevoir":"गार्डेवॉयर","Gallade":"गैलेड","Blaziken":"ब्लेज़िकेन","Swampert":"स्वैम्पर्ट",
+  "Sceptile":"सेप्टाइल","Aggron":"एग्रॉन","Flygon":"फ्लाइगॉन","Milotic":"माइलोटिक",
+  "Absol":"एब्सॉल","Gyarados":"ग्याराडोस","Lapras":"लैप्रस","Vaporeon":"वेपोरियन",
+  "Jolteon":"जोल्टियॉन","Flareon":"फ्लेयरियॉन","Espeon":"एस्पियॉन","Umbreon":"अम्ब्रियॉन",
+  "Leafeon":"लीफियॉन","Glaceon":"ग्लेसियॉन","Sylveon":"सिल्वियॉन","Eevee":"ईवी",
+  "Bulbasaur":"बल्बासौर","Venusaur":"वीनसौर","Blastoise":"ब्लास्टॉइस","Alakazam":"अलाकाज़ाम",
+  "Golem":"गोलेम","Ampharos":"एम्फेरोस","Heracross":"हेराक्रॉस","Blissey":"ब्लिसी",
+  "Sneasel":"स्नीज़ल","Weavile":"वीवाइल","Magnezone":"मैग्नेज़ोन","Tangrowth":"टैंग्रोथ",
+  "Porygon-Z":"पोरीगॉन-ज़ेड","Rotom":"रोटॉम","Gallade":"गैलेड","Froslass":"फ्रॉसलैस",
+  "Serperior":"सर्पीरियर","Emboar":"एम्बोर","Samurott":"सैमुरॉट","Krookodile":"क्रूकॉडाइल",
+  "Zoroark":"ज़ोरोआर्क","Reuniclus":"रियूनिक्लस","Gothitelle":"गॉथिटेल","Ferrothorn":"फेरोथॉर्न",
+  "Eelektross":"ईलेक्ट्रॉस","Golurk":"गोलर्क","Bisharp":"बिशार्प","Braviary":"ब्रेवीयरी",
+  "Mandibuzz":"मैंडिबज़","Mienshao":"मियेनशाओ","Druddigon":"ड्रडिगॉन","Golurk":"गोलर्क",
+  "Chesnaught":"चेसनॉट","Delphox":"डेल्फॉक्स","Diggersby":"डिगर्सबी","Florges":"फ्लॉर्जेस",
+  "Flabébé":"फ्लाबेबे","Floette":"फ्लोएट",
+  "Pangoro":"पैंगोरो","Malamar":"मैलामार","Barbaracle":"बार्बेरेकल","Dragalge":"ड्रैगाल्ज",
+  "Clawitzer":"क्लॉविट्ज़र","Heliolisk":"हेलियोलिस्क","Tyrantrum":"टायरैंट्रम","Aurorus":"ऑरोरस",
+  "Hawlucha":"हॉवलूचा","Trevenant":"ट्रेवेनैंट","Gourgeist":"गॉर्गाइस्ट","Avalugg":"एवलग",
+  "Toucannon":"टूकैनन","Vikavolt":"विकावोल्ट","Ribombee":"रिबॉम्बी","Bewear":"बिवेयर",
+  "Tsareena":"ज़ारीना","Comfey":"कॉम्फे","Oranguru":"ओरांगुरु","Passimian":"पसीमियन",
+  "Golisopod":"गोलिसोपोड","Palossand":"पैलोसैंड","Pyukumuku":"प्युकुमुकु","Silvally":"सिल्वैली",
+  "Kommo-o":"कोम्मो-ओ","Tapu Koko":"तापु कोको","Tapu Lele":"तापु लेले","Tapu Bulu":"तापु बुलु",
+  "Tapu Fini":"तापु फीनी","Nihilego":"निहिलिगो","Buzzwole":"बज़वोल","Pheromosa":"फेरोमोसा",
+  "Xurkitree":"ज़र्किट्री","Celesteela":"सेलेस्टीला","Kartana":"कर्ताना","Guzzlord":"गज़लॉर्ड",
+  "Naganadel":"नागानाडेल","Stakataka":"स्टाकाटाका","Blacephalon":"ब्लेसफेलॉन","Zeraora":"ज़ेराओरा",
+  "Greedent":"ग्रीडेंट","Corviknight":"कोर्विनाइट","Drednaw":"ड्रेडनॉ","Coalossal":"कोलॉसल",
+  "Appletun":"एपलटन","Flapple":"फ्लैपल","Sandaconda":"सैंडाकोंडा","Cramorant":"क्रैमोरैंट",
+  "Barraskewda":"बैरास्क्यूडा","Obstagoon":"ऑब्स्टागून","Perrserker":"पर्सर्कर","Cursola":"कर्सोला",
+  "Sirfetch'd":"सरफेच्ड","Mr. Rime":"मिस्टर राइम","Runerigus":"रूनरिगस","Alcremie":"अलक्रीमी",
+  "Falinks":"फैलिंक्स","Pincurchin":"पिनकर्चिन","Snom":"स्नॉम","Frosmoth":"फ्रॉसमॉथ",
+  "Stonjourner":"स्टोनजर्नर","Eiscue":"आइसक्यू","Indeedee":"इंडिडी","Morpeko":"मॉर्पेको",
+  "Copperajah":"कॉपराजा","Dracozolt":"ड्रैकोज़ोल्ट","Arctozolt":"आर्क्टोज़ोल्ट","Dracovish":"ड्रैकोविश",
+  "Arctovish":"आर्क्टोविश","Duraludon":"ड्यूरालुडॉन","Dreepy":"ड्रीपी","Regieleki":"रेजीइलेकी",
+  "Regidrago":"रेजीड्रैगो","Glastrier":"ग्लैस्ट्रियर","Spectrier":"स्पेक्ट्रियर","Wyrdeer":"वायर्डियर",
+  "Kleavor":"क्लीवर","Ursaluna":"उर्सालूना","Basculegion":"बैस्क्यूलीजियन","Sneasler":"स्नीज़लर",
+  "Overqwil":"ओवरक्विल","Meowscarada":"म्याउस्कराडा","Skeledirge":"स्केलेडिर्ज","Quaquaval":"क्वाक्वावल",
+  "Pawmot":"पॉमॉट","Maushold":"माउशोल्ड","Dachsbun":"डैक्सबन","Arboliva":"आर्बोलिवा",
+  "Garganacl":"गार्गानैकल","Armarouge":"आर्मारूज","Ceruledge":"सेरूलेज","Bellibolt":"बेलीबोल्ट",
+  "Kilowattrel":"किलोवाट्रेल","Mabosstiff":"माबॉस्टिफ","Grafaiai":"ग्राफायाई","Brambleghast":"ब्रैम्बलघास्ट",
+  "Toedscruel":"टोडस्क्रूएल","Klawf":"क्लॉफ","Scovillain":"स्कोविलेन","Rabsca":"रैब्स्का",
+  "Flittle":"फ्लिटल","Espathra":"एस्पाथ्रा","Tinkaton":"टिंकाटन","Wugtrio":"वगट्रियो",
+  "Bombirdier":"बॉम्बर्डियर","Palafin":"पैलाफिन","Revavroom":"रेवावरूम","Cyclizar":"साइक्लिज़ार",
+  "Orthworm":"ऑर्थवर्म","Glimmora":"ग्लिमोरा","Houndstone":"हाउंडस्टोन","Flamigo":"फ्लैमिगो",
+  "Cetitan":"सेटिटन","Veluza":"वेलूज़ा","Dondozo":"डोंडोज़ो","Tatsugiri":"तत्सुगिरी",
+  "Annihilape":"एनिहिलेप","Clodsire":"क्लॉडसायर","Farigiraf":"फैरिगिराफ","Dudunsparce":"डडनस्पार्स",
+  "Kingambit":"किंगैम्बिट","Great Tusk":"ग्रेट टस्क","Scream Tail":"स्क्रीम टेल","Brute Bonnet":"ब्रूट बोनेट",
+  "Flutter Mane":"फ्लटर मेन","Slither Wing":"स्लिदर विंग","Sandy Shocks":"सैंडी शॉक्स",
+  "Iron Treads":"आयरन ट्रेड्स","Iron Bundle":"आयरन बंडल","Iron Hands":"आयरन हैंड्स",
+  "Iron Jugulis":"आयरन जुगुलिस","Iron Moth":"आयरन मॉथ","Iron Thorns":"आयरन थॉर्न्स",
+  "Roaring Moon":"रोरिंग मून","Iron Valiant":"आयरन वैलियंट","Koraidon":"कोराइडॉन","Miraidon":"मिराइडॉन",
+  "Walking Wake":"वॉकिंग वेक","Iron Leaves":"आयरन लीव्स","Ogerpon":"ओगरपॉन","Terapagos":"टेरापागोस",
+  "Pecharunt":"पेचारंट","Gholdengo":"घोल्डेंगो","Baxcalibur":"बैक्सकैलिबर",
+  "Ninetales":"नाइनटेल्स","Jigglypuff":"जिग्लीपफ","Squirtle":"स्क्वर्टल","Charmander":"चारमैंडर",
+  "Mr. Mime":"मिस्टर माइम","Mime Jr.":"माइम जूनियर","Type: Null":"टाइप नल","Wooper":"वूपेर","Quagsire":"क्वैगसायर","Azumarill":"अज़ुमारिल","Wigglytuff":"विग्लीटफ","Chansey":"चैंसी","Ditto":"डिट्टो","Porygon":"पोरीगॉन"
+};
+function devanagari(name){
+  if(DEV_OVERRIDE[name]) return DEV_OVERRIDE[name];
+  var s = name.toLowerCase().replace(/[^a-z]/g,"");
+  if(!s) return "";
+  var CONS = {b:"ब",d:"ड",f:"फ",g:"ग",h:"ह",j:"ज",k:"क",l:"ल",m:"म",n:"न",p:"प",r:"र",s:"स",t:"ट",v:"व",w:"व",y:"य",z:"ज़"};
+  var MATRA = {a:"ा",e:"े",i:"ि",o:"ो",u:"ु"};
+  var INDEP = {a:"अ",e:"ए",i:"इ",o:"ओ",u:"उ"};
+  var units=[], i=0;
+  while(i<s.length){
+    var two=s.substr(i,2), ch=s[i];
+    if(two==="ch"){units.push({c:"च"});i+=2;}
+    else if(two==="sh"){units.push({c:"श"});i+=2;}
+    else if(two==="th"){units.push({c:"थ"});i+=2;}
+    else if(two==="ph"){units.push({c:"फ"});i+=2;}
+    else if(two==="ck"){units.push({c:"क"});i+=2;}
+    else if(two==="qu"){units.push({c:"क्व"});i+=2;}
+    else if(two==="gh"){units.push({c:"घ"});i+=2;}
+    else if(two==="bh"){units.push({c:"भ"});i+=2;}
+    else if(two==="dh"){units.push({c:"ध"});i+=2;}
+    else if(two==="kh"){units.push({c:"ख"});i+=2;}
+    else if(two==="jh"){units.push({c:"झ"});i+=2;}
+    else if(two==="ee"||two==="ea"){units.push({v:"ी",iv:"ई"});i+=2;}
+    else if(two==="oo"){units.push({v:"ू",iv:"ऊ"});i+=2;}
+    else if(two==="ai"||two==="ay"){units.push({v:"ै",iv:"ऐ"});i+=2;}
+    else if(two==="au"||two==="aw"){units.push({v:"ॉ",iv:"ऑ"});i+=2;}
+    else if(two==="ou"){units.push({v:"ाउ",iv:"आउ"});i+=2;}
+    else if(two==="ow"){units.push({v:"ो",iv:"ओ"});i+=2;}
+    else if(two==="ey"){units.push({v:"े",iv:"ए"});i+=2;}
+    else if(two==="oy"){units.push({v:"ॉय",iv:"ऑय"});i+=2;}
+    else if(two==="ie"){units.push({v:"ी",iv:"ई"});i+=2;}
+    else if(two==="ei"){units.push({v:"े",iv:"ए"});i+=2;}
+    else if(two==="oa"){units.push({v:"ो",iv:"ओ"});i+=2;}
+    else if(two==="ue"||two==="ui"){units.push({v:"ू",iv:"ऊ"});i+=2;}
+    else if(ch==="x"){units.push({c:"क्स"});i+=1;}
+    else if(ch==="c"){units.push({c:(s[i+1]==="e"||s[i+1]==="i"||s[i+1]==="y")?"स":"क"});i+=1;}
+    else if("aeiou".indexOf(ch)>=0){units.push({v:MATRA[ch],iv:INDEP[ch],raw:ch});i+=1;}
+    else if(ch==="y" && (i===s.length-1 || "aeiou".indexOf(s[i+1])<0)){units.push({v:"ी",iv:"ई"});i+=1;}
+    else if(CONS[ch]){units.push({c:CONS[ch],raw:ch});i+=1;}
+    else i+=1;
+  }
+  /* 字尾 silent e */
+  if(units.length>1 && units[units.length-1].raw==="e" && units[units.length-2].c) units.pop();
+  var out="";
+  for(var u=0;u<units.length;u++){
+    var un=units[u], nx=units[u+1];
+    if(un.c){
+      if(nx && nx.v!==undefined){ out+=un.c+nx.v; u++; }
+      else if(nx && nx.c){
+        if((un.raw==="n"||un.raw==="m")) out+="ं";
+        else out+=un.c+"्";
+      }
+      else out+=un.c;
+    }else{
+      var prev=units[u-1];
+      if(prev && prev.v!==undefined && un.raw==="o") out+="यो";
+      else if(prev && prev.v!==undefined && un.raw==="a") out+="या";
+      else out+=un.iv;
+    }
+  }
+  return out;
+}
+
+/* ---------- 國家座標（座標配對用） ---------- */
+var COUNTRY_CENTROID = {
+  TW:[23.7,121],JP:[36.2,138.25],KR:[36.5,127.9],CN:[35,105],HK:[22.3,114.2],MO:[22.2,113.5],
+  SG:[1.35,103.8],MY:[4.2,102],TH:[15.9,101],VN:[14.1,108.3],PH:[12.9,121.8],ID:[-2.2,118],
+  IN:[21.1,78.4],PK:[30,69.3],BD:[23.7,90.4],LK:[7.9,80.7],NP:[28.4,84.1],MM:[21.9,96],
+  KH:[12.7,105],LA:[19.9,102.5],AU:[-25.3,133.8],NZ:[-41.8,172.8],US:[39.8,-98.6],CA:[56.1,-106.3],
+  MX:[23.6,-102.6],BR:[-10.8,-52.9],AR:[-38.4,-63.6],CL:[-31.8,-70.7],PE:[-9.2,-75],CO:[3.4,-73],
+  VE:[7.1,-66.2],EC:[-1.8,-78.2],BO:[-17.1,-64.9],PY:[-23.4,-58.4],UY:[-32.5,-55.8],
+  GB:[54.2,-2.9],IE:[53.4,-8.2],FR:[46.6,2.5],DE:[51.1,10.4],NL:[52.2,5.3],BE:[50.6,4.6],
+  LU:[49.8,6.1],CH:[46.8,8.2],AT:[47.6,14.1],IT:[42.8,12.8],ES:[40.2,-3.6],PT:[39.6,-8],
+  PL:[51.9,19.1],CZ:[49.8,15.5],SK:[48.7,19.7],HU:[47.2,19.5],RO:[45.9,25],BG:[42.7,25.5],
+  GR:[39.1,21.8],HR:[45.3,16.4],SI:[46.1,14.8],RS:[44,20.8],BA:[43.9,17.7],AL:[41.2,20],
+  MK:[41.6,21.7],ME:[42.7,19.4],DK:[56.3,9.5],SE:[62,15],NO:[64.5,11.5],FI:[63.2,25.9],
+  IS:[65,-18.7],EE:[58.6,25],LV:[56.9,24.6],LT:[55.9,23.9],UA:[48.4,31.2],BY:[53.7,27.9],
+  RU:[60,90],TR:[38.9,35.2],IL:[31,34.9],AE:[24.2,54.3],SA:[24.6,45.1],QA:[25.3,51.2],
+  KW:[29.3,47.5],EG:[26.8,30.8],MA:[31.8,-6],DZ:[28.2,1.7],TN:[33.9,9.6],NG:[9.6,7.5],
+  KE:[-0.02,37.9],ZA:[-29,24.7],GH:[7.9,-1.2],ET:[9.1,40.5],TZ:[-6.4,34.9],AO:[-12.3,17.6],
+  MZ:[-17.3,35.5],MG:[-19,47],MU:[-20.2,57.5],PR:[18.2,-66.5],DO:[18.7,-70.2],CU:[21.5,-78.7],
+  JM:[18.1,-77.3],TT:[10.4,-61.3],BS:[24.2,-78],PA:[8.5,-80.8],CR:[9.7,-84],GT:[15.5,-90.3],
+  HN:[15.2,-86.4],SV:[13.8,-88.9],NI:[12.9,-85],BZ:[17.2,-88.7],GY:[5,-59],SR:[4,-56],
+  MT:[35.9,14.4],CY:[35,33],GE:[42.3,43.7],AM:[40.1,44.9],AZ:[40.1,47.6],KZ:[48.2,66.9],
+  UZ:[41.4,64.6],MN:[46.9,103.8],FJ:[-17.8,178],PG:[-6.3,145],GU:[13.4,144.8]
+};
+var COUNTRY_NAME_CODE = {
+  "taiwan":"TW","japan":"JP","south korea":"KR","korea":"KR","china":"CN","hong kong":"HK",
+  "singapore":"SG","malaysia":"MY","thailand":"TH","vietnam":"VN","philippines":"PH",
+  "indonesia":"ID","india":"IN","pakistan":"PK","bangladesh":"BD","sri lanka":"LK","nepal":"NP",
+  "myanmar":"MM","cambodia":"KH","laos":"LA","australia":"AU","new zealand":"NZ",
+  "united states":"US","usa":"US","us":"US","united states of america":"US","canada":"CA","mexico":"MX",
+  "brazil":"BR","argentina":"AR","chile":"CL","peru":"PE","colombia":"CO","venezuela":"VE",
+  "ecuador":"EC","bolivia":"BO","paraguay":"PY","uruguay":"UY","united kingdom":"GB","uk":"GB",
+  "ireland":"IE","france":"FR","germany":"DE","netherlands":"NL","belgium":"BE","luxembourg":"LU",
+  "switzerland":"CH","austria":"AT","italy":"IT","spain":"ES","portugal":"PT","poland":"PL",
+  "czech republic":"CZ","czechia":"CZ","slovakia":"SK","hungary":"HU","romania":"RO","bulgaria":"BG",
+  "greece":"GR","croatia":"HR","slovenia":"SI","serbia":"RS","bosnia and herzegovina":"BA",
+  "albania":"AL","north macedonia":"MK","montenegro":"ME","denmark":"DK","sweden":"SE","norway":"NO",
+  "finland":"FI","iceland":"IS","estonia":"EE","latvia":"LV","lithuania":"LT","ukraine":"UA",
+  "belarus":"BY","russia":"RU","turkey":"TR","türkiye":"TR","israel":"IL",
+  "united arab emirates":"AE","saudi arabia":"SA","qatar":"QA","kuwait":"KW","egypt":"EG",
+  "morocco":"MA","algeria":"DZ","tunisia":"TN","nigeria":"NG","kenya":"KE","south africa":"ZA",
+  "ghana":"GH","ethiopia":"ET","tanzania":"TZ","angola":"AO","mozambique":"MZ","madagascar":"MG",
+  "mauritius":"MU","puerto rico":"PR","dominican republic":"DO","cuba":"CU","jamaica":"JM",
+  "trinidad and tobago":"TT","bahamas":"BS","panama":"PA","costa rica":"CR","guatemala":"GT",
+  "honduras":"HN","el salvador":"SV","nicaragua":"NI","belize":"BZ","guyana":"GY","suriname":"SR",
+  "malta":"MT","cyprus":"CY","georgia":"GE","armenia":"AM","azerbaijan":"AZ","kazakhstan":"KZ",
+  "uzbekistan":"UZ","mongolia":"MN","fiji":"FJ","papua new guinea":"PG","guam":"GU"
+};
+function flagEmoji(code){
+  if(!code || code.length!==2) return "";
+  return String.fromCodePoint(0x1F1E6+code.charCodeAt(0)-65, 0x1F1E6+code.charCodeAt(1)-65);
+}
+function codeFromFlag(flag){
+  var cp=[...flag].map(function(c){return c.codePointAt(0);});
+  if(cp.length>=2 && cp[0]>=0x1F1E6 && cp[0]<=0x1F1FF)
+    return String.fromCharCode(cp[0]-0x1F1E6+65)+String.fromCharCode(cp[1]-0x1F1E6+65);
+  return null;
+}
+/* 地點規則：只有國家名改成國旗 emoji、不顯示國家英文名；
+   其他地名先保留英文原文供配對核對、不翻中文，顯示時由
+   shortenPlaceName 縮成小地名＋城市最多兩段。
+   placeClean 把「Ubud, Bali, Indonesia」整理成 {city:"Ubud, Bali", code:"ID"}、
+   「Asker, Akershus, Norway」→ {city:"Asker, Akershus", code:"NO"}、
+   「Spennymoor, England, United Kingdom」→ {city:"Spennymoor, England", code:"GB"}；
+   國家在前／破折號／括號／無逗號寫法也一樣，只拿掉國家名那一段。
+   只有國家名時 city 留空，之後依座標查英文城市。 */
+var ZH_COUNTRY_CODE = {
+  "台灣":"TW","臺灣":"TW","日本":"JP","韓國":"KR","南韓":"KR","中國":"CN","香港":"HK",
+  "新加坡":"SG","馬來西亞":"MY","泰國":"TH","越南":"VN","菲律賓":"PH","印度尼西亞":"ID",
+  "印尼":"ID","印度":"IN","澳洲":"AU","澳大利亞":"AU","紐西蘭":"NZ","美國":"US","加拿大":"CA",
+  "墨西哥":"MX","巴西":"BR","阿根廷":"AR","智利":"CL","英國":"GB","愛爾蘭":"IE","法國":"FR",
+  "德國":"DE","荷蘭":"NL","比利時":"BE","瑞士":"CH","奧地利":"AT","義大利":"IT","西班牙":"ES",
+  "葡萄牙":"PT","波蘭":"PL","希臘":"GR","瑞典":"SE","挪威":"NO","芬蘭":"FI","丹麥":"DK",
+  "俄羅斯":"RU","土耳其":"TR","以色列":"IL","埃及":"EG","南非":"ZA","肯亞":"KE"
+};
+/* 本身就是城市名的國家名，保留當城市（如 🇸🇬 Singapore） */
+var CITY_STATE_NAMES = {"singapore":1,"monaco":1,"luxembourg":1,"san marino":1,"vatican city":1,"新加坡":1};
+/* 城市名裡含國家字但不可拆的 */
+var PLACE_KEEP = {"mexico city":1,"panama city":1,"kuwait city":1,"guatemala city":1,
+  "belize city":1,"djibouti city":1,"little india":1,"chinatown":1};
+var REGION_FLAG_CODE = {"england":"GB","scotland":"GB","wales":"GB","northern ireland":"GB"};
+/* 美國各州不是國家：Texas／California／Florida／New York 等州名與 TX／CA／NY 等縮寫
+   全部保留英文原文，只有 United States／USA／U.S. 換成 🇺🇸。
+   其他國家的省／州／邦／縣市／都道府縣（Bali、Akershus、Tokyo、Taipei 等）同理保留，
+   只有國家名那一段換國旗。 */
+var US_STATE_ABBR = {
+  "alabama":"AL","alaska":"AK","arizona":"AZ","arkansas":"AR","california":"CA",
+  "colorado":"CO","connecticut":"CT","delaware":"DE","district of columbia":"DC",
+  "florida":"FL","georgia":"GA","hawaii":"HI","idaho":"ID","illinois":"IL",
+  "indiana":"IN","iowa":"IA","kansas":"KS","kentucky":"KY","louisiana":"LA",
+  "maine":"ME","maryland":"MD","massachusetts":"MA","michigan":"MI","minnesota":"MN",
+  "mississippi":"MS","missouri":"MO","montana":"MT","nebraska":"NE","nevada":"NV",
+  "new hampshire":"NH","new jersey":"NJ","new mexico":"NM","new york":"NY",
+  "north carolina":"NC","north dakota":"ND","ohio":"OH","oklahoma":"OK","oregon":"OR",
+  "pennsylvania":"PA","rhode island":"RI","south carolina":"SC","south dakota":"SD",
+  "tennessee":"TN","texas":"TX","utah":"UT","vermont":"VT","virginia":"VA",
+  "washington":"WA","west virginia":"WV","wisconsin":"WI","wyoming":"WY"
+};
+var US_STATE_BY_ABBR = {};
+Object.keys(US_STATE_ABBR).forEach(function(k){ US_STATE_BY_ABBR[US_STATE_ABBR[k]]=k; });
+function segKey(seg){
+  return String(seg||"").trim().toLowerCase().replace(/\s+/g," ").replace(/\.+$/,"");
+}
+function stripZip(seg){
+  /* ZIP 不是地名：Texas 76021／TX 76021-1234 只拿掉郵遞區號，州名保留；
+     整段只有郵遞區號就整段拿掉。沒有這步，含 ZIP 的地點會被當壞城市整段丟掉，
+     之後座標反查只補城市、Texas 就不見了。 */
+  return String(seg||"").trim()
+    .replace(/^\d{5}(?:-\d{4})?$/,"")
+    .replace(/\s+\d{5}(?:-\d{4})?$/,"").trim();
+}
+function usStateOf(seg){
+  var clean=stripZip(seg), key=segKey(clean);
+  if(US_STATE_ABBR[key]) return {name:key,abbr:US_STATE_ABBR[key],text:clean};
+  if(/^[A-Za-z]{2}$/.test(clean) && US_STATE_BY_ABBR[clean.toUpperCase()])
+    return {name:US_STATE_BY_ABBR[clean.toUpperCase()],abbr:clean.toUpperCase(),text:clean};
+  return null;
+}
+/* 地名段去重鍵：全世界都適用。不同層級同名只留一次，如城市 Zaragoza
+   與省 Zaragoza、New York 市與州、Taipei 市與 Taipei；
+   同名加 Village／District／City／Town／Township／County／Province／
+   State 等行政後綴也算同名，如 Baitang 與 Baitang Village、
+   Zaragoza Province／San Diego County，NY 這種州縮寫與
+   New York 全名也算同一個。 */
+function placeSegDedupeKey(seg){
+  var clean=stripZip(seg);
+  var st=usStateOf(clean);
+  if(st && /^[A-Za-z]{2}$/.test(clean)) return st.name;
+  var key=placeSegNorm(clean);
+  if(!key) return segKey(clean);
+  key=key.replace(/^street /,"saint ");
+  key=key.replace(/^(?:city|town|village|township|province|county|district|municipality|prefecture|state|region|department|borough) of /,"");
+  var prev;
+  do{
+    prev=key;
+    key=key.replace(/ (?:village|township|city|town|county|province|prefecture|district|municipality|borough|parish|canton|department|state|region|comarca)$/,"");
+  }while(key!==prev && key.indexOf(" ")>0);
+  return key;
+}
+/* 同名段哪個較完整：帶行政後綴（Baitang Village、Taipei City、
+   San Diego County、Zaragoza Province）比光禿禿的同名段完整，
+   全名比州縮寫（New York 比 NY）完整；同級就保留先出現的。 */
+function placeSegCompleteness(seg){
+  var clean=stripZip(seg), key=segKey(clean);
+  if(/^[a-z]{2}$/.test(key) && usStateOf(clean)) return 0;
+  if(/ (?:village|township|city|town|county|province|prefecture|district|municipality|borough|parish|canton|department|state|region|comarca)$/.test(key)) return 2;
+  if(/^(?:city|town|village|township|province|county|district|municipality|prefecture|state|region|department|borough) of /.test(key)) return 2;
+  return 1;
+}
+function dedupePlaceName(place){
+  /* 連續、相鄰或不同層級的重複地名段只留一個、不冗長，位置照第一次
+     出現處，但內容留較完整的那個：
+     Monzalbarba, Distrito Rural, Zaragoza, Zaragoza, Aragon
+     → Monzalbarba, Distrito Rural, Zaragoza, Aragon；
+     Baitang, Baitang Village, Dacun Township, Changhua County
+     → Baitang Village, Dacun Township, Changhua County。
+     但城市名不可被同名郡／省版蓋掉：Midland, Midland County, Texas
+     → Midland, Texas（小地名＋城市，不是郡名） */
+  var seen={}, out=[];
+  String(place||"").split(",").forEach(function(part){
+    var seg=part.trim();
+    if(!seg) return;
+    var key=placeSegDedupeKey(seg);
+    if(key && key in seen){
+      var idx=seen[key];
+      var upperSuffix=/ (?:county|province|prefecture|state|region|department|comarca)$/i.test(seg)
+        && !/ (?:county|province|prefecture|state|region|department|comarca)$/i.test(out[idx]);
+      if(!upperSuffix
+         && placeSegCompleteness(seg)>placeSegCompleteness(out[idx])) out[idx]=seg;
+      return;
+    }
+    if(key) seen[key]=out.length;
+    out.push(seg);
+  });
+  return out.join(", ");
+}
+function isGenericPlaceSeg(seg){
+  /* Distrito Rural 這種泛稱不是城市，不佔小地名＋城市的兩段名額 */
+  return /^(distrito rural|rural district|district rural|distrito|rural area|unincorporated area)$/i.test(String(seg||"").trim());
+}
+function isCountyLikeSeg(seg){
+  return /\b(county|regency|parish|kabupaten)$/i.test(String(seg||"").trim());
+}
+/* 地名顯示縮短為「小地名＋城市」，最多兩段，第三段以後不顯示：
+   Baitang Village, Dacun Township（不加 Changhua County）、
+   Monzalbarba, Zaragoza（跳過 Distrito Rural、Aragon）、
+   Sautron, Nantes、Bedford, Texas、Ubud, Bali。
+   原文只有一段（只有城市）就只顯示那一段，不依座標補郡／省／州；
+   原文兩段以上時，用座標層級認出哪段是小地名、哪段是城市，
+   街道只供配對核對、不進顯示（Forest Ridge Drive, Bedford, Texas
+   → Bedford, Texas）。沒有座標時用文字規則：跳過泛稱段與
+   美式郡段（San Marcos, San Diego County, California
+   → San Marcos, California），其餘取前兩段。 */
+function shortenPlaceName(place,geo,originalPlace){
+  var segs=dedupePlaceName(place||"").split(",")
+    .map(function(x){return x.trim();}).filter(Boolean);
+  if(!segs.length) return "";
+  var origSegs=originalPlace?dedupePlaceName(originalPlace).split(",")
+    .map(function(x){return x.trim();}).filter(Boolean):null;
+  if(origSegs && origSegs.length===1){
+    var only=null;
+    segs.forEach(function(seg){
+      if(!only && placeSegDedupeKey(seg)===placeSegDedupeKey(origSegs[0])) only=seg;
+    });
+    if(only && !isStreetSeg(only)) return only;
+  }
+  if(segs.length<=2) return segs.join(", ");
+  var hier=geo?geoHierarchy(geo):[];
+  function rankOf(seg,idx){
+    if(isStreetSeg(seg)) return 0;
+    if(isGenericPlaceSeg(seg)) return 2;
+    var best=null;
+    hier.forEach(function(h){
+      if(placeSegDedupeKey(seg)===placeSegDedupeKey(h.name)
+         || placeSegMatch(seg,h.name)){
+        if(best===null || h.rank<best) best=h.rank;
+      }
+    });
+    if(best!==null) return best;
+    if(isCountyLikeSeg(seg)) return 4;
+    if(idx>0 && usStateOf(seg)) return 6;
+    return null;
+  }
+  var items=segs.map(function(seg,idx){
+    return {name:seg,rank:rankOf(seg,idx),idx:idx,
+      orig:!!(origSegs && origSegs.some(function(o){
+        return placeSegDedupeKey(o)===placeSegDedupeKey(seg);
+      }))};
+  });
+  var nonStreet=items.filter(function(it){return it.rank!==0;});
+  if(nonStreet.length>=2) items=nonStreet;
+  var nonGeneric=items.filter(function(it){return !isGenericPlaceSeg(it.name);});
+  if(nonGeneric.length>=2) items=nonGeneric;
+  if(items.length<=2) return items.map(function(it){return it.name;}).join(", ");
+  var small=items[0];
+  var cityItem=null;
+  items.forEach(function(it){
+    if(!cityItem && it!==small && it.rank===3) cityItem=it;
+  });
+  /* 小地名／區＋城市：Monzalbarba, Zaragoza、Baitang Village,
+     Dacun Township、Notre-Dame, Versailles、Xinyi District, Taipei */
+  if(cityItem && small.rank!==3) return small.name+", "+cityItem.name;
+  /* 第一段本身就是城市（或認不出層級）：第二段取原文的錨點
+     （Sautron, Nantes、Ubud, Bali、San Marcos, California），
+     座標補進來的郡／省不搶原文錨點；美國郡、印尼縣（regency）
+     跳過改取州／島省（Bedford, Texas、Ubud, Bali），
+     其他國家城市＋郡／省照留（Versailles, Yvelines、
+     Dacun Township, Changhua County）。 */
+  function skipCounty(it,pool){
+    if(pool.length<=1) return false;
+    if(isCountyLikeSeg(it.name)) return true;
+    return it.rank===4 && geo
+      && (geo.countryCode==="US" || geo.countryCode==="ID");
+  }
+  var rest=items.slice(1);
+  var anchor=null;
+  if(origSegs && origSegs.length>=2){
+    var origRest=rest.filter(function(it){return it.orig;});
+    origRest.forEach(function(it){
+      if(!anchor && !skipCounty(it,origRest)) anchor=it;
+    });
+    if(!anchor && origRest.length) anchor=origRest[0];
+  }
+  if(!anchor){
+    rest.forEach(function(it){
+      if(!anchor && !skipCounty(it,rest)) anchor=it;
+    });
+  }
+  if(!anchor) anchor=rest[0];
+  return anchor?small.name+", "+anchor.name:small.name;
+}
+function countryCodeOfName(name){
+  var low=segKey(name).replace(/\./g,"");   /* U.S.A.→usa、U.S.→us */
+  if(CITY_STATE_NAMES[low]) return null;
+  return COUNTRY_NAME_CODE[low] || ZH_COUNTRY_CODE[String(name||"").trim()] || null;
+}
+function placeClean(place,hintCode){
+  var code=null;
+  var s=String(place||"").trim()
+    .replace(/^📍\s*/,"")
+    .replace(/^(?:location|place|city|地點|城市)\s*[:：]\s*/i,"")
+    .replace(/:flag_[a-z]{2}:/ig," ")
+    .replace(/[\u{1F1E6}-\u{1F1FF}]{2}/gu," ")
+    .trim();
+  if(!s) return {city:"",code:null};
+  var parenSegs=[];
+  s=s.replace(/\(([^()]*)\)/g,function(m,inner){
+    if(inner.trim()) parenSegs.push(inner.trim());
+    return " ";
+  });
+  var segs=s.split(/\s*[,，]\s*|\s+[-–—]\s+|\s*\|\s*/)
+    .map(function(x){return stripZip(x);}).filter(Boolean)
+    .concat(parenSegs.map(function(x){return stripZip(x);}).filter(Boolean));
+  /* 先看整串地點的國家脈絡：明寫的國家段、國旗提示、其他州段。
+     Georgia 同時是美國州與國家：有 United States／🇺🇸／其他州段時是州、保留；
+     沒有美國脈絡時（Tbilisi, Georgia）才是國家、換 🇬🇪。 */
+  var explicitCodes=[], hasOtherState=false;
+  segs.forEach(function(seg){
+    var c=countryCodeOfName(seg);
+    if(c) explicitCodes.push(c);
+    var st=usStateOf(seg);
+    if(st && st.name!=="georgia") hasOtherState=true;
+  });
+  var usContext = hintCode==="US" || explicitCodes.indexOf("US")>=0 || hasOtherState;
+  var otherCountry = explicitCodes.some(function(c){return c!=="US";})
+    || (hintCode && hintCode!=="US");
+  var citySegs=[], seenCountrySeg={};
+  segs.forEach(function(seg,idx){
+    var st=usStateOf(seg);
+    var c=countryCodeOfName(seg);
+    /* 同名段重複出現時，前一個是行政區、後一個才是國家：
+       Toluca, Mexico, Mexico → Toluca, Mexico；Panama, Panama → Panama */
+    var dupCountryLater = c && segs.slice(idx+1).some(function(x){
+      return countryCodeOfName(x)===c && segKey(x)===segKey(seg);
+    });
+    if(st && (st.name!=="georgia" || usContext) && !dupCountryLater){
+      /* 州名／州縮寫保留原文；沒有其他國家脈絡時順便確認是美國 */
+      citySegs.push(seg);
+      if(!otherCountry && !code) code="US";
+      return;
+    }
+    if(c && !dupCountryLater){
+      if(!code) code=c;
+      seenCountrySeg[segKey(seg)]=c;
+      return;
+    }
+    /* England／Scotland／Wales／Northern Ireland 是地區名，保留原文，
+       只借它判斷國旗（原文沒寫 United Kingdom 時也給 🇬🇧） */
+    var regionCode=REGION_FLAG_CODE[segKey(seg)];
+    if(regionCode && !code) code=regionCode;
+    citySegs.push(seg);
+  });
+  /* 非國家地名全部保留、照原順序接回來：街道／小地名／區／城市／縣市／
+     州／省／邦／都道府縣／島名，如 Forest Ridge Drive, Bedford, Texas／
+     Shinjuku, Tokyo／Xinyi District, Taipei／Ubud, Bali／Asker, Akershus */
+  var city=citySegs.join(", ");
+  if(citySegs.length===1 && city && !PLACE_KEEP[city.toLowerCase()]){
+    /* 單一段、沒有逗號分隔時才剝黏在城市前／後的國家名
+       （Ubud Indonesia、Indonesia Ubud、印度尼西亞 烏布）。
+       有逗號時國家段上面已拿掉，不可再剝，否則 New Mexico 會被剝成 New、
+       Western Australia 被剝成 Western、South Australia 被剝成 South。 */
+    var protectedTail=/\b(new mexico|western australia|south australia|northern ireland|state of mexico)$/i.test(city);
+    if(!protectedTail){
+      var names=Object.keys(COUNTRY_NAME_CODE).concat(Object.keys(ZH_COUNTRY_CODE))
+        .sort(function(a,b){return b.length-a.length;});
+      for(var i=0;i<names.length;i++){
+        var name=names[i], c2=countryCodeOfName(name);
+        if(!c2) continue;
+        /* Georgia 在美國脈絡是州，不可當國家剝掉 */
+        if(name==="georgia" && usContext) continue;
+        var esc=name.replace(/[.*+?^${}()|[\]\\]/g,"\\$&").replace(/ /g,"\\s+");
+        var trail=city.match(new RegExp("^(.+?)\\s+"+esc+"$","i"));
+        if(trail && !/^(little|city of)$/i.test(trail[1].trim())){
+          city=trail[1].trim(); if(!code) code=c2; break;
+        }
+        var lead=city.match(new RegExp("^"+esc+"\\s+(.+)$","i"));
+        if(lead && !/^(city|town)$/i.test(lead[1].trim())){
+          city=lead[1].trim(); if(!code) code=c2; break;
+        }
+      }
+    }
+    /* 無逗號的「Austin Texas」「Bedford TX」：州名保留、補逗號並確認美國 */
+    var stateNames=Object.keys(US_STATE_ABBR).sort(function(a,b){return b.length-a.length;});
+    for(var si=0;si<stateNames.length;si++){
+      var sname=stateNames[si];
+      if(sname==="georgia" && !usContext) continue;
+      var sm=city.match(new RegExp("^(.+?)\\s+("+sname.replace(/ /g,"\\s+")+")$","i"));
+      if(sm && !otherCountry){ city=sm[1].trim()+", "+sm[2].trim(); if(!code) code="US"; break; }
+    }
+    if(!/,\s*[A-Za-z]{2}$/.test(city)){
+      var am=city.match(/^(.+?)\s+([A-Z]{2})$/);
+      if(am && US_STATE_BY_ABBR[am[2]] && !otherCountry){
+        city=am[1].trim()+", "+am[2]; if(!code) code="US";
+      }
+    }
+    var regionTail=city.match(/^(.+?)\s+(England|Scotland|Wales|Northern Ireland)$/i);
+    if(regionTail && !code) code="GB";
+  }
+  city=city.replace(/[·|:\-]+$/,"").trim();
+  /* 原文地名重複段先去重：Zaragoza, Zaragoza 只留一次 */
+  return {city:dedupePlaceName(city),code:code};
+}
+/* ---------- 形態 ---------- */
+var FORM_PREFIX = [
+  {re:/\b(alolan|alola)\b/i, zh:"阿羅拉", slug:"alola"},
+  {re:/\b(galarian|galar)\b/i, zh:"伽勒爾", slug:"galar"},
+  {re:/\b(hisuian|hisui)\b/i, zh:"洗翠", slug:"hisui"},
+  {re:/\b(paldean|paldea)\b/i, zh:"帕底亞", slug:"paldea"},
+  {re:/\bmega\b/i, zh:"超級", slug:"mega"},
+  {re:/\bprimal\b/i, zh:"原始", slug:"primal"},
+  {re:/\barmored\b/i, zh:"裝甲", slug:"armored"},
+  {re:/\bgigantamax\b/i, zh:"超極巨化", slug:"gmax"},
+  {re:/\bdynamax\b/i, zh:"極巨化", slug:"dynamax"},
+  {re:/\bshadow\b/i, zh:"暗影", slug:"shadow"},
+  {re:/\bpurified\b/i, zh:"淨化", slug:"purified"}
+];
+var FORM_SUFFIX = [
+  ["origin forme","起源","origin",[483,484,487]],["origin","起源","origin",[483,484,487]],["altered","別種","altered",[487]],
+  ["therian","靈獸","therian",[641,642,645,905]],["incarnate","化身","incarnate",[641,642,645,905]],
+  ["attack","攻擊","attack",[386]],["defense","防禦","defense",[386]],["speed","速度","speed",[386]],
+  ["sky","天空","sky",[492]],["land","陸地","land",[492]],["zen","達摩","zen",[555]],
+  ["black","闇黑","black",[646]],["white","焰白","white",[646]],
+  ["dusk mane","黃昏之鬃","dusk",[800]],["dawn wings","拂曉之翼","dawn",[800]],["ultra","究極","ultra",[800]],
+  ["crowned sword","劍之王","crowned",[888]],["crowned shield","盾之王","crowned",[889]],
+  ["hero of many battles","百戰勇者","hero",[888,889]],["single strike","一擊流","single-strike",[892]],
+  ["rapid strike","連擊流","rapid-strike",[892]],["ice rider","雪暴馬","ice",[898]],["shadow rider","靈幽馬","shadow",[898]],
+  ["heat","加熱","heat",[479]],["wash","清洗","wash",[479]],["frost","結冰","frost",[479]],["fan","旋轉","fan",[479]],["mow","切割","mow",[479]],
+  ["sunny","太陽","sunny"],["rainy","雨水","rainy"],["snowy","雪雲","snowy"],
+  ["pirouette","舞步","pirouette",[648]],["aria","歌聲","aria",[648]],["resolute","覺悟","resolute",[647]],
+  ["blade","刀劍","blade",[681]],["shield","盾","shield",[681]],["unbound","解放","unbound",[720]],["confined","懲戒","confined",[720]],
+  ["midday","白天","midday",[745]],["midnight","黑夜","midnight",[745]],["dusk","黃昏","dusk",[745,800]],
+  ["school","魚群","school",[746]],["amped","高調","amped",[849]],["low key","低調","low-key",[849]],
+  ["hangry","空腹","hangry",[877]],["bloodmoon","赫月","bloodmoon",[901]],["dada","爸爸","dada",[893]],
+  ["wellspring mask","水井面具","wellspring-mask",[1017]],["hearthflame mask","火灶面具","hearthflame-mask",[1017]],
+  ["cornerstone mask","礦石面具","cornerstone-mask",[1017]],["teal mask","碧草面具","teal-mask",[1017]],
+  ["terastal","太晶","terastal",[1024]],["stellar","星晶","stellar",[1024]],
+  ["baile","熱辣熱辣","baile",[741]],["pom pom","啪滋啪滋","pom-pom",[741]],["pa u","呼啦呼啦","pau",[741]],["sensu","輕盈輕盈","sensu",[741]],
+  ["combat breed","格鬥種","combat-breed",[128]],["blaze breed","火焰種","blaze-breed",[128]],["aqua breed","水瀾種","aqua-breed",[128]],
+  ["small","小尺寸","small",[710,711]],["large","大尺寸","large",[710,711]],["super","特大尺寸","super",[710,711]],["average","普通尺寸","average",[710,711]],
+  ["complete","完全體","complete",[718]],
+  /* 以下特殊樣貌不可省略中文；第 4 欄限定圖鑑編號，避免同字誤認到別隻 */
+  ["plant cloak","草木蓑衣","plant",[412,413]],["sandy cloak","砂土蓑衣","sandy",[412,413]],
+  ["trash cloak","垃圾蓑衣","trash",[412,413]],["sandy","砂土蓑衣","sandy",[412,413]],
+  ["trash","垃圾蓑衣","trash",[412,413]],["plant","草木蓑衣","plant",[412,413]],
+  ["red striped","紅條紋","red-striped",[550]],["blue striped","藍條紋","blue-striped",[550]],
+  ["white striped","白條紋","white-striped",[550]],
+  ["west sea","西海","west",[422,423]],["east sea","東海","east",[422,423]],
+  ["overcast","陰天","overcast",[421]],["sunshine","晴天","sunshine",[421]],
+  ["spring","春天的樣子","spring",[585,586]],["summer","夏天的樣子","summer",[585,586]],
+  ["autumn","秋天的樣子","autumn",[585,586]],["fall","秋天的樣子","autumn",[585,586]],
+  ["winter","冬天的樣子","winter",[585,586]],
+  ["archipelago","群島花紋","archipelago",[666]],["continental","大陸花紋","continental",[666]],
+  ["elegant","高雅花紋","elegant",[666]],["garden","庭園花紋","garden",[666]],
+  ["high plains","荒野花紋","high-plains",[666]],["icy snow","冰雪花紋","icy-snow",[666]],
+  ["jungle","熱帶雨林花紋","jungle",[666]],["marine","海洋花紋","marine",[666]],
+  ["meadow","花園花紋","meadow",[666]],["modern","摩登花紋","modern",[666]],
+  ["monsoon","季風花紋","monsoon",[666]],["ocean","大洋花紋","ocean",[666]],
+  ["polar","雪國花紋","polar",[666]],["river","大河花紋","river",[666]],
+  ["sandstorm","沙塵花紋","sandstorm",[666]],["savanna","熱帶草原花紋","savanna",[666]],
+  ["sun","太陽花紋","sun",[666]],["tundra","雪原花紋","tundra",[666]],
+  ["fancy","幻彩花紋","fancy",[666]],["pokeball","精靈球花紋","pokeball",[666]],
+  ["poke ball","精靈球花紋","poke-ball",[666]],
+  ["heart trim","心形修剪","heart-trim",[676]],["star trim","星形修剪","star-trim",[676]],
+  ["diamond trim","菱形修剪","diamond-trim",[676]],["debutante trim","淑女修剪","debutante-trim",[676]],
+  ["matron trim","貴婦修剪","matron-trim",[676]],["dandy trim","紳士修剪","dandy-trim",[676]],
+  ["la reine trim","女王修剪","la-reine-trim",[676]],["kabuki trim","歌舞伎修剪","kabuki-trim",[676]],
+  ["pharaoh trim","國王修剪","pharaoh-trim",[676]],
+  ["burn drive","火焰卡帶","burn-drive",[649]],["chill drive","冰凍卡帶","chill-drive",[649]],
+  ["douse drive","水流卡帶","douse-drive",[649]],["shock drive","閃電卡帶","shock-drive",[649]],
+  ["disguised","化裝","disguised",[778]],["busted","現形","busted",[778]],
+  ["ice face","冰凍頭","ice",[875]],["noice face","解凍頭","noice",[875]],["noice","解凍頭","noice",[875]],
+  ["gulping","一口吞的樣子","gulping",[845]],["gorging","滿腹的樣子","gorging",[845]],
+  ["phony","贗品","phony",[854,855]],["antique","真品","antique",[854,855]],
+  ["counterfeit","贗品","counterfeit",[1012,1013]],["artisan","真品","artisan",[1012,1013]],
+  ["unremarkable","凡作","unremarkable",[1013]],["masterpiece","傑作","masterpiece",[1013]],
+  ["curly","捲曲的樣子","curly",[978]],["droopy","低垂的樣子","droopy",[978]],
+  ["stretchy","平挺的樣子","stretchy",[978]],
+  ["green plumage","綠羽毛","green-plumage",[931]],["blue plumage","藍羽毛","blue-plumage",[931]],
+  ["yellow plumage","黃羽毛","yellow-plumage",[931]],["white plumage","白羽毛","white-plumage",[931]],
+  ["zero","平凡的樣子","zero",[964]],["hero","英雄的樣子","hero",[964]],
+  ["chest","寶箱的樣子","chest",[999]],["roaming","徒步的樣子","roaming",[999]],
+  ["family of three","三隻家庭","family-of-three",[925]],["family of four","四隻家庭","family-of-four",[925]],
+  ["two segment","二節形態","two-segment",[982]],["three segment","三節形態","three-segment",[982]],
+  ["full belly","滿腹花紋","full-belly",[877]],["standard","標準","standard",[555]],
+  ["eternal flower","永恆之花","eternal",[670]],["eternal","永恆之花","eternal",[670]],
+  ["battle bond","牽絆變身","battle-bond",[658]],["ash","小智版","ash",[658]],
+  ["own tempo","我行我素","own-tempo",[744]],["original color","500年前的顏色","original",[801]],
+  ["dawn","拂曉之翼","dawn",[800]],["ice","雪暴馬","ice",[898]],
+  ["crowned","王","crowned",[888,889]],["totem","霸主","totem"],
+  ["starter","搭檔","starter",[25,133]]
+];
+/* 花蓓蓓／花葉蒂／花潔夫人的花色形態：Red 是紅花形態，不是城市 */
+var FLOWER_COLOR_ZH = {red:"紅花",yellow:"黃花",orange:"橙花",blue:"藍花",white:"白花"};
+function isFlowerSpecies(sp){ return !!sp && sp.dex>=669 && sp.dex<=671; }
+function flowerSuffixZh(block){
+  var names="(?:flab[eé]b[eé]|floette|florges)";
+  var colors="(red|yellow|orange|blue|white)";
+  var m=block.match(new RegExp(names+"\\s*[-–—(:]?\\s*"+colors+"(?:\\s+flower)?\\b","i"))
+     || block.match(new RegExp("\\b"+colors+"(?:\\s+flower)?[\\s\\-]+"+names+"\\b","i"))
+     || block.match(new RegExp("\\(\\s*"+colors+"(?:\\s+flower)?\\s*\\)","i"))
+     || block.match(new RegExp("\\b(?:form|flower|color|colour)\\s*[:：]\\s*"+colors+"\\b","i"))
+     || block.match(new RegExp("^\\s*"+colors+"(?:\\s+flower)?\\s*$","im"));
+  if(m) return FLOWER_COLOR_ZH[m[1].toLowerCase()];
+  var zh=block.match(/(紅花|黃花|橙花|藍花|白花)/);
+  return zh?zh[1]:"";
+}
+/* 小隕星核心顏色、基格爾德百分比形態 */
+var CORE_COLOR_ZH = {red:"紅色",orange:"橙色",yellow:"黃色",green:"綠色",blue:"藍色",indigo:"靛色",violet:"紫色"};
+function specialFormSuffixZh(sp,block){
+  if(!sp) return "";
+  if(sp.dex===774){
+    var cm=block.match(/\b(red|orange|yellow|green|blue|indigo|violet)\s+(core|meteor)\b/i);
+    if(cm) return CORE_COLOR_ZH[cm[1].toLowerCase()]+(cm[2].toLowerCase()==="core"?"核心":"流星");
+    if(/\bcore\b/i.test(block)) return "核心";
+    if(/\bmeteor\b/i.test(block)) return "流星";
+  }
+  if(sp.dex===718){
+    var zm=block.match(/zygarde\s*\(?\s*(10|50)\s*%/i)
+        || block.match(/\b(10|50)\s*%\s*(?:forme|form)\b/i);
+    if(zm) return zm[1]+"%形態";
+  }
+  return "";
+}
+/* 裝扮／特殊樣貌：戴帽子、慶典、萬聖節、聖誕、偵探帽、飛行、衝浪、摔角手、
+   搖滾明星、流行巨星、博士、五週年氣球、櫻花、假日、緞帶等，中文不可省略；
+   查不到的形態字保留英文括號，也不要吃掉 */
+var COSTUME_FORMS = [
+  ["detective hat","偵探帽"],["santa hat","聖誕帽"],["christmas hat","聖誕帽"],
+  ["witch hat","巫師帽"],["party hat","派對帽"],["birthday hat","生日帽"],
+  ["celebration hat","慶典帽"],["flower crown","花冠"],["straw hat","草帽"],
+  ["sun hat","遮陽帽"],["beach hat","海灘帽"],["top hat","高禮帽"],
+  ["cowboy hat","牛仔帽"],["pirate hat","海盜帽"],["explorer hat","探險帽"],
+  ["safari hat","探險帽"],["summer hat","夏日帽"],["winter hat","冬日帽"],
+  ["new year hat","新年帽"],["cake hat","蛋糕帽"],["sailor hat","水手帽"],
+  ["captain hat","船長帽"],["chef hat","廚師帽"],["police hat","警察帽"],
+  ["firefighter hat","消防帽"],["flower hat","花帽"],["ribbon hat","緞帶帽"],
+  ["rayquaza hat","烈空坐帽子"],["umbreon hat","月亮伊布帽子"],["charizard hat","噴火龍帽子"],
+  ["mimikyu hat","謎擬Q帽子"],["slowpoke hat","呆呆獸帽子"],["magikarp hat","鯉魚王帽子"],
+  ["ditto hat","百變怪帽子"],["eevee hat","伊布帽子"],["pikachu hat","皮卡丘帽子"],
+  ["original cap","初始帽子"],["hoenn cap","豐緣帽子"],["sinnoh cap","神奧帽子"],
+  ["unova cap","合眾帽子"],["kalos cap","卡洛斯帽子"],["alola cap","阿羅拉帽子"],
+  ["galar cap","伽勒爾帽子"],["paldea cap","帕底亞帽子"],["world cap","世界帽子"],
+  ["partner cap","搭檔帽子"],["ash cap","小智帽子"],["ash hat","小智帽子"],
+  ["halloween costume","萬聖節裝扮"],["mimikyu costume","謎擬Q裝扮"],
+  ["party costume","派對裝扮"],["go fest costume","GO Fest裝扮"],["go fest hat","GO Fest帽子"],
+  ["holiday hat","假日帽"],["holiday costume","假日裝扮"],
+  ["rock star","搖滾明星"],["pop star","流行巨星"],
+  ["5th anniversary balloons","五週年氣球"],["5th anniversary balloon","五週年氣球"],
+  ["anniversary balloons","週年氣球"],["anniversary balloon","週年氣球"],
+  ["fifth anniversary","五週年"],["cherry blossom","櫻花"],
+  ["bow tie","領結"],["swim ring","游泳圈"],["surf board","衝浪板"],["surfboard","衝浪板"],
+  ["lunar new year","農曆新年"],["new year","新年"],["go fest","GO Fest"],["t shirt","T恤"],["tshirt","T恤"],
+  ["detective","偵探"],["flying","飛行"],["surfing","衝浪"],["libre","摔角手"],
+  ["luchador","摔角手"],["wrestler","摔角手"],["belle","貴婦"],["phd","博士"],
+  ["cosplay","角色扮演"],["holiday","假日"],["christmas","聖誕"],["santa","聖誕"],
+  ["halloween","萬聖節"],["sakura","櫻花"],["ribbon","緞帶"],["bowtie","領結"],
+  ["bow","蝴蝶結"],["sunglasses","墨鏡"],["glasses","眼鏡"],["scarf","圍巾"],
+  ["floatie","游泳圈"],["balloons","氣球"],["balloon","氣球"],["cap","帽子"],
+  ["hat","帽子"],["costume","裝扮"],["outfit","裝扮"],["crown","皇冠"],["mask","面具"],
+  ["cape","披風"],["dress","洋裝"],["suit","西裝"],["jacket","夾克"],["hoodie","連帽衫"],
+  ["visor","遮陽帽"],["beanie","毛帽"],["bandana","頭巾"],["headband","頭帶"],
+  ["celebration","慶典"],["party","派對"],["birthday","生日"],["anniversary","週年"],
+  ["explorer","探險家"],["kimono","和服"],["hanbok","韓服"],["summer","夏日"],
+  ["winter","冬日"],["partner","搭檔"],["sweater","毛衣"],["coat","外套"],
+  ["uniform","制服"],["apron","圍裙"],["backpack","背包"],["umbrella","雨傘"],
+  ["parasol","陽傘"],["shirt","襯衫"]
+];
+var COSTUME_BY_PHRASE = {};
+COSTUME_FORMS.forEach(function(f){ COSTUME_BY_PHRASE[f[0]]=f[1]; });
+var COSTUME_PHRASES = Object.keys(COSTUME_BY_PHRASE).sort(function(a,b){return b.length-a.length;});
+var DESCRIPTOR_NOISE = {form:1,forme:1,variant:1,shiny:1,male:1,female:1,gender:1,weather:1,boosted:1,
+  sunny:1,rainy:1,cloudy:1,windy:1,snowy:1,foggy:1,partly:1,clear:1,normal:1,standard:1,default:1,
+  regular:1,the:1,a:1,an:1,of:1,with:1,wearing:1,in:1,on:1,at:1,and:1,iv:1,cp:1,dsp:1,
+  gl:1,ul:1,ml:1,lc:1,rider:1};
+function titleWords(s){
+  return s.split(" ").map(function(w){
+    return /^\d+$/.test(w)?w:(w.charAt(0).toUpperCase()+w.slice(1));
+  }).join(" ");
+}
+/* 形態描述翻中文；含已知裝扮詞就翻該詞、其餘保留英文，完全查不到保留英文原文 */
+function translateDescriptor(desc){
+  if(!desc) return "";
+  var clean=String(desc).replace(/[()（）\[\]]/g," ").replace(/\s+/g," ").trim()
+    .replace(/^(a|an|the)\s+/i,"").replace(/\s+(form|forme|variant)$/i,"").trim();
+  if(!clean) return "";
+  /* Tshirt 03 / T-shirt 03 / Tshirt03 都先統一成 t shirt 03，輸出「T恤03」 */
+  var norm=normName(clean).replace(/\btshirt(\d+)?\b/g,function(m,n){
+    return "t shirt"+(n?" "+n:"");
+  });
+  if(!norm) return "";
+  if(/^\d+$/.test(norm)) return "";
+  if(norm.split(" ").every(function(w){return DESCRIPTOR_NOISE[w];})) return "";
+  if(COSTUME_BY_PHRASE[norm]) return COSTUME_BY_PHRASE[norm];
+  for(var i=0;i<COSTUME_PHRASES.length;i++){
+    var p=COSTUME_PHRASES[i];
+    var idx=(" "+norm+" ").indexOf(" "+p+" ");
+    if(idx>=0){
+      function keep(s){
+        return s.split(" ").filter(function(w){
+          return w && !DESCRIPTOR_NOISE[w] && w!=="costume" && w!=="outfit";
+        }).join(" ");
+      }
+      var before=keep(norm.slice(0,idx).trim());
+      var after=keep(norm.slice(idx+p.length).trim());
+      var parts=[];
+      if(before) parts.push(titleWords(before));
+      parts.push(COSTUME_BY_PHRASE[p]);
+      if(after) parts.push(titleWords(after));
+      /* 編號直接黏在形態後面：T恤03，不要 T恤 03 */
+      return parts.reduce(function(acc,part){
+        if(!acc) return part;
+        return acc+(/^\d+$/.test(part)?"":" ")+part;
+      },"");
+    }
+  }
+  return clean;
+}
+function combineSuffixZh(existing,extra){
+  if(!extra) return existing||"";
+  if(!existing) return extra;
+  if(existing===extra || existing.indexOf(extra)>=0 || extra.indexOf(existing)>=0) return existing;
+  return existing+"・"+extra;
+}
+function speciesNameRegex(sp){
+  var pat=sp.en.split(/[\s\-]+/).map(function(w){
+    return escapeRegExp(w).replace(/’/g,"['’]?").replace(/é/g,"[eé]")
+      .replace(/\\\./g,"\\.?").replace(/:/g,":?");
+  }).join("[\\s\\-]+");
+  return new RegExp("(^|[^A-Za-zÀ-ÖØ-öø-ÿ])("+pat+")(?![A-Za-zÀ-ÖØ-öø-ÿ])","i");
+}
+/* 形態很多／常有裝扮的物種：名稱專行剩下的字一律當形態描述保留 */
+var FORM_HEAVY_DEX = {};
+[1,4,7,25,37,52,54,58,77,79,94,133,172,194,196,197,201,281,302,327,351,363,386,403,412,413,
+ 421,422,423,453,471,479,483,484,487,492,493,522,550,555,574,585,586,592,593,613,649,658,
+ 666,668,669,670,671,674,676,678,681,710,711,718,720,741,744,745,746,774,778,800,801,845,
+ 849,854,855,869,875,876,877,888,889,892,898,902,905,916,925,931,964,978,982,999,1007,1008,
+ 1012,1013,1017,1024].forEach(function(d){ FORM_HEAVY_DEX[d]=1; });
+function costumeSuffixFromText(sp,line,block){
+  var hay=line||"";
+  /* 已由形態表處理的字（Origin、Red 花色、地區前綴等）不要再當裝扮重複加 */
+  function descZh(desc){
+    var n=normName(desc);
+    if(!n) return "";
+    if(typeof FORM_WORD_ZH!=="undefined" && FORM_WORD_ZH[n]) return "";
+    if(isFlowerSpecies(sp) && /^(red|yellow|orange|blue|white)( flower)?$/.test(n)) return "";
+    if(sp.dex===774 && /^(red|orange|yellow|green|blue|indigo|violet)( core| meteor)?$/.test(n)) return "";
+    if(/^(alolan|alola|galarian|galar|hisuian|hisui|paldean|paldea|mega|primal|armored|shadow|purified|gigantamax|dynamax)$/.test(n)) return "";
+    return translateDescriptor(desc);
+  }
+  /* 明確欄位 Form: / Costume: / Variant: / 形態：/ 裝扮： */
+  var fm=(block||"").match(/(?:^|\n)\s*(?:form|forme|costume|variant|形態|裝扮)\s*[:：]\s*([^\n|·]+)/i);
+  if(fm){ var fz=descZh(fm[1]); if(fz) return fz; }
+  /* 形態單獨一行（如 Party Hat） */
+  var blockLines=(block||"").split("\n");
+  for(var bi=0;bi<blockLines.length;bi++){
+    var bn=normName(blockLines[bi]);
+    if(bn && bn!==normName(hay) && COSTUME_BY_PHRASE[bn]
+       && (bn.indexOf(" ")>=0 || /^(detective|flying|surfing|libre|holiday|christmas|halloween|sakura|ribbon|bowtie|sunglasses|scarf|floatie|balloons|celebration|cosplay|belle|phd)$/.test(bn)))
+      return COSTUME_BY_PHRASE[bn];
+  }
+  /* wearing a ... / with a ... */
+  var wm=hay.match(/\b(?:wearing|with)\s+(?:a|an|the)\s+([A-Za-z][A-Za-z\s\-']*?)(?=$|[♂♀✨·|]|\bIV\b|\bCP\b|\bDSP\b|:flag_|\(|\d)/i);
+  if(wm){ var wz=descZh(wm[1]); if(wz) return wz; }
+  var sre=speciesNameRegex(sp), sm=hay.match(sre);
+  if(sm){
+    var after=hay.slice(sm.index+sm[0].length);
+    var pm=after.match(/^\s*\(\s*([A-Za-z][A-Za-z0-9\s\-']*?)(?:\s+(?:Forme|Form))?\s*\)/);
+    if(pm){
+      if(sp.dex===201 && /^[A-Za-z]$/.test(pm[1].trim())) return pm[1].trim().toUpperCase();
+      var pz=descZh(pm[1]); if(pz) return pz;
+    }
+    var slug=after.match(/^-([a-z0-9]+(?:-[a-z0-9]+)*)/i);
+    if(slug){
+      if(sp.dex===201 && slug[1].length===1) return slug[1].toUpperCase();
+      var sz=descZh(slug[1].replace(/-/g," ")); if(sz) return sz;
+    }
+  }
+  /* 已知裝扮詞：多字詞出現在名稱行任何位置；單字詞只認緊貼物種名前後，
+     避免把城市／天氣字誤認成裝扮 */
+  var normHay=" "+normName(hay)+" ";
+  var spNorm=normName(sp.en);
+  for(var i=0;i<COSTUME_PHRASES.length;i++){
+    var p=COSTUME_PHRASES[i];
+    var hit=false;
+    if(p.indexOf(" ")>=0){
+      hit=normHay.indexOf(" "+p+" ")>=0;
+    }else{
+      hit=normHay.indexOf(" "+p+" "+spNorm+" ")>=0
+        || normHay.indexOf(" "+spNorm+" "+p+" ")>=0;
+    }
+    if(hit){
+      /* T Shirt 03 Pikachu 這種寫法編號不可吃掉：輸出 T恤03 */
+      var numM=normHay.match(new RegExp(" "+p.replace(/ /g,"\\s+")+" (\\d+) "));
+      return COSTUME_BY_PHRASE[p]+(numM?numM[1]:"");
+    }
+  }
+  /* 名稱專行（無 IV/CP/旗幟）剩下的字就是形態描述，查不到保留英文 */
+  if(sm && hay.length<=70
+     && !/\b(IV|CP|DSP)\b|:flag_|\d{1,3}\.\d{3,}/i.test(hay)
+     && !/[\u{1F1E6}-\u{1F1FF}]{2}/u.test(hay)){
+    if(sp.dex===327){
+      var spm=hay.match(/#(\d{1,2})\b/);
+      if(spm) return "花紋#"+spm[1];
+    }
+    var left=hay.replace(sre," ")
+      .replace(/<a?:[A-Za-z0-9_~]+:\d+>/g," ").replace(/:[A-Za-z0-9_~]+:/g," ")
+      .replace(/#\d+/g," ").replace(/[♂♀✨☀🌧⛅☁🌬❄🌫]/g," ").replace(/️/g," ")
+      .replace(/\b(alolan|alola|galarian|galar|hisuian|hisui|paldean|paldea|mega|primal|armored|shadow|purified|gigantamax|dynamax|shiny|male|female|sunny|rainy|cloudy|windy|snowy|foggy|partly|clear|weather|boosted|form|forme|rider)\b/gi," ")
+      .replace(/[^A-Za-zÀ-ÖØ-öø-ÿ0-9\s\-']/g," ").replace(/\s+/g," ").trim();
+    if(left && /[A-Za-z]/.test(left)){
+      if(sp.dex===201 && /^[A-Za-z]$/.test(left)) return left.toUpperCase();
+      var leftNorm=" "+normName(left)+" ";
+      var formHeavy=FORM_HEAVY_DEX[sp.dex]
+        || /^#{2,3}\s/.test((block||"").split("\n")[0]||"")
+        || COSTUME_PHRASES.some(function(p){ return leftNorm.indexOf(" "+p+" ")>=0; });
+      if(formHeavy){ var lz=descZh(left); if(lz) return lz; }
+    }
+  }
+  return "";
+}
+function speciesSlug(sp){
+  return normName(sp.en).replace(/\s+/g,"-").replace("nidoran-female","nidoran-f").replace("nidoran-male","nidoran-m");
+}
+
+/* ---------- 解析 ---------- */
+var COORD_RE = /(-?\d{1,3}\.\d{3,})\s*,\s*(-?\d{1,3}\.\d{3,})/g;
+function isResidue(line){
+  var l=line.trim();
+  if(!l) return true;
+  if(/pogocoordinates/i.test(l)) return true;
+  if(/Non-?VIP Trainer/i.test(l)) return true;
+  if(/use\s*<\/setup/i.test(l)) return true;
+  if(/^-#\s*use/i.test(l)) return true;
+  if(l==="圖片"||l==="應用"||l==="身分圖示") return true;
+  if(/^Local time:/i.test(l)) return true;
+  return false;
+}
+function stripMarkup(s){
+  /* Discord 時間戳 (<t:epoch:R>) 不是形態字，要剝掉，免得變成（t R）；
+     剩餘時間在 parseBlock 用原文 epoch 計算，不受影響 */
+  return s.replace(/<t:\d+(?::[A-Za-z])?>/g," ")
+          .replace(/<a?:[A-Za-z0-9_~]+:\d+>/g," ")
+          .replace(/:[A-Za-z0-9_~]+:/g," ")
+          .replace(/\*\*/g,"").replace(/__/g,"").replace(/^#+\s*/,"")
+          .replace(/—\s*\d{1,2}:\d{2}\s*$/,"").trim();
+}
+function blockHasIV(text){
+  return /\bIV\s*\d|<a?:(?:iv|cp|lv):\d+>|\(A?\d{1,2}\s*\/\s*D?\d{1,2}\s*\/\s*S?\d{1,2}\)|\d{1,3}\s*%\s*\(/i.test(text);
+}
+function lineStartsSpecies(line){
+  var clean = stripMarkup(line).replace(/^[\u{1F1E6}-\u{1F1FF}]{2}\s*/u,"")
+    .replace(/^(alolan|alola|galarian|galar|hisuian|hisui|paldean|paldea|mega|primal|armored|shadow|gigantamax|dynamax)[\s\-]+/i,"")
+    .replace(/^(red|yellow|orange|blue|white)(\s+flower)?\s+/i,"");
+  var n = normName(clean);
+  if(!n) return false;
+  /* 裝扮前綴（Party Hat Pikachu、Detective Pikachu）也是新一筆的開頭 */
+  for(var ci=0;ci<COSTUME_PHRASES.length;ci++){
+    if(n.indexOf(COSTUME_PHRASES[ci]+" ")===0){ n=n.slice(COSTUME_PHRASES[ci].length+1); break; }
+  }
+  var words=n.split(" ");
+  for(var len=Math.min(3,words.length);len>=1;len--){
+    if(SPECIES_BY_NORM[words.slice(0,len).join(" ")]) return true;
+  }
+  return false;
+}
+function splitSpawns(raw){
+  var lines = raw.replace(/\r\n?/g,"\n").split("\n");
+  var blocks=[], cur=[];
+  function flush(){ if(cur.join("").trim()) blocks.push(cur.join("\n")); cur=[]; }
+  lines.forEach(function(line){
+    var t=line.trim();
+    var startsNew=false;
+    if(/^#{2,3}\s+/.test(t)) startsNew=true;
+    else if(/^Pokemon\s*:/i.test(t)) startsNew=true;
+    else if(cur.length && blockHasIV(cur.join("\n"))){
+      /* 短標籤頻道每筆先一行天氣：<a:sunny_boosted:id> (Boosted)，
+         這行屬於下一隻，要在這裡切，不要黏到上一筆 */
+      if(/<a?:[A-Za-z0-9_~\-]*(?:sunny|rainy|cloudy|windy|snowy|foggy|partly)[A-Za-z0-9_~\-]*:\d+>/i.test(t)
+         && /^\(?boosted\)?$/i.test(stripMarkup(t))) startsNew=true;
+      else if(/:flag_[a-z]{2}:/i.test(t) && blockHasIV(t)) startsNew=true;
+      else if(lineStartsSpecies(t) && !/despawn|moveset|evol|^\s*⚔|\b(GL|UL|ML|LC)\s*(?:#|No\.?|Rank)/i.test(t)) startsNew=true;
+    }
+    if(startsNew) flush();
+    cur.push(line);
+  });
+  flush();
+  return blocks.filter(function(b){ return b.trim().length>0; });
+}
+function findSpecies(block){
+  var lines=block.split("\n").filter(function(l){return !isResidue(l);});
+  var best=null;
+  lines.forEach(function(l,idx){
+    var clean=stripMarkup(l);
+    /* PvP／進化行的名字是進化後形態，只能出現在那一行，絕不能頂替第一行的原怪
+       （單行格式整筆擠在一行、含 IV 時不算額外行，靠出現位置先後分辨） */
+    var isExtraLine=!blockHasIV(clean) &&
+      (/⚔/.test(l) || /\b(GL|UL|ML|LC)\s*(?:#|No\.?|Rank)/i.test(clean)
+       || /\b(Great|Ultra|Master) League\s*(?:#|No\.?|Rank)/i.test(clean)
+       || /\b(evolves?|evolution|evolved form)\b/i.test(clean)
+       || /^\s*(➡️|→|->)/.test(clean) || /進化/.test(clean));
+    var pri=isExtraLine?2:(idx<2?0:1);
+    var n=" "+normName(clean)+" ";
+    SPECIES.forEach(function(sp){
+      var key=normName(sp.en);
+      var pos=n.indexOf(" "+key+" ");
+      if(pos<0 && n.indexOf(" "+key+"s ")>=0) pos=n.indexOf(" "+key+"s ");
+      if(pos>=0){
+        /* 先比行別、再比行序與出現位置，名稱長度只作同位置的決勝：
+           原怪名一定比進化名先出現，不能讓較長的進化名搶走第一行 */
+        var score=pri*1000000 + idx*10000 + pos*10 - key.length;
+        if(!best || score<best.score) best={sp:sp,line:clean,score:score};
+      }
+    });
+  });
+  return best;
+}
+function parseForm(sp,line,block){
+  var hay=(line+" "+block.split("\n")[0]);
+  var prefixZh="", suffixZh="", slugParts=[];
+  /* Alola Cap 是帽子不是阿羅拉形態，先把地區帽子拿掉再判地區前綴 */
+  var hayPrefix=hay.replace(/\b(alola|galar|hoenn|sinnoh|unova|kalos|paldea|original|partner|world)\s+cap\b/gi,"cap");
+  FORM_PREFIX.forEach(function(f){
+    if(f.slug==="shadow" && sp.dex===898) return; /* 蕾冠王 shadow 是靈幽馬，不是暗影 */
+    if(f.re.test(hayPrefix) && !prefixZh){ prefixZh=f.zh; slugParts.push(f.slug); }
+  });
+  var low=" "+normName(hay)+" ";
+  for(var i=0;i<FORM_SUFFIX.length;i++){
+    var f=FORM_SUFFIX[i];
+    if(low.indexOf(" "+f[0]+" ")>=0 || low.indexOf(" "+f[0]+" forme ")>=0){
+      if(f[3] && f[3].indexOf(sp.dex)<0) continue;
+      /* 避免把天氣 sunny/rainy 誤認形態（Castform 除外） */
+      if((f[0]==="sunny"||f[0]==="rainy"||f[0]==="snowy") && sp.dex!==351) continue;
+      if(f[0]==="zen" && sp.dex!==555) continue; /* Zen Headbutt 是招式意念頭錘，不是達摩形態 */
+      if(f[0]==="shadow" && sp.dex===898) continue;
+      suffixZh=f[1]; slugParts.push(f[2]); break;
+    }
+  }
+  if(sp.dex===800 && suffixZh==="黃昏") suffixZh="黃昏之鬃";
+  if(sp.dex===898 && !suffixZh && /\bshadow\b/i.test(hay)) suffixZh="靈幽馬";
+  if((sp.dex===888||sp.dex===889) && suffixZh==="王") suffixZh=sp.dex===888?"劍之王":"盾之王";
+  if((sp.dex===888||sp.dex===889) && !suffixZh && /\bhero\b/i.test(hay)) suffixZh="百戰勇者";
+  if(isFlowerSpecies(sp) && !suffixZh) suffixZh=flowerSuffixZh(block);
+  if(!suffixZh) suffixZh=specialFormSuffixZh(sp,block);
+  /* 裝扮／特殊樣貌中文不可省略，查不到保留英文括號 */
+  var costumeZh=costumeSuffixFromText(sp,line,block);
+  if(costumeZh && !((sp.dex===585||sp.dex===586) && /^(春日|夏日|秋日|冬日)$/.test(costumeZh)))
+    suffixZh=combineSuffixZh(suffixZh,costumeZh);
+  var xy="";
+  if(prefixZh==="超級"){
+    var m=hay.match(/\bmega\b[^A-Za-z]*[A-Za-z'’.\- ]*?\b([XY])\b/i) || hay.match(/\b([XY])\s*$/);
+    if(m) xy=m[1].toUpperCase();
+  }
+  var types=sp.types;
+  var slug=speciesSlug(sp);
+  var tries=[];
+  if(slugParts.length){
+    tries.push(slug+"-"+slugParts.join("-")+(xy?"-"+xy.toLowerCase():""));
+    tries.push(slug+"-"+slugParts[slugParts.length-1]+(xy?"-"+xy.toLowerCase():""));
+    tries.push(slug+"-"+slugParts[0]+(xy?"-"+xy.toLowerCase():""));
+  }
+  for(var t=0;t<tries.length;t++){
+    if(FORM_DATA[tries[t]]){ types=FORM_DATA[tries[t]][1]; break; }
+  }
+  var zhName=sp.zh;
+  if(sp.dex===646 && suffixZh==="闇黑") zhName="闇黑酋雷姆";
+  else if(sp.dex===646 && suffixZh==="焰白") zhName="焰白酋雷姆";
+  else{
+    if(prefixZh) zhName=prefixZh+zhName;
+    if(xy) zhName=zhName+xy;
+    if(suffixZh && !(sp.dex===646)) zhName=zhName+"（"+suffixZh+"）";
+  }
+  return {zhName:zhName,types:types,prefixZh:prefixZh,suffixZh:suffixZh};
+}
+/* ---------- 進化／PvP 行的寶可夢名翻譯（中文＋天城文） ---------- */
+function escapeRegExp(s){ return s.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"); }
+var SPECIES_PATTERNS = SPECIES.map(function(sp){
+  var pat = sp.en.split(/[\s\-]+/).map(function(w){
+    return escapeRegExp(w).replace(/’/g,"['’]").replace(/é/g,"[eé]")
+      .replace(/\\\./g,"\\.?").replace(/:/g,":?");
+  }).join("[\\s\\-]+");
+  return {sp:sp, re:new RegExp("(^|[^A-Za-zÀ-ÖØ-öø-ÿ])("+pat+")(?![A-Za-zÀ-ÖØ-öø-ÿ])","gi")};
+});
+/* 無撇號／無性別符號的常見寫法 */
+SPECIES_PATTERNS.push(
+  {sp:SPECIES[82],  re:/(^|[^A-Za-zÀ-ÖØ-öø-ÿ])(Farfetchd)(?![A-Za-zÀ-ÖØ-öø-ÿ])/gi},
+  {sp:SPECIES[864], re:/(^|[^A-Za-zÀ-ÖØ-öø-ÿ])(Sirfetchd)(?![A-Za-zÀ-ÖØ-öø-ÿ])/gi},
+  {sp:SPECIES[28],  re:/(^|[^A-Za-zÀ-ÖØ-öø-ÿ])(Nidoran[\s\-]+female)(?![A-Za-zÀ-ÖØ-öø-ÿ])/gi},
+  {sp:SPECIES[31],  re:/(^|[^A-Za-zÀ-ÖØ-öø-ÿ])(Nidoran[\s\-]+male)(?![A-Za-zÀ-ÖØ-öø-ÿ])/gi},
+  {sp:SPECIES[28],  re:/(^|[^A-Za-zÀ-ÖØ-öø-ÿ])(Nidoran)(?![A-Za-zÀ-ÖØ-öø-ÿ♀♂])/gi}
+);
+var FORM_WORD_ZH = {};
+var FORM_WORD_DEX = {};
+FORM_SUFFIX.forEach(function(f){
+  if(!FORM_WORD_ZH[f[0]]) FORM_WORD_ZH[f[0]]=f[1];
+  if(f[3] && !FORM_WORD_DEX[f[0]]) FORM_WORD_DEX[f[0]]=f[3];
+});
+[["alolan","阿羅拉"],["galarian","伽勒爾"],["hisuian","洗翠"],["paldean","帕底亞"],
+ ["mega","超級"],["primal","原始"],["armored","裝甲"],["gigantamax","超極巨化"],
+ ["dynamax","極巨化"],["shadow","暗影"],["purified","淨化"],
+ ["alola","阿羅拉"],["galar","伽勒爾"],["hisui","洗翠"],["paldea","帕底亞"]
+].forEach(function(f){ FORM_WORD_ZH[f[0]]=f[1]; });
+var FORM_WORDS_SORTED = Object.keys(FORM_WORD_ZH).sort(function(a,b){return b.length-a.length;});
+var FORM_SLUG_ZH = {};
+var FORM_SLUG_DEX = {};
+FORM_SUFFIX.forEach(function(f){
+  if(!FORM_SLUG_ZH[f[2]]) FORM_SLUG_ZH[f[2]]=f[1];
+  if(f[3] && !FORM_SLUG_DEX[f[2]]) FORM_SLUG_DEX[f[2]]=f[3];
+});
+[["alola","阿羅拉"],["galar","伽勒爾"],["hisui","洗翠"],["paldea","帕底亞"],
+ ["mega","超級"],["primal","原始"],["armored","裝甲"],["gmax","超極巨化"],
+ ["dynamax","極巨化"],["shadow","暗影"],["purified","淨化"],
+ ["origin-forme","起源"],["therian-forme","靈獸"],["incarnate-forme","化身"]
+].forEach(function(f){ FORM_SLUG_ZH[f[0]]=f[1]; });
+var FORM_PREFIX_ZH = {"阿羅拉":1,"伽勒爾":1,"洗翠":1,"帕底亞":1,"超級":1,"原始":1,
+  "裝甲":1,"超極巨化":1,"極巨化":1,"暗影":1,"淨化":1};
+function formDisplay(sp,prefixZh,suffixZh,xy){
+  if(suffixZh==="王" && sp.dex===888) suffixZh="劍之王";
+  if(suffixZh==="王" && sp.dex===889) suffixZh="盾之王";
+  var zhName=sp.zh;
+  if(sp.dex===646 && suffixZh==="闇黑") zhName="闇黑酋雷姆";
+  else if(sp.dex===646 && suffixZh==="焰白") zhName="焰白酋雷姆";
+  else{
+    if(prefixZh) zhName=prefixZh+zhName;
+    if(xy) zhName=zhName+xy;
+    if(suffixZh) zhName=zhName+"（"+suffixZh+"）";
+  }
+  return zhName+" "+devanagari(sp.en);
+}
+/* 進化繼承原怪的地區／花色形態：阿羅拉六尾→阿羅拉九尾、花蓓蓓（紅花）→花潔夫人（紅花）；
+   進化型沒有該地區形態就不加（帕底亞烏波→土王、伽勒爾直衝熊→堵攔熊） */
+var REGION_ZH_SLUG={"阿羅拉":"alola","伽勒爾":"galar","洗翠":"hisui","帕底亞":"paldea"};
+function inheritFormOf(sp,form){
+  if(!sp || !form) return null;
+  var regionSlug=REGION_ZH_SLUG[form.prefixZh]||"";
+  var flowerZh=(isFlowerSpecies(sp) && /^(紅花|黃花|橙花|藍花|白花)$/.test(form.suffixZh||""))
+    ? form.suffixZh : "";
+  if(!regionSlug && !flowerZh) return null;
+  return {regionZh:regionSlug?form.prefixZh:"",regionSlug:regionSlug,flowerZh:flowerZh};
+}
+function hasRegionalForm(sp,regionSlug){
+  var base=speciesSlug(sp)+"-"+regionSlug;
+  if(FORM_DATA[base]) return true;
+  /* darmanitan-galar-standard、tauros-paldea-combat-breed 這種複合 slug 也算有該地區形態；
+     pikachu-alola-cap 是帽子不是阿羅拉形態，要排除 */
+  for(var k in FORM_DATA){
+    if(k.indexOf(base+"-")===0 && !/-cap$/.test(k)) return true;
+  }
+  return false;
+}
+function findSpeciesMentions(text,inherit){
+  var candidates=[];
+  SPECIES_PATTERNS.forEach(function(p){
+    p.re.lastIndex=0;
+    var m;
+    while((m=p.re.exec(text))!==null){
+      if(!m[2]) break;
+      var start=m.index+m[1].length;
+      candidates.push({sp:p.sp,start:start,end:start+m[2].length});
+    }
+  });
+  candidates.sort(function(a,b){
+    return a.start-b.start || (b.end-b.start)-(a.end-a.start);
+  });
+  var chosen=[], lastEnd=-1;
+  candidates.forEach(function(c){
+    if(c.start>=lastEnd){ chosen.push(c); lastEnd=c.end; }
+  });
+  chosen.forEach(function(c){
+    var prefixZh="", suffixZh="", xy="";
+    function applyForm(zh){
+      if(!zh) return false;
+      if(FORM_PREFIX_ZH[zh]){
+        if(!prefixZh){ prefixZh=zh; return true; }
+        if(prefixZh===zh) return true;
+        if(zh==="暗影"||zh==="淨化"){ prefixZh=zh+prefixZh; return true; }
+        if(prefixZh==="暗影"||prefixZh==="淨化"){ prefixZh=prefixZh+zh; return true; }
+        return false;
+      }
+      suffixZh=combineSuffixZh(suffixZh,zh);
+      return true;
+    }
+    /* 前綴形態：Alolan Raichu / Mega Charizard X / Shadow Rider Calyrex */
+    var before=text.slice(0,c.start);
+    var flowerPre=isFlowerSpecies(c.sp)
+      ? before.match(/\b(red|yellow|orange|blue|white)(?:\s+flower)?[\s\-]+$/i) : null;
+    if(flowerPre){
+      suffixZh=FLOWER_COLOR_ZH[flowerPre[1].toLowerCase()];
+      c.start-=flowerPre[0].length;
+    }
+    var rider=before.match(/\b(Ice|Shadow)\s+Rider[\s\-]+$/i);
+    if(rider && c.sp.dex===898){
+      suffixZh = rider[1].toLowerCase()==="ice" ? "雪暴馬" : "靈幽馬";
+      c.start -= rider[0].length;
+    }else{
+      /* 地區／超級前綴與裝扮前綴（Party Hat Pikachu、Detective Pikachu、
+         Alola Cap Pikachu）都不可省略，順序兩種都認 */
+      for(var preGuard=0;preGuard<3;preGuard++){
+        var bNow=text.slice(0,c.start);
+        var pm=bNow.match(/\b(Alolan|Alola|Galarian|Galar|Hisuian|Hisui|Paldean|Paldea|Mega|Primal|Armored|Gigantamax|Dynamax|Shadow|Purified)[\s\-]+$/i);
+        if(pm && applyForm(FORM_WORD_ZH[pm[1].toLowerCase()])){ c.start-=pm[0].length; continue; }
+        var costumePre=null;
+        for(var cpi=0;cpi<COSTUME_PHRASES.length;cpi++){
+          var cpre=new RegExp("(^|[^A-Za-zÀ-ÖØ-öø-ÿ])("+COSTUME_PHRASES[cpi].replace(/ /g,"[\\s\\-]+")+")[\\s\\-]+$","i");
+          var cpm=bNow.match(cpre);
+          if(cpm){ costumePre={zh:COSTUME_BY_PHRASE[COSTUME_PHRASES[cpi]],len:cpm[2].length+(bNow.length-(cpm.index+cpm[0].length))+(cpm[0].length-cpm[1].length-cpm[2].length)}; break; }
+        }
+        if(costumePre){ applyForm(costumePre.zh); c.start-=costumePre.len; continue; }
+        break;
+      }
+    }
+    /* 後綴形態：括號 (Origin Forme)、空白 Origin、連字號 slug -galar-zen */
+    var guard=0;
+    while(guard++<6){
+      var after=text.slice(c.end);
+      if(isFlowerSpecies(c.sp) && !suffixZh){
+        var fm=after.match(/^\s*\(\s*(red|yellow|orange|blue|white)(?:\s+flower)?\s*\)/i)
+            || after.match(/^[\s\-]+(red|yellow|orange|blue|white)(?:\s+flower)?(?![A-Za-z])/i);
+        if(fm){ suffixZh=FLOWER_COLOR_ZH[fm[1].toLowerCase()]; c.end+=fm[0].length; continue; }
+      }
+      if(!suffixZh && c.sp.dex===774){
+        var km=after.match(/^\s*\(\s*(red|orange|yellow|green|blue|indigo|violet)\s+(core|meteor)\s*\)/i)
+            || after.match(/^[\s\-]+(red|orange|yellow|green|blue|indigo|violet)[\s\-]+(core|meteor)\b/i);
+        if(km){ suffixZh=CORE_COLOR_ZH[km[1].toLowerCase()]+(km[2].toLowerCase()==="core"?"核心":"流星");
+                c.end+=km[0].length; continue; }
+      }
+      if(!suffixZh && c.sp.dex===718){
+        var zm2=after.match(/^\s*\(\s*(10|50)\s*%\s*\)/) || after.match(/^\s+(10|50)\s*%(?![\d])/);
+        if(zm2){ suffixZh=zm2[1]+"%形態"; c.end+=zm2[0].length; continue; }
+      }
+      var xm=null;
+      if(prefixZh==="超級" && !xy && (xm=after.match(/^\s+([XY])(?![A-Za-z])/))){
+        xy=xm[1].toUpperCase(); c.end+=xm[0].length; continue;
+      }
+      var paren=after.match(/^\s*\(\s*([A-Za-z][A-Za-z0-9\s\-]*?)(?:\s+(?:Forme|Form))?\s*\)/);
+      if(paren){
+        var pw=paren[1].trim().toLowerCase().replace(/[\s\-]+/g," ");
+        if(FORM_WORD_ZH[pw] && !(FORM_WORD_DEX[pw] && FORM_WORD_DEX[pw].indexOf(c.sp.dex)<0)){
+          applyForm(FORM_WORD_ZH[pw]); c.end+=paren[0].length; continue;
+        }
+        /* 複合形態：(Paldea Combat Breed) = 帕底亞＋格鬥種 */
+        var pwParts=pw.split(" "), pwDone=false;
+        for(var pwi=1;pwi<pwParts.length;pwi++){
+          var pwA=pwParts.slice(0,pwi).join(" "), pwB=pwParts.slice(pwi).join(" ");
+          if(FORM_WORD_ZH[pwA] && FORM_WORD_ZH[pwB]){
+            applyForm(FORM_WORD_ZH[pwA]); applyForm(FORM_WORD_ZH[pwB]);
+            c.end+=paren[0].length; pwDone=true; break;
+          }
+        }
+        if(pwDone) continue;
+        /* 裝扮括號 (Party Hat) 翻中文，查不到的形態字保留英文，不要吃掉 */
+        var parenZh=(c.sp.dex===201 && /^[A-Za-z]$/.test(paren[1].trim()))
+          ? paren[1].trim().toUpperCase() : translateDescriptor(paren[1]);
+        if(parenZh){ applyForm(parenZh); c.end+=paren[0].length; continue; }
+      }
+      var slugChain=after.match(/^-([a-z0-9]+(?:-[a-z0-9]+)*)/i);
+      if(slugChain){
+        var segs=slugChain[1].toLowerCase().split("-"), consumed=0, zh=null;
+        var slugNorm=segs.join(" ");
+        if(COSTUME_BY_PHRASE[slugNorm]){
+          /* pikachu-party-hat / pikachu-alola-cap：裝扮 slug 翻中文 */
+          applyForm(COSTUME_BY_PHRASE[slugNorm]);
+          c.end += slugChain[0].length;
+          continue;
+        }
+        for(var take=Math.min(4,segs.length);take>=1;take--){
+          var key=segs.slice(0,take).join("-");
+          if(FORM_SLUG_ZH[key] && !(FORM_SLUG_DEX[key] && FORM_SLUG_DEX[key].indexOf(c.sp.dex)<0)){
+            zh=FORM_SLUG_ZH[key]; consumed=take; break;
+          }
+          if(key==="x"||key==="y"){ xy=key.toUpperCase(); consumed=take; zh=""; break; }
+          if(key==="forme"||key==="form"){ consumed=take; zh=""; break; }
+        }
+        if(consumed){
+          if(c.sp.dex===800 && zh==="黃昏") zh="黃昏之鬃";
+          if(c.sp.dex===800 && zh==="拂曉之翼") zh="拂曉之翼";
+          if(c.sp.dex===898 && zh==="暗影") zh="靈幽馬";
+          applyForm(zh);
+          c.end += 1+segs.slice(0,consumed).join("-").length;
+          continue;
+        }
+        /* 未知 slug 形態保留英文（性別 slug 直接吃掉，性別符號另外顯示） */
+        var slugZh=(c.sp.dex===201 && slugNorm.length===1)
+          ? slugNorm.toUpperCase() : translateDescriptor(slugNorm);
+        c.end += slugChain[0].length;
+        if(slugZh){
+          var tailWord=text.slice(c.end).match(/^\s+(hat|cap|costume|crown|ribbon)(?![A-Za-z])/i);
+          if(tailWord && COSTUME_BY_PHRASE[slugNorm+" "+tailWord[1].toLowerCase()]){
+            slugZh=COSTUME_BY_PHRASE[slugNorm+" "+tailWord[1].toLowerCase()];
+            c.end += tailWord[0].length;
+          }
+          applyForm(slugZh);
+        }
+        continue;
+      }
+      var wordMatched=false;
+      for(var wi=0;wi<FORM_WORDS_SORTED.length;wi++){
+        var w=FORM_WORDS_SORTED[wi];
+        var wre=new RegExp("^[\\s\\-]+("+w.replace(/ /g,"[\\s\\-]+")+")(?:\\s+(?:Forme|Form))?(?![A-Za-zÀ-ÖØ-öø-ÿ])","i");
+        var wm=after.match(wre);
+        if(wm){
+          var wzh=FORM_WORD_ZH[w];
+          if(c.sp.dex===800 && w==="dusk") wzh="黃昏之鬃";
+          if(c.sp.dex===898 && w==="shadow") wzh="靈幽馬";
+          if((w==="sunny"||w==="rainy"||w==="snowy") && c.sp.dex!==351) continue;
+          if(w==="zen" && c.sp.dex!==555) continue;
+          if(FORM_WORD_DEX[w] && FORM_WORD_DEX[w].indexOf(c.sp.dex)<0){
+            if(w==="hero" && (c.sp.dex===888||c.sp.dex===889)) wzh="百戰勇者";
+            else continue;
+          }
+          applyForm(wzh); c.end+=wm[0].length; wordMatched=true; break;
+        }
+      }
+      if(wordMatched) continue;
+      /* 裝扮後綴：wearing a flower crown / Pikachu Party Hat / Eevee Holiday */
+      var wearAfter=after.match(/^\s+(?:wearing|with)\s+(?:a|an|the)\s+([A-Za-z][A-Za-z\s\-']*?)(?=$|[·|,@]|\d|\()/i);
+      if(wearAfter){
+        var wearZh=translateDescriptor(wearAfter[1]);
+        if(wearZh){ applyForm(wearZh); c.end+=wearAfter[0].length; continue; }
+      }
+      var costumeAfter=null;
+      for(var cai=0;cai<COSTUME_PHRASES.length;cai++){
+        var care2=new RegExp("^[\\s\\-]+("+COSTUME_PHRASES[cai].replace(/ /g,"[\\s\\-]+")+")(?![A-Za-zÀ-ÖØ-öø-ÿ])","i");
+        var cam=after.match(care2);
+        if(cam){ costumeAfter={zh:COSTUME_BY_PHRASE[COSTUME_PHRASES[cai]],len:cam[0].length}; break; }
+      }
+      if(costumeAfter){ applyForm(costumeAfter.zh); c.end+=costumeAfter.len; continue; }
+      break;
+    }
+    /* 原報怪進化名已帶形態就用原的；沒帶才繼承原怪的地區／花色 */
+    if(inherit && inherit.regionSlug && hasRegionalForm(c.sp,inherit.regionSlug)){
+      if(!prefixZh) prefixZh=inherit.regionZh;
+      else if(!REGION_ZH_SLUG[prefixZh] && prefixZh.indexOf(inherit.regionZh)<0)
+        prefixZh=prefixZh+inherit.regionZh; /* 暗影／淨化＋地區，如暗影阿羅拉九尾 */
+    }
+    if(inherit && inherit.flowerZh && !suffixZh && isFlowerSpecies(c.sp))
+      suffixZh=inherit.flowerZh;
+    c.display=formDisplay(c.sp,prefixZh,suffixZh,xy);
+  });
+  chosen.sort(function(a,b){return a.start-b.start;});
+  return chosen;
+}
+function hasSpeciesMention(text){ return findSpeciesMentions(text).length>0; }
+function translateSpeciesMentions(text,inherit){
+  var mentions=findSpeciesMentions(text,inherit), out=text;
+  for(var i=mentions.length-1;i>=0;i--){
+    out=out.slice(0,mentions[i].start)+mentions[i].display+out.slice(mentions[i].end);
+  }
+  return out;
+}
+var LEAGUE_RE = /\b(GL|UL|ML|LC|Great League|Ultra League|Master League|Little Cup)\b/gi;
+function leagueAbbr(name){
+  var map={"great league":"GL","ultra league":"UL","master league":"ML","little cup":"LC"};
+  return map[name.toLowerCase()] || name.toUpperCase();
+}
+/* PvP 行統一格式：GL#1 as 沼王 क्वैगसायर · 1499 @ L29（無進化名：UL#45 · 2498 @ L47.5） */
+function formatPvPExtra(clean,inherit){
+  clean=clean.replace(/⚔️|⚔/g,"").replace(/^\s+/,"");
+  var leagues=[], lm;
+  LEAGUE_RE.lastIndex=0;
+  while((lm=LEAGUE_RE.exec(clean))!==null) leagues.push({name:lm[1],index:lm.index,end:lm.index+lm[0].length});
+  if(!leagues.length) return translateSpeciesMentions(clean,inherit);
+  if(leagues.length>1){
+    return leagues.map(function(lg,i){
+      var seg=clean.slice(lg.index, i+1<leagues.length?leagues[i+1].index:clean.length)
+        .replace(/[\s·|\/⚔️]+$/,"");
+      return formatPvPExtra(seg,inherit);
+    }).join(" / ");
+  }
+  var lg=leagues[0];
+  var afterLeague=clean.slice(lg.end);
+  var rm=afterLeague.match(/^\s*(?:rank(?:ed)?\s*)?(?:#|No\.?)?\s*(\d{1,4})\b/i);
+  if(!rm) return translateSpeciesMentions(clean,inherit).replace(/\bNo\.?\s*(\d+)/gi,"#$1").replace(/(\d[\d,]*)\s*CP\b/gi,"$1");
+  var rest=afterLeague.slice(rm[0].length);
+  var mentions=findSpeciesMentions(rest,inherit);
+  var mention=null;
+  if(mentions.length){
+    var head=rest.slice(0,mentions[0].start);
+    if(/^[\s\-:·|]*((as|evolves?\s+(?:into|to))\b)?[\s\-:·|(\[]*$/i.test(head)) mention=mentions[0];
+  }
+  var cpM=rest.match(/(\d[\d,]*)\s*CP\b/i);
+  var lvM=rest.match(/@\s*L(?:v\.?)?\s*(\d+(?:\.\d+)?)/i)
+       || rest.match(/\bLevel\s*[:：]?\s*(\d+(?:\.\d+)?)/i);
+  var tail=mention?rest.slice(mention.end):rest;
+  var leftover=tail
+    .replace(/(\d[\d,]*)\s*CP\b/ig," ")
+    .replace(/@\s*L(?:v\.?)?\s*\d+(?:\.\d+)?/ig," ")
+    .replace(/\bLevel\s*[:：]?\s*\d+(?:\.\d+)?/ig," ")
+    .replace(/[·|,()\[\]\-–—:：\/]+/g," ")
+    .replace(/\s+/g," ").trim();
+  var out=leagueAbbr(lg.name)+"#"+rm[1];
+  if(mention) out+=" as "+mention.display;
+  if(cpM) out+=" · "+cpM[1];
+  if(lvM) out+=(cpM?" @ L":" · L")+lvM[1].replace(/\.0$/,"");
+  if(leftover) out+=" · "+translateSpeciesMentions(leftover,inherit);
+  return out;
+}
+/* 進化／強化行：Evolution: Swampert → 進化：巨沼怪 स्वैम्पर्ट */
+function formatEvolutionExtra(clean,inherit){
+  var out=clean;
+  if(/^\s*(➡️|→|->)\s*/.test(out) && hasSpeciesMention(out))
+    out=out.replace(/^\s*(➡️|→|->)\s*/,"進化：");
+  out=translateSpeciesMentions(out,inherit);
+  out=out.replace(/^\s*(?:Evolution|Evolved form|Evolves?(?:\s+(?:into|to))?)\s*[:：\-]?\s*/i,"進化：");
+  out=out.replace(/\bEvolution\s*[:：]\s*/i,"進化：");
+  out=out.replace(/\bEvolves?\s+(?:into|to)\s+/i,"進化：");
+  return out;
+}
+/* 已知無性別寶可夢（圖鑑編號）：第一行一律加 ⚲，如三湖神、鐵啞鈴一家 */
+var GENDERLESS_DEX={};
+("81,82,100,101,120,121,132,137,144,145,146,150,151,201,233,243,244,245,249,250,251,"+
+ "292,337,338,343,344,374,375,376,377,378,379,382,383,384,385,386,436,437,462,474,479,"+
+ "480,481,482,483,484,486,487,489,490,491,492,493,494,599,600,601,615,622,623,638,639,"+
+ "640,643,644,646,647,648,649,679,680,681,703,716,717,718,719,720,721,772,773,774,781,"+
+ "785,786,787,788,789,790,791,792,793,794,795,796,797,798,799,800,801,802,803,804,805,"+
+ "806,807,808,809,854,855,870,880,881,882,883,888,889,890,891,892,893,894,895,896,897,"+
+ "898,984,985,986,987,988,989,990,991,992,993,994,995,999,1000,1001,1002,1003,1004,1005,"+
+ "1006,1007,1008,1009,1010,1012,1013,1020,1021,1022,1023,1024,1025")
+ .split(",").forEach(function(n){ GENDERLESS_DEX[+n]=1; });
+function parseGender(block,firstLine,sp){
+  if(sp && GENDERLESS_DEX[sp.dex]) return "⚲";
+  /* 暴力攻格式：第一行括號最後的數字是性別代碼 01/1=♂、02/2=♀、03/3=⚲
+     如 Pokemon: Flamigo (973:3285:0:1)、(dex:…:01) */
+  var pm=firstLine.match(/\(([^()]*)\)\s*$/);
+  if(pm && pm[1].indexOf(":")>=0){
+    var code=pm[1].split(":").pop().trim();
+    if(code==="01"||code==="1") return "♂";
+    if(code==="02"||code==="2") return "♀";
+    if(code==="03"||code==="3") return "⚲";
+  }
+  /* <:male:id>／<:female:id> 是短標籤頻道的性別標記（名稱行可能在第二行） */
+  if(/<a?:(?:malesign|male):\d+>|:malesign:|♂|\bmale\b/i.test(block) && !/female/i.test(firstLine)) {
+    if(/<a?:(?:femalesign|female):\d+>|:femalesign:|♀/i.test(block)) return "♀";
+    return "♂";
+  }
+  if(/<a?:(?:femalesign|female):\d+>|:femalesign:|♀|\bfemale\b/i.test(block)) return "♀";
+  var m=firstLine.match(/\((01|02|03|1|2|3)\)\s*$/);
+  if(m){
+    if(m[1]==="01"||m[1]==="1")return "♂";
+    if(m[1]==="02"||m[1]==="2")return "♀";
+    return "⚲";
+  }
+  return "";
+}
+/* 天氣加成符號七種：☀️晴 🌧️雨 ⛅多雲 ☁️陰 🌬️風 ❄️雪 🌫️霧，
+   輸出放第一行名稱＋性別之後、屬性圖示之前（formatSpawn 已照此順序）。
+   各頻道標示都要認：Discord 自訂表情、:name: 短碼、Unicode 圖示、
+   Weather: Sunny／Sunny boosted 等文字；只寫 Weather Boosted 沒寫哪種
+   天氣時依屬性反推（每種屬性只屬一種天氣，雙屬性同天氣才推、跨天氣不猜）。
+   原報怪沒標示天氣加成就回空字串、第一行不加符號，絕不自己依等級／屬性亂加；
+   地名（Sunny Isles）、招式名裡的天氣字也不算標示 */
+var WEATHER_ICONS={sunny:"☀️",clear:"☀️",sun:"☀️",rainy:"🌧️",rain:"🌧️",
+  partlycloudy:"⛅",partly:"⛅",partlysunny:"⛅",cloudy:"☁️",cloud:"☁️",
+  windy:"🌬️",wind:"🌬️",snowy:"❄️",snow:"❄️",foggy:"🌫️",fog:"🌫️",
+  whitesunsmallcloud:"⛅",whitesuncloud:"⛅",whitesunraincloud:"🌧️",
+  cloudrain:"🌧️",cloudsnow:"❄️",cloudlightning:"🌧️",thundercloudrain:"🌧️",
+  windblowingface:"🌬️",snowflake:"❄️",snowman:"❄️",umbrella:"🌧️",
+  "晴天":"☀️","雨天":"🌧️","多雲":"⛅","陰天":"☁️","起風":"🌬️","強風":"🌬️",
+  "下雪":"❄️","霧天":"🌫️","濃霧":"🌫️"};
+/* 屬性代碼→加成天氣：晴=火草地面、雨=水電蟲、多雲=一般岩石、
+   陰=妖精格鬥毒、風=龍飛行超能力、雪=冰鋼、霧=惡幽靈 */
+var TYPE_WEATHER={j:"☀️",l:"☀️",e:"☀️",k:"🌧️",m:"🌧️",g:"🌧️",a:"⛅",f:"⛅",
+  r:"☁️",b:"☁️",d:"☁️",p:"🌬️",c:"🌬️",n:"🌬️",o:"❄️",i:"❄️",q:"🌫️",h:"🌫️"};
+function weatherBoostedMarked(block){
+  return /weather[\s\-]*(?:boosted|boost)|boosted\s+by\s+(?:the\s+)?weather|\bWB\b|天氣加成/i.test(block);
+}
+function parseWeather(block,types){
+  var m;
+  /* 1) Discord 自訂表情與 :name: 短碼：名稱去掉 weather／boost 前後綴後比對，
+        <:sunny:…>、<a:partlycloudy:…>、<:partly_cloudy:…>、<:weather_sunny:…>、
+        :sunny_weather:、:partly_sunny: 都認；snowflake 這類圖示名也歸到七種 */
+  var emojiRe=/<a?:([A-Za-z0-9_~\-]+):\d+>|:([A-Za-z][A-Za-z0-9_~\-]*):/g;
+  while((m=emojiRe.exec(block))!==null){
+    var name=(m[1]||m[2]||"").toLowerCase().replace(/~\d+$/,"")
+      .replace(/[_~\-]/g,"").replace(/weather|boosted|boost/g,"");
+    if(WEATHER_ICONS[name]) return WEATHER_ICONS[name];
+  }
+  /* 2) Unicode 圖示：取最先出現的那個，變體圖示一併歸到七種
+        （🌦️⛈️☔→🌧️、🌤️🌥️→⛅、🪁💨→🌬️、🌨️☃️⛄→❄️） */
+  var iconMap=[["☀️","☀️"],["☀","☀️"],
+    ["🌧️","🌧️"],["🌧","🌧️"],["🌦️","🌧️"],["🌦","🌧️"],["⛈️","🌧️"],["⛈","🌧️"],["☔","🌧️"],
+    ["⛅","⛅"],["🌤️","⛅"],["🌤","⛅"],["🌥️","⛅"],["🌥","⛅"],
+    ["☁️","☁️"],["☁","☁️"],
+    ["🌬️","🌬️"],["🌬","🌬️"],["🪁","🌬️"],
+    ["❄️","❄️"],["❄","❄️"],["🌨️","❄️"],["🌨","❄️"],["☃️","❄️"],["☃","❄️"],["⛄","❄️"],
+    ["🌫️","🌫️"],["🌫","🌫️"]];
+  var bestIdx=-1,bestIcon="";
+  iconMap.forEach(function(p){
+    var idx=block.indexOf(p[0]);
+    if(idx>=0 && (bestIdx<0 || idx<bestIdx)){ bestIdx=idx; bestIcon=p[1]; }
+  });
+  if(bestIcon) return bestIcon;
+  /* 3) 文字：先清掉招式名／形態名裡的天氣字（Powder Snow、Sunny Day、
+        Rain Dance、Clear Smog、Castform Sunny Form 不是天氣加成） */
+  var text=block.replace(/\b(powder snow|sunny day|clear smog|rain dance|weather ball)\b/gi," ")
+    .replace(/\b(sunny|rainy|snowy)[\s\-]?form\b/gi," ")
+    .replace(/\bcastform[\s\-](sunny|rainy|snowy)\b/gi," ");
+  var word="(partly[\\s_\\-]?cloudy|sunny|clear|rainy|rain|cloudy|windy|wind|snowy|snow|foggy|fog)";
+  var zhWord="(晴天|雨天|多雲|陰天|起風|強風|下雪|霧天|濃霧)";
+  function iconOf(w){ return WEATHER_ICONS[String(w).toLowerCase().replace(/[\s_\-]/g,"")]||""; }
+  /* 3a) 明確天氣欄位優先於地名裡的天氣字（Sunny Isles 不是晴天）：
+        Weather: Sunny／Weather Boosted (Rainy)／WB: Foggy／Sunny weather／
+        Sunny-boosted／天氣：晴天／多雲加成 */
+  m=text.match(new RegExp("\\b(?:weather|boosted|boost|wb)\\b[^\\nA-Za-z]{0,6}"+word+"\\b","i"))
+    || text.match(new RegExp("\\b"+word+"[\\s\\-]+(?:weather|boosted|boost)\\b","i"))
+    || text.match(new RegExp("[\\(\\[]\\s*"+word+"\\s*[\\)\\]]","i"))
+    || text.match(new RegExp("(?:天氣|加成)[^\\n]{0,4}?"+zhWord))
+    || text.match(new RegExp(zhWord+"\\s*(?:加成|天氣)"));
+  if(m && iconOf(m[1])) return iconOf(m[1]);
+  /* 3b) 獨立一段就是天氣字（以換行／·／| 分段）：Sunny／Partly Cloudy／
+        - Rainy -／IV 100 · Foggy · CP 938／霧天，都算原報怪有標示 */
+  var segs=text.split(/[\n·|]/);
+  for(var si=0;si<segs.length;si++){
+    var seg=segs[si].replace(/[*#>\-•()\[\]:：]/g," ").trim()
+      .replace(/\b(?:weather|boosted|boost)\b/gi," ").replace(/\s+/g," ").trim();
+    if(iconOf(seg) && /^[A-Za-z ]+$/.test(seg)) return iconOf(seg);
+    if(WEATHER_ICONS[seg]) return WEATHER_ICONS[seg];
+  }
+  /* 3c) 多行格式的第一行是名稱行，天氣字寫在名稱旁邊（如 ### Pikachu Sunny）
+        算標示；單行格式整筆在一行、地名也在裡面，不用這條，避免 Sunny Isles 誤判。
+        其他行（地點行、招式行）裡的天氣字一律不算，沒標示就不加符號 */
+  var lines=text.split("\n").filter(function(l){ return l.trim(); });
+  if(lines.length>1){
+    m=lines[0].match(new RegExp("\\b"+word+"\\b","i"))
+      || lines[0].match(new RegExp(zhWord));
+    if(m && iconOf(m[1])) return iconOf(m[1]);
+  }
+  /* 4) 只寫 Weather Boosted／天氣加成、沒寫哪種天氣：依屬性反推，
+        單屬性或雙屬性同天氣（如噴火駝火＋地面都是晴）才給符號，跨天氣不猜 */
+  if(weatherBoostedMarked(block) && types){
+    var icons=String(types).split("").map(function(t){ return TYPE_WEATHER[t]||""; })
+      .filter(function(x){ return x; });
+    if(icons.length && icons.every(function(x){ return x===icons[0]; })) return icons[0];
+  }
+  return "";
+}
+function parseBlock(block,index,now){
+  var warnings=[];
+  var lines=block.split("\n").filter(function(l){return !isResidue(l);});
+  var text=lines.join("\n");
+  var firstLine=lines[0]||"";
+  var found=findSpecies(block);
+  var sp=found?found.sp:null;
+  var form=sp?parseForm(sp,found.line,block):null;
+  var inherit=inheritFormOf(sp,form);
+  if(!sp) warnings.push("第 "+(index+1)+" 筆找不到寶可夢名稱，請確認原文。");
+
+  /* IV */
+  var iv=null, ivPct=null;
+  var m=text.match(/\(A\s*(\d{1,2})\s*\/\s*D\s*(\d{1,2})\s*\/\s*S\s*(\d{1,2})\)/i)
+     || text.match(/\((\d{1,2})\s*\/\s*(\d{1,2})\s*\/\s*(\d{1,2})\)/)
+     || text.match(/\bA\s*(\d{1,2})\s*\/\s*D\s*(\d{1,2})\s*\/\s*S\s*(\d{1,2})\b/i)
+     /* 暴力攻格式：IV: 15/15/15（無括號） */
+     || text.match(/\bIV\s*[:：]\s*(\d{1,2})\s*\/\s*(\d{1,2})\s*\/\s*(\d{1,2})\b/i);
+  if(m && +m[1]<=15 && +m[2]<=15 && +m[3]<=15) iv=[+m[1],+m[2],+m[3]];
+  /* 短標籤頻道：**<:Iv:id> 💯** (15/15/15)，💯 就是 100；
+     短碼 :iv: 前面要空白／開頭，避免把 <:Iv:id> 裡的表情 ID 當數值 */
+  var pm=text.match(/<a?:iv:\d+>\s*\**\s*(?:💯|(\d{1,3})\s*%?)/i)
+      || text.match(/(?:^|\s):iv(?:~\d+)?:\s*\**\s*(?:💯|(\d{1,3})\s*%?)/i)
+      || text.match(/\bIV\s*(\d{1,3})\s*%?/i) || text.match(/(\d{1,3})\s*%\s*\(/);
+  if(pm) ivPct=pm[1]?+pm[1]:100;
+  if(iv) ivPct=Math.round((iv[0]+iv[1]+iv[2])/45*100);
+  if(ivPct===null) warnings.push("第 "+(index+1)+" 筆讀不到 IV。");
+
+  /* CP / 等級：短標籤頻道用 <:Cp:id> 752、<:Lv:id> 35（值在表情後面，
+     粗體 ** 包住整段）；舊規則只認 <:power:>／<:level:>，Lv 後面接的是
+     表情 ID 不是數字所以讀不到等級，Cp 還會把表情 ID 誤抓成 CP。
+     一般文字 CP／Lv 也限制位數＋後面不可再接數字，ID 絕不當數值 */
+  var cp=null, level=null;
+  m=text.match(/<a?:(?:cp|power):\d+>\s*\**\s*([\d,]{1,6})(?![\d,])/i)
+   ||text.match(/(?:^|\s):(?:cp|power):\s*\**\s*([\d,]{1,6})(?![\d,])/i)
+   ||text.match(/\bCP\s*[:：]?\s*([\d,]{1,6})(?![\d,])/i)
+   ||text.match(/(?:^|[^\d,])([\d,]{1,6})\s*CP\b/i);
+  if(m) cp=m[1].replace(/,/g,"");
+  m=text.match(/<a?:(?:lv|level):\d+>\s*\**\s*(\d{1,2}(?:\.\d+)?)(?!\d)/i)
+   ||text.match(/(?:^|\s):(?:lv|level):\s*\**\s*(\d{1,2}(?:\.\d+)?)(?!\d)/i)
+   ||text.match(/\bLevel\s*[:：]?\s*(\d{1,2}(?:\.\d+)?)(?!\d)/i)
+   ||text.match(/\bLv\.?\s*[:：]?\s*(\d{1,2}(?:\.\d+)?)(?!\d)/i)
+   ||text.match(/\bCP\s*[\d,]+\s+L\s*(\d{1,2}(?:\.\d+)?)\b/i)
+   ||text.match(/(?:^|[·|]\s*)L\s*(\d{1,2}(?:\.\d+)?)\b/m)
+   ||text.match(/\bL(\d{1,2}(?:\.\d+)?)\b/);
+  if(m) level=m[1].replace(/\.0$/,"");
+  if(!cp) warnings.push("第 "+(index+1)+" 筆讀不到 CP。");
+  if(!level) warnings.push("第 "+(index+1)+" 筆讀不到等級。");
+
+  /* 招式 */
+  var moves=null;
+  var moveLine=null;
+  lines.forEach(function(l){
+    if(moveLine) return;
+    /* <:Ms:id> 是短標籤頻道的招式標記，等同 <:moveset:id> */
+    if(/moveset/i.test(l) || /<a?:ms:\d+>/i.test(l) || /(?:^|\s):ms:/i.test(l)) moveLine=l;
+  });
+  if(!moveLine){
+    lines.forEach(function(l){
+      if(moveLine) return;
+      var clean=stripMarkup(l);
+      if(clean.indexOf("/")>0 && clean.length<=70
+         && !/despawn|http|⚔|\b(GL|UL|ML|LC|IV|CP|DSP)\b|flag_|座標|進化|evol/i.test(clean)){
+        var parts=clean.split("/").map(function(x){return x.trim();}).filter(Boolean);
+        if(parts.length>=2 && parts.length<=3){
+          /* 中英混合也要辨識：一側已知中文（如細雪）、另一側英文（如 Weather Ball Ice）；
+             至少一側是已知招式，避免把 IV 的 A15/D15/S15 之類誤當招式行 */
+          var known=parts.filter(function(p){return !!translateMove(p);}).length;
+          var plausible=parts.every(function(p){
+            return !!translateMove(p)
+              || /^[A-Za-z][A-Za-z'’\- (),+*0-9]{1,40}$/.test(p)
+              || /^[\u4e00-\u9fff]{1,10}(?:[（(][\u4e00-\u9fff]{1,4}[）)])?\+{0,2}$/.test(p.replace(/\s/g,""));
+          });
+          if(plausible && known>=1) moveLine=l;
+        }
+      }
+    });
+  }
+  if(moveLine){
+    var mc=stripMarkup(moveLine).replace(/^.*?moveset\s*[:：]?\s*/i,"")
+      .replace(/^(?:moves?|ms)\s*[:：]\s*/i,"");
+    var rawMoves=mc.split("/").map(function(x){return x.trim().replace(/\s+/g," ");}).filter(Boolean);
+    if(rawMoves.length && rawMoves.every(function(rm){return rm.split(" ").length<=6 && rm.length<=45;})){
+      moves=rawMoves.map(function(rm){
+        var zh=translateMove(rm);
+        if(!zh){ warnings.push("招式「"+rm+"」查不到對照，先保留原文。"); return rm; }
+        return zh;
+      });
+    }
+  }
+  if(!moves){
+    /* 單行格式：招式埋在整行裡，用已知招式名在「/」兩側比對 */
+    var flat=stripMarkup(text);
+    var slashParts=flat.split("/");
+    for(var si=0;si<slashParts.length-1 && !moves;si++){
+      var leftWords=slashParts[si].trim().split(/\s+/);
+      var rightWords=slashParts[si+1].trim().split(/\s+/);
+      var foundL=null,foundR=null;
+      for(var ll=Math.min(5,leftWords.length);ll>=1 && !foundL;ll--){
+        var candL=leftWords.slice(-ll).join(" ");
+        if(translateMove(candL)) foundL=candL;
+      }
+      for(var rl=Math.min(5,rightWords.length);rl>=1 && !foundR;rl--){
+        var candR=rightWords.slice(0,rl).join(" ").replace(/[^A-Za-z'’\- ()+\u4e00-\u9fff（）]/g,"").trim();
+        if(translateMove(candR)) foundR=candR;
+      }
+      if(!foundL){
+        var ltail=slashParts[si].replace(/\s+/g,"");
+        for(var zi=0;zi<MOVE_ZH_LIST.length;zi++)
+          if(ltail.slice(-MOVE_ZH_LIST[zi].length)===MOVE_ZH_LIST[zi]){ foundL=MOVE_ZH_LIST[zi]; break; }
+      }
+      if(!foundR){
+        var rhead=slashParts[si+1].trim().replace(/\s+/g,"");
+        for(var zj=0;zj<MOVE_ZH_LIST.length;zj++)
+          if(rhead.slice(0,MOVE_ZH_LIST[zj].length)===MOVE_ZH_LIST[zj]){ foundR=MOVE_ZH_LIST[zj]; break; }
+      }
+      if(foundL && foundR)
+        moves=[translateMove(foundL),translateMove(foundR)];
+    }
+  }
+
+  /* 剩餘時間：暴力攻格式（Pokemon: 開頭）不用寫剩餘時間，
+     Timestamp 是出現時間、不是消失時間，一律不輸出 ⏰ 那行 */
+  var isPokemonFormat=/^Pokemon\s*:/i.test(firstLine.trim());
+  var minutes=null, expired=false;
+  m=text.match(/<t:(\d{9,11})(?::[A-Za-z])?>/);
+  if(m){
+    var diff=Math.floor((+m[1]*1000-now)/60000);
+    if(diff<0){ expired=true; minutes=0; }
+    else minutes=diff;
+  }
+  if(minutes===null){
+    m=text.match(/DSP\s+in\s+(\d+)\s*m(?:\s*\d+\s*s)?/i)
+     ||text.match(/Despawns?\s+(?:in\s+)?(\d+)\s*(?:分鐘|minutes?|mins?|m)\b/i)
+     ||text.match(/Despawns?\s+(\d+)\s*分鐘後/i)
+     ||text.match(/(\d+)\s*分鐘後(?:消失)?/)
+     ||text.match(/\bDSP\s*[:：]?\s*(\d+)\s*m/i);
+    if(m) minutes=+m[1];
+  }
+  if(isPokemonFormat){ minutes=null; expired=false; }
+  if(expired) warnings.push("第 "+(index+1)+" 筆的消失時間已過，請確認是不是舊報怪。");
+
+  /* 額外欄位：PvP / 體型 / 進化成本 */
+  var extras=[];
+  lines.forEach(function(l){
+    var clean=stripMarkup(l).trim();
+    if(!clean) return;
+    if(/^\s*(form|forme|costume|variant|形態|裝扮)\s*[:：]/i.test(clean)) return;
+    if(/⚔️|⚔/.test(l) || /\b(GL|UL|ML|LC)\s*(?:#|No\.?|Rank)/i.test(clean)
+       || /\b(Great|Ultra|Master) League\s*(?:#|No\.?|Rank)/i.test(clean)){
+      var pvpText=clean;
+      /* 單行格式把 PvP 埋在整行裡時，只取 PvP 那段，不要整行複製 */
+      if(clean.length>90 && /\b(IV|DSP)\b/i.test(clean)){
+        var pvpStart=clean.search(/⚔️?|\b(GL|UL|ML|LC)\b/i);
+        var pvpEnd=clean.search(/\b(DSP|Despawns?|Local time)\b|:flag_/i);
+        if(pvpStart>=0) pvpText=clean.slice(pvpStart, pvpEnd>pvpStart?pvpEnd:clean.length).trim();
+      }
+      extras.push(formatPvPExtra(pvpText,inherit));
+      return;
+    }
+    var size=l.match(/📏\s*(XXL|XXS|XL|XS)/i);
+    if(size){ extras.push("📏 "+size[1].toUpperCase()); return; }
+    var hw=clean.match(/\b(H(?:XXL|XXS|XL|XS)?\s*\/\s*W(?:XXL|XXS|XL|XS)?|H(?:XXL|XXS|XL|XS)\s*\/|\/\s*W(?:XXL|XXS|XL|XS))\b/i);
+    if(hw && !/moveset/i.test(l)){ extras.push(hw[1].replace(/\s+/g,"").toUpperCase()); return; }
+    if(/\bSize\s*[:：]\s*(XXL|XXS|XL|XS|normal)\b/i.test(clean)){
+      var sz=clean.match(/\bSize\s*[:：]\s*(XXL|XXS|XL|XS|normal)\b/i)[1];
+      if(sz.toLowerCase()!=="normal") extras.push(sz.toUpperCase());
+      return;
+    }
+    if(/(evolve|evolution|power[ -]?up|stardust|candy|強化|進化)/i.test(clean)
+       && (/\d/.test(clean) || hasSpeciesMention(clean)) && clean.length<120){
+      extras.push(formatEvolutionExtra(clean,inherit));
+      return;
+    }
+    if(/^\s*(➡️|→|->)/.test(clean) && hasSpeciesMention(clean) && clean.length<120)
+      extras.push(formatEvolutionExtra(clean,inherit));
+  });
+  extras=extras.filter(function(v,i){return extras.indexOf(v)===i;});
+
+  /* 地點 */
+  var flag="", city="", countryCode=null;
+  var flagCode=text.match(/:flag_([a-z]{2}):/i);
+  var flagEmojiMatch=text.match(/([\u{1F1E6}-\u{1F1FF}]{2})/u);
+  var locLine=null;
+  lines.forEach(function(l){
+    if(locLine) return;
+    if(/:flag_[a-z]{2}:/i.test(l) || /[\u{1F1E6}-\u{1F1FF}]{2}/u.test(l)) locLine=l;
+  });
+  if(flagCode){ countryCode=flagCode[1].toUpperCase(); flag=flagEmoji(countryCode); }
+  if(flagEmojiMatch){ flag=flagEmojiMatch[1]; countryCode=codeFromFlag(flag)||countryCode; }
+  function isFormWordText(c){
+    /* 形態字（Origin Forme、Galar、Red Core、花色、Party Hat 裝扮等）不是城市 */
+    if(COSTUME_BY_PHRASE[normName(c)]) return true;
+    if(isFlowerSpecies(sp) && /^(red|yellow|orange|blue|white)(\s+flower)?$/i.test(c.trim())) return true;
+    var cn=normName(c);
+    if(/^(alolan|alola|galarian|galar|hisuian|hisui|paldean|paldea|mega|primal|armored|shadow|purified|complete|core|meteor)$/.test(cn)) return true;
+    if(/^(origin|altered|therian|incarnate|attack|defense|speed|sky|land|complete|zen|blade|shield|school|amped|hangry|bloodmoon|heat|wash|frost|fan|mow|pirouette|aria|resolute|unbound|confined|midday|midnight|dusk|dawn|terastal|stellar|baile|sensu|dada)( forme| form)?$/.test(cn)) return true;
+    if(/^(red|orange|yellow|green|blue|indigo|violet|white) (core|meteor|flower)$/.test(cn)) return true;
+    return false;
+  }
+  function badCity(c){
+    if(!c || c.length>110) return true; /* 街道＋小地名＋城市＋郡＋州可較長 */
+    if(isFormWordText(c)) return true;
+    /* 門牌號碼／ZIP／公路編號是地址的一部分，不算壞城市；其他長數字才擋 */
+    var digitTest=c.replace(/\b\d{5}(?:-\d{4})?\b/g,"")
+      .replace(/(^|,\s*)\d{1,6}\s+(?=[A-Za-z])/g,"$1")
+      .replace(/\b(?:route|highway|hwy|interstate|state route|sr|i|us)\s*-?\s*\d+\b/ig,"");
+    if(/\bIV\b|IV\d|CP\d|\bDSP\b|<a?:|\*|\(|\)|\d{3,}/i.test(digitTest)) return true;
+    if(sp && normName(c).indexOf(normName(sp.en))>=0) return true;
+    return false;
+  }
+  function cityFromPlace(place){
+    /* 國家名（不論在前、在後、逗號／破折號／括號分隔）一律換成國旗，
+       街道／小地名／區／城市／州／省等英文地名全部保留；
+       只有國家名時回空，之後依座標查英文地名補上 */
+    var pc=placeClean(place,countryCode);
+    if(pc.code && !countryCode){
+      countryCode=pc.code;
+      if(!flag) flag=flagEmoji(countryCode);
+    }
+    return badCity(pc.city)?"":pc.city;
+  }
+  /* :flag_xx: 單行格式：地點常放在 *...* 斜體欄（物種名也是 *...*，要排除），或括號裡 */
+  var italicCands=[], parenCands=[], im;
+  var italicRe=/\*([^*]+)\*/g;
+  while((im=italicRe.exec(text))!==null) italicCands.push(im[1].trim());
+  var parenRe=/\(([^()]+)\)/g;
+  while((im=parenRe.exec(text))!==null) parenCands.push(im[1].trim());
+  [italicCands,parenCands].forEach(function(cands,candKind){
+    for(var pi=cands.length-1; pi>=0 && !city; pi--){
+      var cand=cands[pi];
+      /* 括號裡只是地區名（Ubud (Bali)、Bedford (Texas)）不要只取括號裡那段，
+         交給後面的地點行解析保留完整地名 Ubud, Bali／Bedford, Texas */
+      if(candKind===1 && cand.indexOf(",")<0){
+        var parenLine=text.split("\n").filter(function(l){
+          return l.indexOf("("+cand+")")>=0;
+        })[0]||"";
+        var restLine=parenLine.replace("("+cand+")"," ").trim();
+        var lineIsPlace=/:flag_[a-z]{2}:/i.test(parenLine)
+          || /[\u{1F1E6}-\u{1F1FF}]{2}/u.test(parenLine)
+          || !/\bIV\b|\bCP\b|DSP/i.test(parenLine);
+        if(restLine && /[A-Za-zÀ-ÖØ-öø-ÿ]{2,}/.test(restLine)
+           && !hasSpeciesMention(restLine)
+           && (/,/.test(parenLine) || lineIsPlace || usStateOf(cand)
+               || REGION_FLAG_CODE[segKey(cand)] || countryCodeOfName(cand))) continue;
+      }
+      /* 門牌／ZIP 的數字不擋地點（2381 Forest Ridge Drive, Bedford, TX 76021） */
+      var candTest=cand.replace(/\b\d{5}(?:-\d{4})?\b/g,"")
+        .replace(/(^|,\s*)\d{1,6}\s+(?=[A-Za-z])/g,"$1");
+      if(/\b(?:IV|DSP|moveset|level|power|shiny|male|female|sunny|rainy|rain|cloudy|windy|wind|snowy|snow|foggy|fog|partly|partlycloudy|clear|weather|boosted|alolan|alola|galarian|galar|hisuian|hisui|paldean|paldea|mega|primal|armored|party|hat|cap|costume|holiday|ribbon|bowtie|sunglasses|detective|flying|surfing|libre|anniversary|sakura|cherry|flower crown|straw|witch|santa|halloween|christmas|celebration|explorer|scarf|floatie|swim ring|glasses|phd|belle|cosplay|rock star|pop star)\b|IV\d|CP\d|\/|:|\d/i.test(candTest)) continue;
+      if(isFormWordText(cand)) continue;
+      if(sp && normName(cand).indexOf(normName(sp.en))>=0) continue;
+      if(!/^[A-Za-zÀ-ÖØ-öø-ÿ0-9'’\-\., ]+$/.test(cand)) continue;
+      city=cityFromPlace(cand);
+      /* 斜體只包城市、州／省在斜體外（*Bedford*, Texas, United States／
+         *Ubud*, Bali, Indonesia）時把後面的行政區段接回來，不可省略 */
+      if(city && candKind===0){
+        var after=text.slice(text.indexOf("*"+cand+"*")+cand.length+2);
+        var merge2=after.match(/^\s*,\s*([^,\n·|]+?)\s*,\s*([^,\n·|]+?)(?=\s*(?:$|[·|\n]|-?\d{1,3}\.\d|\bIV\b|\bCP\b|\bDSP\b|:flag_))/i);
+        var merge1=after.match(/^\s*,\s*([^,\n·|]+?)(?=\s*(?:$|[·|\n]|-?\d{1,3}\.\d|\bIV\b|\bCP\b|\bDSP\b|:flag_))/i);
+        if(merge2 && countryCodeOfName(merge2[2].trim())
+           && !/\bIV\b|\bCP\b|DSP|\//i.test(merge2[1])){
+          city=cityFromPlace(cand+", "+merge2[1].trim()+", "+merge2[2].trim())||city;
+        }else if(merge1 && (usStateOf(merge1[1].trim())
+           || REGION_FLAG_CODE[segKey(merge1[1])] || countryCodeOfName(merge1[1].trim()))){
+          city=cityFromPlace(cand+", "+merge1[1].trim())||city;
+        }
+      }
+    }
+  });
+  /* 地點接在 DSP 倒數後面、沒有斜體標記時：街道／小地名／城市／州多段全取，
+     不可只取城市段把 Texas 丟掉 */
+  if(!city){
+    var dm=text.match(/DSP\s+in\s+\d+\s*m(?:\s*\d+\s*s)?\s*[·|:]?\s*((?:\d{1,6}\s+)?[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'’\-]+(?:[ ][A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'’\-]+)*(?:\s*,\s*(?:\d{1,6}\s+)?[A-Za-zÀ-ÖØ-öø-ÿ'’\-]+(?:[ ][A-Za-zÀ-ÖØ-öø-ÿ'’\-]+)*){0,5})/);
+    if(dm && !/^(Local|Despawns?)\b/i.test(dm[1])){
+      var dmSegs=dm[1].split(",").map(function(x){
+        return x.trim().replace(/\s+\b(?:IV|CP|DSP)\b.*$/i,"").trim();
+      }).filter(function(x){
+        return x && !/^(IV|CP|DSP|Local|Despawns?)\b/i.test(x);
+      });
+      if(dmSegs.length) city=cityFromPlace(dmSegs.join(", "));
+    }
+  }
+  if(!city && locLine){
+    var loc=locLine.replace(/:flag_[a-z]{2}:/ig,"").replace(/[\u{1F1E6}-\u{1F1FF}]{2}/gu,"")
+      .replace(COORD_RE,"").replace(/<a?:[A-Za-z0-9_~]+:\d+>/g," ").replace(/\*/g,"").trim();
+    /* 單行格式地點後面可能接 IV100 / CP1832 等資訊（IV、CP 後直接接數字），只取前面那段 */
+    loc=loc.split(/\bIV|\bCP|DSP/i)[0].trim().replace(/[·|(]$/,"").trim();
+    if(isFlowerSpecies(sp))
+      loc=loc.replace(/\(\s*(red|yellow|orange|blue|white)(\s+flower)?\s*\)/ig," ")
+             .replace(/^(red|yellow|orange|blue|white)(\s+flower)?\b/i,"").trim();
+    /* 開頭若是形態＋物種名（:flag_fr: *Squawkabilly*、Alolan Raichu、Flabebe 無重音寫法），那不是城市，剝掉 */
+    if(sp){
+      loc=loc.replace(/^(alolan|alola|galarian|galar|hisuian|hisui|paldean|paldea|mega|primal|armored|shadow|purified|gigantamax|dynamax)[\s\-]+/i,"");
+      var variants=[sp.en, sp.en.normalize("NFD").replace(/[\u0300-\u036f]/g,"")];
+      for(var vi=0;vi<variants.length;vi++){
+        if(loc.toLowerCase().indexOf(variants[vi].toLowerCase())===0){
+          loc=loc.slice(variants[vi].length).trim().replace(/^[·|:\-]\s*/,"");
+          break;
+        }
+      }
+      /* 地點在物種名前（:flag_us: Bedford, Texas Pikachu IV100…）也要留住地點 */
+      variants.forEach(function(v){
+        var escV=v.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+        loc=loc.replace(new RegExp("\\b"+escV+"\\b","ig")," ");
+      });
+      loc=loc.replace(/\s+/g," ").replace(/\s*,\s*,/g,", ").replace(/^[·|:\-, ]+|[·|:\-, ]+$/g,"").trim();
+      if(isFlowerSpecies(sp))
+        loc=loc.replace(/^(red|yellow|orange|blue|white)(\s+flower)?\b/i,"").trim();
+    }
+    loc=loc.replace(/[♂♀]/g,"").trim();
+    city=cityFromPlace(loc);
+  }
+  if(!countryCode){
+    var cm=text.match(/,\s*([A-Za-z][A-Za-z .]+)\s*$/m);
+    if(cm){
+      countryCode=countryCodeOfName(cm[1]);
+      /* 結尾是州名／州縮寫（Bedford, Texas／Bedford, TX）就是美國，州名保留 */
+      var cmState=usStateOf(cm[1].trim());
+      if(!countryCode && cmState && cmState.name!=="georgia") countryCode="US";
+      if(countryCode && !flag) flag=flagEmoji(countryCode);
+    }
+  }
+  /* 單行格式城市埋在整行裡：用「, 國家」往回找地名段 */
+  if(!city || badCity(city)){
+    var countryNames=Object.keys(COUNTRY_NAME_CODE).sort(function(a,b){return b.length-a.length;});
+    for(var ci2=0;ci2<countryNames.length;ci2++){
+      var cname=countryNames[ci2];
+      var cre=new RegExp(",\\s*"+cname.replace(/ /g,"\\s+")+"\\b","i");
+      var cmatch=text.match(cre);
+      if(!cmatch) continue;
+      if(!countryCode){ countryCode=COUNTRY_NAME_CODE[cname];
+        if(!flag) flag=flagEmoji(countryCode); }
+      var before=text.slice(0,cmatch.index);
+      var segs2=before.split(",").map(function(x){return x.trim();});
+      var placeSegs=[];
+      for(var sj=segs2.length-1;sj>=0;sj--){
+        var seg=segs2[sj];
+        if(/\bIV\b|\bCP\b|DSP|moveset|level|power/i.test(seg)){
+          var trail=seg.match(/(?:DSP\s+in\s+\d+\s*m(?:\s*\d+\s*s)?|Local time:\s*\d{1,2}:\d{2}|\d{1,2}:\d{2})\s+([A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'’\-]+(?:\s+[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'’\-]+)*)\s*$/);
+          if(trail) placeSegs.unshift(trail[1]);
+          else{
+            /* 地點行在資訊行之後：取最後一行當城市段，
+               如「…Despawns…\nSpennymoor, England, United Kingdom」的 Spennymoor */
+            var lastLine=seg.split("\n").pop().trim();
+            if(lastLine && !/\bIV\b|\bCP\b|DSP|moveset|level|power|despawn/i.test(lastLine)
+               && /^[A-Za-z0-9À-ÖØ-öø-ÿ][A-Za-z0-9À-ÖØ-öø-ÿ'’\- ]*$/.test(lastLine))
+              placeSegs.unshift(lastLine);
+            else if(!placeSegs.length) placeSegs.unshift(seg);
+          }
+          break;
+        }
+        /* 招式段（含 /）不是地名，往回找到這裡就停 */
+        if(/\//.test(seg) || seg.length>45) break;
+        placeSegs.unshift(seg);
+        /* 街道＋小地名＋城市＋郡＋州最多六段，全保留 */
+        if(placeSegs.length>=6) break;
+      }
+      /* 非國家地名段全部保留：Spennymoor, England／San Marcos, California */
+      var candCity=placeSegs.map(function(seg){
+        return seg.split("\n").pop()
+          .replace(/:flag_[a-z]{2}:/ig,"").replace(/[\u{1F1E6}-\u{1F1FF}]{2}/gu,"")
+          .replace(/<a?:[A-Za-z0-9_~]+:\d+>/g," ").replace(/\*/g,"")
+          .replace(/^.*\d{1,2}:\d{2}\s*/,"").replace(/^.*[·|]\s*/,"")
+          .replace(COORD_RE,"").trim();
+      }).filter(Boolean).join(", ");
+      /* 段落裡還夾著其他資訊時，取最後的連續地名詞組 */
+      if(/\bIV|\bCP|DSP/i.test(candCity)){
+        var words2=candCity.split(/\s+/);
+        candCity=words2[words2.length-1];
+      }
+      /* ZIP 拿掉、州／省保留、國家段換國旗後再檢查（Bedford, TX 76021 不可整段丟） */
+      candCity=placeClean(candCity,countryCode).city;
+      /* 抓不到像樣的城市就留空，之後用座標反查補，不要把原文整段當城市 */
+      city=badCity(candCity)?"":candCity;
+      break;
+    }
+  }
+  /* 獨立地點行（沒有國旗也沒有斜體）：Ubud, Indonesia／Indonesia, Ubud／
+     Ubud - Indonesia／Ubud (Indonesia)／只有城市名 Nagaoka */
+  if(!city){
+    var despawnIdx=-1;
+    lines.forEach(function(l,li){
+      if(/despawn|\bDSP\b|分鐘後|消失/i.test(l)) despawnIdx=li;
+    });
+    var placeCands=[];
+    lines.forEach(function(l,li){
+      if(li===0) return;
+      var clean=stripMarkup(l).replace(/^📍\s*/,"")
+        .replace(/^(?:location|place|city|地點|城市)\s*[:：]\s*/i,"").trim();
+      if(!clean || clean.length>90) return;
+      /* 暴力攻格式的欄位行不是地點：Timestamp／No cooldown／Location 座標等，
+         無城市時留空、之後依座標反查國旗＋地名，不可把 No cooldown 當城市 */
+      if(/^(?:pokemon|timestamp|cooldown|no\s+cooldown|iv|level|cp|size|moves?|moveset)\b/i.test(clean)) return;
+      if(/\bcooldown\b/i.test(clean)) return;
+      /* 門牌／ZIP／公路編號的數字不擋街道地點行 */
+      var cleanTest=clean.replace(/\b\d{5}(?:-\d{4})?\b/g,"")
+        .replace(/(^|,\s*)\d{1,6}\s+(?=[A-Za-z])/g,"$1")
+        .replace(/\b(?:route|highway|hwy|interstate|state route|sr|i|us)\s*-?\s*\d+\b/ig,"");
+      if(/\d|\/|#|⚔|@|\b(IV|CP|DSP|GL|UL|ML|LC)\b|despawn|local time|分鐘|消失|進化|evol/i.test(cleanTest)) return;
+      if(!/^[A-Za-zÀ-ÖØ-öø-ÿ\u4e00-\u9fff0-9][A-Za-zÀ-ÖØ-öø-ÿ\u4e00-\u9fff0-9'’\-.,，() ]*$/.test(clean)) return;
+      if(clean.split(/\s+/).length>12) return;
+      if(hasSpeciesMention(clean)) return;
+      if(isFormWordText(clean)) return;
+      if(/^(sunny|rainy|rain|cloudy|windy|wind|snowy|snow|foggy|fog|partly[ _\-]?cloudy|clear|male|female|shiny)$/i.test(clean)) return;
+      if(/weather|boosted|天氣加成|晴天|雨天|多雲|陰天|起風|下雪|霧天/i.test(clean)) return;
+      if(translateMove(clean)) return;
+      var pc=placeClean(clean,countryCode);
+      if(!pc.city && !pc.code) return;
+      placeCands.push({li:li,clean:clean,pc:pc});
+    });
+    /* 含國家名的地點行最可靠；沒有的話取消失時間之後最後一行地點樣文字 */
+    var chosen=null;
+    placeCands.forEach(function(c){ if(c.pc.code) chosen=c; });
+    if(!chosen) placeCands.forEach(function(c){ if(c.li>despawnIdx) chosen=c; });
+    if(chosen) city=cityFromPlace(chosen.clean);
+  }
+  /* 上面每條路徑的 city 都已過 placeClean（國家段換國旗、行政區保留），
+     不可再清理一次，否則 Toluca, Mexico 的州段、Panama 的省段會被當國家吃掉 */
+
+  var weatherIcon=parseWeather(text, form?form.types:(sp?sp.types:""));
+  if(!weatherIcon && sp && weatherBoostedMarked(text))
+    warnings.push("第 "+(index+1)+" 筆只標 Weather Boosted、沒寫哪種天氣，雙屬性分屬不同天氣無法判斷，請手動補上天氣符號（☀️🌧️⛅☁️🌬️❄️🌫️）。");
+  return {
+    index:index, sp:sp, form:form, gender:parseGender(text,firstLine,sp),
+    weather:weatherIcon, iv:iv, ivPct:ivPct, cp:cp, level:level,
+    moves:moves, minutes:minutes, extras:extras, flag:flag, city:city,
+    countryCode:countryCode, coord:null, warnings:warnings, rawName:stripMarkup(firstLine),
+    placeCleaned:true
+  };
+}
+function extractCoords(raw,blocks){
+  /* 座標連同它出現的區塊編號一起抓，配對時地理優先、區塊為輔 */
+  var coords=[];
+  var searchFrom=0;
+  blocks.forEach(function(block,bi){
+    var re=new RegExp(COORD_RE.source,"g"), m;
+    while((m=re.exec(block))!==null){
+      var lat=parseFloat(m[1]), lon=parseFloat(m[2]);
+      if(Math.abs(lat)<=90 && Math.abs(lon)<=180)
+        coords.push({lat:lat,lon:lon,block:bi,order:coords.length,geo:null});
+    }
+  });
+  return coords;
+}
+function distKm(lat1,lon1,lat2,lon2){
+  var R=6371, dLat=(lat2-lat1)*Math.PI/180, dLon=(lon2-lon1)*Math.PI/180;
+  var a=Math.sin(dLat/2)*Math.sin(dLat/2)+Math.cos(lat1*Math.PI/180)*Math.cos(lat2*Math.PI/180)*Math.sin(dLon/2)*Math.sin(dLon/2);
+  return 2*R*Math.asin(Math.sqrt(a));
+}
+/* 地名段比對正規化：去門牌、街道尾字與方向縮寫展開，
+   讓原文「E Main St」能對上座標反查的「East Main Street」 */
+function placeSegNorm(seg){
+  var expand={st:"street",rd:"road",ave:"avenue",av:"avenue",blvd:"boulevard",
+    dr:"drive",ln:"lane",ct:"court",pl:"place",hwy:"highway",pkwy:"parkway",
+    cir:"circle",ter:"terrace",sq:"square",trl:"trail",fwy:"freeway",
+    e:"east",w:"west",n:"north",s:"south",ne:"northeast",nw:"northwest",
+    se:"southeast",sw:"southwest"};
+  return normName(String(seg||"").replace(/^\s*\d{1,6}\s+/,""))
+    .split(" ").map(function(w){return expand[w]||w;}).join(" ");
+}
+function placeSegMatch(a,b){
+  var na=placeSegNorm(a), nb=placeSegNorm(b);
+  if(!na || !nb) return false;
+  if(na===nb) return true;
+  return (" "+na+" ").indexOf(" "+nb+" ")>=0 || (" "+nb+" ").indexOf(" "+na+" ")>=0;
+}
+function isStreetSeg(seg){
+  return /^\s*\d{1,6}\s+[A-Za-z]/.test(seg)
+    || /\b(street|st|road|rd|avenue|ave|boulevard|blvd|drive|dr|lane|ln|court|ct|place|pl|highway|hwy|parkway|pkwy|circle|cir|terrace|ter|trail|trl|way|walk|row|alley|expressway|freeway)\.?$/i.test(seg.trim());
+}
+/* 海外領地與本土算同一個國家脈絡：🇺🇸 San Juan, Puerto Rico 的座標
+   反查是 PR、🇫🇷 Réunion 反查是 RE，不可當國家對不上把座標丟掉 */
+var COUNTRY_EQUIV_GROUPS=[
+  ["US","PR","GU","VI","AS","MP","UM"],
+  ["FR","RE","GF","MQ","GP","YT","NC","PF","PM","BL","MF","WF","TF"],
+  ["NL","BQ","CW","AW","SX"],["DK","GL","FO"],["NO","SJ"],
+  ["GB","GI","IM","JE","GG","FK","SH","BM","KY","TC","VG","AI","MS","IO","PN","GS"],
+  ["CN","HK","MO"],["AU","CX","CC","NF","HM"],["NZ","CK","NU","TK"],["FI","AX"]
+];
+var COUNTRY_EQUIV={};
+COUNTRY_EQUIV_GROUPS.forEach(function(g,gi){
+  g.forEach(function(c){ COUNTRY_EQUIV[c]=gi; });
+});
+function countryCompatible(a,b){
+  if(!a || !b) return true;
+  if(a===b) return true;
+  return COUNTRY_EQUIV[a]!==undefined && COUNTRY_EQUIV[a]===COUNTRY_EQUIV[b];
+}
+function assignCoords(spawns,coords){
+  /* 配對驗證：國家先分流，同城市多筆再依街道／小地名／區名／城市／郡／州
+     與座標反查結果逐段核對，不只看城市；街道對上是最強證據。
+     對不起來就不要硬亂配對：國家／州矛盾、或原文有英文地名但座標
+     反查的街道／小地名／城市／郡／州一段都對不上時，這組座標不配給
+     這隻怪（就算它是最後剩下的座標、這隻是最後剩下的怪也一樣），
+     怪標「座標未提供」，座標列進提醒讓使用者確認。
+     例外（不是亂配、是證據夠）：原文沒地名（暴力攻）由座標補地名；
+     中文地名無法跟英文反查比對、只核對國家；反查查不到地名時
+     無法證明對不上，照舊配；座標就寫在該隻怪自己的區塊裡
+     （單筆、或非最後一筆、或每筆都有自己座標的排法）是結構證據，
+     地名寫法不同（München／Munich）也配，但國家／州矛盾仍不配。
+     座標集中列在最後時全在最後一個區塊，不算最後一隻的結構證據。
+     回傳：跟任何一隻都對不上、因此沒配出去的座標清單（提醒用） */
+  var pairs=[];
+  var eligibleFor={};   /* ci -> 是否至少跟一隻怪對得起來 */
+  spawns.forEach(function(sp,si){
+    var textSegs=(sp.city||"").split(",").map(function(x){return x.trim();}).filter(Boolean);
+    var textState=null;
+    /* 原文國家已知不是美國時，WA 這類縮寫是當地州／省（Perth, WA 是
+       西澳、不是華盛頓州），不可拿美國州去核對 */
+    if(!sp.countryCode || countryCompatible(sp.countryCode,"US")){
+      textSegs.forEach(function(seg,idx){
+        var st=usStateOf(seg);
+        if(st && idx>0) textState=st;
+      });
+    }
+    var hasLatinPlace=textSegs.some(function(seg){
+      return /[A-Za-zÀ-ÖØ-öø-ÿ]/.test(seg);
+    });
+    coords.forEach(function(co,ci){
+      var score=0, eligible=true;
+      if(co.geo){
+        var geo=co.geo;
+        var countryMismatch=!!(geo.countryCode && sp.countryCode
+          && !countryCompatible(geo.countryCode,sp.countryCode));
+        if(geo.countryCode && sp.countryCode)
+          score += countryMismatch? 100000 : -100000;
+        else if(geo.countryCode && !countryCompatible(geo.countryCode,"US") && textState
+                && (textState.text.length>2 || countryCompatible(sp.countryCode,"US")))
+          score += 50000;   /* 原文寫美國州全名、座標不在美國 */
+        var matchedKind={};
+        (geo.names||[]).forEach(function(gn){
+          var hit=textSegs.some(function(seg){
+            if(gn.kind==="state" && textState)
+              return textState.name===segKey(gn.name) || textState.abbr===geo.stateCode;
+            return placeSegMatch(seg,gn.name);
+          });
+          if(hit && !matchedKind[gn.kind]){
+            matchedKind[gn.kind]=true;
+            score -= gn.weight;
+          }
+        });
+        var anyMatch=Object.keys(matchedKind).length>0;
+        var strongMatch=!!(matchedKind.road || matchedKind.sub || matchedKind.city);
+        /* WA／PA／MA 這類縮寫會撞名其他國家的州／省碼：Perth, WA 的
+           WA 是西澳、Belém, PA 的 PA 是帕拉州，解析時誤推成美國，
+           但城市對上＋州碼對上就是這隻的座標，國旗之後依座標修正 */
+        var stateCodeRescue=strongMatch && textState && geo.stateCode
+          && textState.abbr===geo.stateCode;
+        if(countryMismatch && !stateCodeRescue) eligible=false;
+        /* 州矛盾不硬配：Springfield, Illinois 不可配 Springfield, Missouri
+           的座標（城市同名也不算對得起來）；縮寫撞名（WA=西澳）除外 */
+        if(textState && geo.state && geo.countryCode
+           && textState.name!==segKey(geo.state)
+           && textState.abbr!==geo.stateCode
+           && (countryCompatible(geo.countryCode,"US")
+               || textState.text.length>2
+               || countryCompatible(sp.countryCode,"US")))
+          eligible=false;
+        if(textState && geo.countryCode
+           && !countryCompatible(geo.countryCode,"US")
+           && (textState.text.length>2 || countryCompatible(sp.countryCode,"US"))
+           && !stateCodeRescue)
+          eligible=false;
+        /* 原文有英文地名、座標反查也有地名，但一段都對不上：
+           這組座標不是這隻怪的，不硬配（中文地名／沒地名／反查
+           無地名時無法這樣核對，只看國家與結構證據） */
+        if(eligible && !anyMatch && hasLatinPlace
+           && (geo.names||[]).length){
+          var structural=co.block===si && (spawns.length===1
+            || si<spawns.length-1
+            || coords.some(function(c){ return c.block<si; }));
+          if(!structural) eligible=false;
+        }
+        /* 原文有街道但座標街道對不上：同城市多筆時扣分，讓對得上的那筆先配 */
+        if(geo.road && textSegs.some(isStreetSeg) && !matchedKind.road) score += 15000;
+        /* 原文有小地名／區段（街道、城市、郡、州之外還有段）但座標小地名對不上 */
+        var extraSegs=textSegs.filter(function(seg,idx){
+          return idx>0 && !isStreetSeg(seg) && !usStateOf(seg)
+            && !/county$/i.test(seg) && !(geo.city && placeSegMatch(seg,geo.city));
+        });
+        if(extraSegs.length && (geo.names||[]).some(function(g){return g.kind==="sub";})
+           && !matchedKind.sub) score += 6000;
+        /* 州對不上（原文 Texas、座標在 California）扣分 */
+        if(textState && geo.countryCode==="US" && geo.state
+           && textState.name!==segKey(geo.state) && textState.abbr!==geo.stateCode)
+          score += 20000;
+      }else if(sp.countryCode && COUNTRY_CENTROID[sp.countryCode]){
+        var c=COUNTRY_CENTROID[sp.countryCode];
+        score += distKm(co.lat,co.lon,c[0],c[1]);
+      }else{
+        score += 5000;
+      }
+      if(co.block===si) score-=300;           /* 同區塊小加分 */
+      score += Math.abs(co.order-si)*0.01;    /* 同分時照順序 */
+      /* 對不起來的不進配對池：剩下的座標不硬塞給剩下的怪 */
+      if(eligible){
+        eligibleFor[ci]=true;
+        pairs.push({si:si,ci:ci,score:score});
+      }
+    });
+  });
+  pairs.sort(function(a,b){return a.score-b.score;});
+  var usedS={}, usedC={};
+  pairs.forEach(function(p){
+    if(usedS[p.si]||usedC[p.ci]) return;
+    usedS[p.si]=true; usedC[p.ci]=true;
+    spawns[p.si].coord=coords[p.ci];
+  });
+  /* 跟任何一隻都對不上、沒配出去的座標（重複／多餘但對得起來的
+     座標不算對不上，不提醒） */
+  return coords.filter(function(co,ci){
+    return !usedC[ci] && !eligibleFor[ci];
+  });
+}
+/* 座標反查地名層級（內部核對用）：小地名→區→城市→郡／省→大區→州／邦，
+   只有國家名換國旗、不顯示。顯示時縮成小地名＋城市最多兩段，
+   如 Notre-Dame, Versailles, Yvelines, Ile-de-France, France
+   → 🇫🇷 Notre-Dame, Versailles。
+   街道／門牌／郵遞區號／景點名不是行政層級，不進地名行；
+   Metropolitan France 這種超國家範圍、非英文的次分區也不進。 */
+function geoSegUsable(name,rank,country){
+  var s=String(name||"").trim();
+  if(!s || s.length>80) return false;
+  if(/^[0-9][0-9\- ]*$/.test(s)) return false;          /* 郵遞區號 */
+  if(rank>=4 && /\d/.test(s)) return false;             /* WC2N 5DU 等上層郵遞區號 */
+  if(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(s)) return false;
+  var key=segKey(s);
+  if(/^(metropolitan france|european union|europe|asia|africa|north america|south america|oceania|antarctica)$/.test(key))
+    return false;
+  if(country && key===segKey(country) && rank>3) return false;
+  if(country && key==="metropolitan "+segKey(country)) return false;
+  return true;
+}
+function buildGeoHierarchy(a,displayName){
+  var parts=[];
+  function add(name,rank,kind){
+    var s=String(name||"").trim();
+    if(!geoSegUsable(s,rank,a.country)) return;
+    /* 不同層級同名也只留一次、留較完整的那個（位置照第一次出現處）：
+       城市 Zaragoza 與省 Zaragoza 不可各留一段；
+       Baitang 與 Baitang Village 只留 Baitang Village */
+    for(var i=0;i<parts.length;i++){
+      if(placeSegDedupeKey(parts[i].name)===placeSegDedupeKey(s)){
+        /* 郡／省／州層級（rank>=4）不可把城市名升級成 Midland County、
+           Zaragoza Province；小地名／區／城市的完整版才升級 */
+        if(rank<=3
+           && placeSegCompleteness(s)>placeSegCompleteness(parts[i].name))
+          parts[i].name=s;
+        return;
+      }
+    }
+    parts.push({name:s,rank:rank,kind:kind});
+  }
+  /* 同一層級有多個欄位時照優先序取一個，但同名帶後綴的較完整版本優先：
+     suburb=Baitang、village=Baitang Village → Baitang Village */
+  function pickLocal(cands){
+    var list=cands.filter(Boolean), best=list[0]||"";
+    list.forEach(function(c){
+      if(placeSegDedupeKey(c)===placeSegDedupeKey(best)
+         && placeSegCompleteness(c)>placeSegCompleteness(best)) best=c;
+    });
+    return best;
+  }
+  var locality=pickLocal([a.suburb,a.neighbourhood,a.quarter,a.hamlet,a.village]);
+  var district=pickLocal([a.borough,a.city_district,a.district,a.subdistrict]);
+  var city=pickLocal([a.city,a.town,a.municipality]);
+  add(locality,1,"locality");
+  add(district,2,"district");
+  add(city,3,"city");
+  add(a.county,4,"county");
+  add(a.state_district,5,"stateDistrict");
+  add(a.region,5,"region");
+  add(a.state,6,"state");
+  add(a.province,6,"province");
+  /* address 欄位缺的上層行政區從 display_name 補：東京（Shinjuku, Tokyo）、
+     Greater London（City of Westminster, Greater London, England）都在城市之後 */
+  if(displayName && city){
+    var segs=String(displayName).split(",").map(function(x){return x.trim();}).filter(Boolean);
+    var cityIdx=-1;
+    segs.forEach(function(seg,i){
+      if(cityIdx<0 && placeSegNorm(seg)===placeSegNorm(city)) cityIdx=i;
+    });
+    if(cityIdx<0) segs.forEach(function(seg,i){
+      /* city 已升級成 Taipei City、display_name 只寫 Taipei 時也要對得上 */
+      if(cityIdx<0 && placeSegDedupeKey(seg)===placeSegDedupeKey(city)) cityIdx=i;
+    });
+    if(cityIdx>=0){
+      segs.slice(cityIdx+1).forEach(function(seg){
+        if(a.postcode && segKey(seg)===segKey(a.postcode)) return;
+        if(!geoSegUsable(seg,5,a.country)) return;
+        for(var j=0;j<parts.length;j++){
+          if(placeSegDedupeKey(parts[j].name)===placeSegDedupeKey(seg)){
+            /* display_name 的上層段不升級城市名（Taipei 不變 Taipei City、
+               Zaragoza 不變 Zaragoza Province） */
+            return;
+          }
+        }
+        var pos=parts.length;
+        for(var i=0;i<parts.length;i++) if(parts[i].rank>5){ pos=i; break; }
+        parts.splice(pos,0,{name:seg,rank:5,kind:"region"});
+      });
+    }
+  }
+  /* 小地名只是城市名的前半（Dillingen／Dillingen/Saar）就不重複列 */
+  parts=parts.filter(function(p){
+    if(p.rank>2 || !city) return true;
+    return segKey(city).indexOf(segKey(p.name)+"/")!==0;
+  });
+  return parts;
+}
+function geoHierarchy(geo){
+  if(geo.hierarchy && geo.hierarchy.length) return geo.hierarchy;
+  return buildGeoHierarchy({
+    suburb:geo.suburb,neighbourhood:geo.neighbourhood,quarter:geo.quarter,
+    hamlet:geo.hamlet,village:geo.village,borough:geo.borough,
+    city_district:geo.cityDistrict,district:geo.district,subdistrict:geo.subdistrict,
+    city:geo.city,town:geo.town,municipality:geo.municipality,county:geo.county,
+    state_district:geo.stateDistrict,region:geo.region,state:geo.state,
+    province:geo.province,country:geo.country
+  },geo.displayName);
+}
+function reverseGeocode(coord){
+  /* zoom=18 才拿得到街道／小地名／區名，同城市多筆靠這些與座標核對配對；
+     同時取得小地名／城市／郡／省／大區／州／國家做全層級地名與交叉驗證 */
+  var url="https://nominatim.openstreetmap.org/reverse?lat="+coord.lat+"&lon="+coord.lon+
+          "&format=json&zoom=18&accept-language=en";
+  var ctrl=(typeof AbortController!=="undefined")?new AbortController():null;
+  var timer=ctrl?setTimeout(function(){ctrl.abort();},4500):null;
+  return fetch(url,ctrl?{signal:ctrl.signal}:undefined).then(function(r){
+    if(timer)clearTimeout(timer);
+    if(!r.ok) throw new Error("geo "+r.status);
+    return r.json();
+  }).then(function(j){
+    var a=j.address||{};
+    var fields=[
+      [a.road,"road",40000],
+      [a.suburb,"sub",30000],[a.neighbourhood,"sub",30000],[a.quarter,"sub",30000],
+      [a.borough,"sub",30000],[a.hamlet,"sub",30000],[a.village,"sub",30000],
+      [a.city_district,"sub",30000],[a.district,"sub",30000],[a.subdistrict,"sub",30000],
+      [a.city,"city",20000],[a.town,"city",20000],[a.municipality,"city",20000],
+      [a.county,"county",8000],
+      [a.state,"state",5000],[a.province,"state",5000],
+      [a.region,"state",5000],[a.state_district,"state",5000]
+    ];
+    var names=[], seen={};
+    fields.forEach(function(f){
+      if(!f[0]) return;
+      var key=placeSegNorm(f[0])+"|"+f[1];
+      if(seen[key]) return;
+      seen[key]=true;
+      names.push({name:f[0],kind:f[1],weight:f[2]});
+    });
+    var hierarchy=buildGeoHierarchy(a,j.display_name||"");
+    /* 全層級地名也進配對名單：Yvelines／Ile-de-France／Tokyo 這種上層
+       行政區同樣能驗證座標配的是哪一隻 */
+    hierarchy.forEach(function(h){
+      var kind=h.rank<=2?"sub":h.rank===3?"city":h.rank===4?"county":"state";
+      var weight=h.rank<=2?30000:h.rank===3?20000:h.rank===4?8000:5000;
+      var key=placeSegNorm(h.name)+"|"+kind;
+      if(seen[key]) return;
+      seen[key]=true;
+      names.push({name:h.name,kind:kind,weight:weight});
+    });
+    var hierCity="";
+    hierarchy.forEach(function(h){ if(h.rank===3) hierCity=h.name; });
+    var iso2=a["ISO3166-2-lvl4"]||"";
+    return {
+      countryCode:(a.country_code||"").toUpperCase()||null,
+      country:a.country||"",
+      displayName:j.display_name||"",
+      hierarchy:hierarchy,
+      city:hierCity||a.city||a.town||a.municipality||a.village||a.hamlet||a.county||j.name||"",
+      state:a.state||a.province||"",
+      province:a.province||"",
+      region:a.region||"",
+      stateDistrict:a.state_district||"",
+      stateCode:iso2.indexOf("-")>0?iso2.split("-")[1]:"",
+      county:a.county||"",
+      road:a.road||"",
+      suburb:a.suburb||"",
+      neighbourhood:a.neighbourhood||"",quarter:a.quarter||"",
+      hamlet:a.hamlet||"",village:a.village||"",borough:a.borough||"",
+      cityDistrict:a.city_district||"",district:a.district||"",
+      subdistrict:a.subdistrict||"",town:a.town||"",municipality:a.municipality||"",
+      names:names
+    };
+  }).catch(function(){ if(timer)clearTimeout(timer); return null; });
+}
+/* 地名以原報怪為準：原文 Yuanlin, Changhua, Taiwan 就顯示
+   Yuanlin, Changhua，縮成小地名＋城市最多兩段，不可用座標反查的
+   Baitang Village, Dacun Township 換掉，也不可把反查的一堆地名打出來。
+   座標反查只用來多筆配對（assignCoords）、驗證國旗與時區
+   （時區與 local time 在 formatSpawn 用座標的 IANA 時區算），
+   或原文沒地名時才補地名。 */
+function geoPlaceName(geo){
+  /* 無原文地名（暴力攻格式）時，座標反查層級才是地名來源，
+     之後縮成 Notre-Dame, Versailles（只把 France 換 🇫🇷） */
+  var hier=geoHierarchy(geo);
+  if(hier.length) return dedupePlaceName(hier.map(function(h){return h.name;}).join(", "));
+  return dedupePlaceName(geo.city||"");
+}
+function reconcileSpawnGeo(s){
+  if(!s.coord || !s.coord.geo) return;
+  var geo=s.coord.geo;
+  var textCity=placeClean(s.city||"",s.countryCode).city;
+  var textSegs=textCity.split(",").map(function(x){return x.trim();}).filter(Boolean);
+  var textOnlyState=textSegs.length===1 && !!usStateOf(textSegs[0]);
+  if(!textCity || /[\u4e00-\u9fff]/.test(textCity) || textOnlyState){
+    /* 沒地名（暴力攻）／只寫國家名／中文地名／只寫州名：
+       才用座標反查補地名，顯示時縮成小地名＋城市最多兩段 */
+    s.city=shortenPlaceName(geoPlaceName(geo)||textCity,geo);
+  }else{
+    /* 原文有地名就照原文顯示、縮到小地名＋城市兩段，
+       就算反查的小地名／城市跟原文對不上也不換、不補、不加段 */
+    s.city=shortenPlaceName(textCity,geo,textCity);
+  }
+  if(geo.countryCode){
+    s.countryCode=geo.countryCode;
+    s.flag=flagEmoji(geo.countryCode);
+  }
+  s.placeCleaned=true;
+}
+/* 座標→IANA 時區對照（tz-lookup 6.1.25，CC0，內嵌不外連）：涵蓋群島與各州分區，如加那利群島與西班牙本土、澳洲各州、印尼三個時區皆分開判斷 */
+function tzlookup(Y,W){"use strict";var U="XIXHXHXGXGXQXQXPXPXOXOXN##U6U6UW#$U%U%U%U%U%XFXEXEXRXRXVXVXWXWXXXXXYXYXZXZY#Y#Y$Y$Y%Y%XSXSXTXTXUXIXHXHXGXGXQXQVAVA#%#&V'#'U6#(#)U%U%U%U%U%#*U%XEXEVLVLVLVLYGYGYGYG#+W=W=W=W=W=W=Y$X+X+X+X+X+XTXUVPUQ#,T*T*#-VAVA#.#/#0#1#2U6U6UWU%U%U%U%U%#3VLVLXEYH#4#5#6YGYGYG#7X.#8W=W=W=#9X,X,#:#;#<#=#>VPVP#?#@#AT*T*#B#C#D#E#F#GV'#H#I#JUWU%U%U%U%X6X6#K#LYH#M#N#O#PYG#Q#R#SX.#T#UW=W=#V#WX,#X#Y#Z$#$$$%$&T)$'$(T*T*$)$*$+TW$,$-$.$/$0$1$2$3U%U%XJXJXF$4$5$6$7$8$9$:YG$;$<$=$>$?$@$A$BW3$C$D$E$F$G$HW8$IT)T)T)XHXGXGXQV=$J$K$L$M$N$O$P$Q$R$SV2XKXJXJXFY4$T$U$V$W$X$Y$Z%#%$%%VN%&%'%(%)%*%+%,%-%.%/%0W8XTT)XIXHXHXGXGXQXQU>%1%2%3TL%4%5%6%7U-XKXKX0X0XF%8%9%:%;%<%=%>%?%@%A%B%C%DX(%E%F%GWU%H%I%J%KXSXTXTXUXIXHXHXGXGXQXQU>%L%M%NTL%OUPXMX1XLXKXKXJX0X5%P%QS0%R%S%T%U%V%W%X%Y%Z&#WUWUWUWUWU&$&%X%XSXSXTXTXU&&ZDZDXGXGXQXQXP&'&(&)&*&+&,UOXLXLXKXKXJXJ&-&.&/S0&0T&&1&2WQ&3&4&5&6&7&8&9&:&;&<&=X%X%XSX%XTXTXUXIZDZDZDXGXQXQXPUI&>&?&@&A&B&C&DXLXKXKXJX3&E&F&G&H&I&J&K&L&M&N&OWEW<W<&P&Q&R&S&T&UY%X%ZUXSXTZYXUXIXHXHXGXGXQXQXPXPXOXO&V&W&X&Y&Z'#XKXKXJX3'$'%'&'''(')'*'+','-VMXXW<'.XZ'/'0'1'2WDZPZ9'3'4ZH'5XUXIXHZEZEXGXQXQXPXPXOXOZ@'6'7'8'9':';XKXJXJXF'<'='>'?'@'A'B'C'DXXXXZ1W'XZ'E'F'G'H'I'JW5Z9'K'L'MZWZ<Z<XHZEXGXQXQXPXPXOXOZ@'N'O'PUB'Q'R'S'TXJXFXFXESQ'U'V'W'X'YXWZ0XX'ZXYXZXZW4(#($(%W5(&ZS('ZB((()(*(+ZTZE(,(-XQXPXPXOXOXNU=U=(.(/(0(1(2(3XJXFX8XEXESN(4(5(6(7(8Z2XXZ+XYXZZ-Y#(9(:(;(<(=(>(?ZB(@(A(BZLZT(CZV(DXQXPXPXOXOXNXNU=(E(F(G(H(IXJXJXFXFX8XE(J(K(L(M(NZ*(OZ2XYXYXZXZY#Y#XCXC(P(QX;X;ZN(RZ>(SXHXHZVZVZA(TZQXPZ:XOXNXNV,(U(V(WV.V.XJXJXFXFXEXET((X(Y(ZZ*Z*XXXXXYXYXZXZY#Y#XCXC)#)$)%)&XT)'XUZ6XHXHXGXGXQXQXPXPXOXOXNXNV,)()))*V.XKXJXJXFX8XEXEXRSE)+SEXWXWXXXXXYXYXZXZY#Y#XC),)-).)/XDXAZ6Z6Z8XHXHXGXGXQXQXPXPXOXOXNXNV,)0)1T.XKXKXJXJXFX8XEXEXRXRXVXVXWXWXXXXXYZ/XZXZY#Y#Y$Y$Y%)2)3XDXTZ6Z6XIXHXHXGXGXQXQXPXPXOXOXNXN)4)5)6X9XKXKXJXJXFXFXEXEXRXRXVSESEZ/Z/XXZ/XYXZXZY#Y#Y$Y$Y%Y%XSXSXTZ6Z6XIXHXHXGXGXQXQXPXPXOXOXNXNV&)7)8X9XKX7X7X7XFXFXEXEXRXRXVXVXWXWXXXXXYXYXZXZY#Y#Y$Y$Y%Y%XSXSVEZ6XUXIXHXHXGXGXQXQXPXPXOXOXNXNVHVH)9):T9T9XJXJXFXFXEXEXRXRVIVIVIVI);VFVFVC)<VKVBVBVBVDVDVDVDVD)=VGXUXIXHXHXGXGXQXQXPXPXOXOXNXNVHVHT9T9T9T9)>VH)?Y&)@VJVJVJ)AVIVIVI)BVFVF)C)DVK)E)F)G)H)I)J)K)L)MVGVGVGVGVGVGXGXQXQXPXPXOXOXNXNVHVHT9T9T9T9)NVH)OY&)PVJVJVJ)QVIVIVI)RVFVF)S)TVKVKVK)UXCXCXCXCXC)VVGVGVGVGVGVGVGVGVGVGVGVGVGVGVG)W)X)Y)Z*#*$*%*&*'*(*)***+*,*-*.*/*0*1*2*3*4*5*6*7*8*9*:*;*<*=*>*?VGVGXNXNV'*?XLXLUWU%*>TF*?TFTFV'TFV'V'*>V'*?U6*?V8V8*?U%V8*@U%U%U%*@XYW=YGXYXHT*UQT*XQXQ*>*?VAVA*?*@*@TF*ATFTF*ATFTF*AV'TFTFV'*A*B*C*CTRV/XFVLVLYH*CYHYH*C*DXVXV*DYGYGX.YG*D*DW=X.*EW=*E*F*GX,X+X,*GX+X+X+*G*G*HWWWW*HWWWWWWXTXTWW*HVPVPVPUQ*GUQUQUQUQT*UQT**FV>*GV>*GVAV>*HVAVA*HVAVA*HVAVA*H*IVAVATFV'VAV'V'*HV'*IU6U6U6*IU6U6*IU6X6XFXFX4XEXEX4Y@YH*GYH*HYUYUYU*H*HY7Y7*I*IYGYGYGYGYG*IYGYGYG*I*J*J*KX.X.X.X.*K*L*LW=*MW=*MX,*N*OX,X,*OX,X,*OX,*P*P*QW;*R*RWW*SWB*S*TWBWB*T*UWB*VVPVPW8*VVPVP*VVPUQUQT)UQ*UT*UQT**U*VXQV0*VV=*WV=*W*XV=*Y*YV)*ZV)V)V?*ZV?V?*ZV?V?V'*ZV;+#U6+#U6V;V;+#V;V;+#U&+$U&XLXLU&V2Y@Y@XF+#Y@Y@+#Y@XEYHY@+#+#+$+%+&YU+&+'+(+(+)+*++YGYG++YG+++,+-+.+.X.+/X.X.X.+/+0X.+0+1+2+2+3+4+5+5+6+7+8W=W=W=+8+8+9W3W3W3+9+:W%X,X,+:+;X,+;X,X+X+X+X++;X+WBWRXSWB+:XSW8W8W8W8T)V=+9+:+;+;+<+=+>+>V)TTTTV)V?+>+?V?V?TL+?V;V;+?+@+@V;V;V;V;V;V;+@V;+@+A+B+BV2+CV2+C+DYIYI+D+EYI+F+F+G+H+I+I+J+K+L+L+M+N+O+O+P+Q+R+R+S+T+U+U+V+W+X+X+Y+ZVR+Z,#,$,%VN,%VNVN,%,&,'X(,',(,)W2X',),*X',*,+X'X',+,,W&,-,-,.WUWU,.,/,0,1X+,1X+,2WRXSWRX)WW,1,2WW,2,3U>,4,4TTTTTTTT,4TTTL,4,5,6,7,7,8UPUP,8UPUPUP,8U-XLXLXF,8XFY>,8,9,:YB,:,;YBYB,;,<YMYM,<,=YM,>,>,?,@,A,A,BY9Y9,B,CY9,D,D,E,F,G,G,HVS,I,I,J,K,L,L,M,N,O,O,P,QX(X(,QWUWU,Q,RWUWU,R,SWUWUWU,SWU,T,TX+,UY%X+X%X%X%,TX)XSXSU>,T,U,V,VTT,W,X,XTL,YTLTL,YTL,ZXF,ZXFS:,Z-#S:-$-$-%-&-'YMY*T&T&Y*-&-'S9-'-(S9-)-)-*-+-,-,X#--X#---.X#X#-.-/-0-1-1-2-3-4-4-5-6-7WUWTWUWT-6X%X%X%ZJZDXIZDV:-5XPUF-5-6UF-7-7-8-9-:TLTL-:UHTL-:UH-;-;UO-<UOXFX2XFSA-;-<-=SZS0S0-=->->T&-?-@-@S9-AS9S9-AS9-B-B-CWQ-DX#-D-E-F-FW9-GW9-G-H-IW<W<-IW<W<-I-JW<-K-K-L-M-N-NWU-O-PWUWU-PWUWUWU-P-QWUX%-QX%UI-QUIXO-Q-RUIUIUIUHUI-R-RU.-SV7-S-T-U-V-VV--W-XV<T+-X-YXF-YX3-Z-ZSZ.#SZ.#S2.$S2.$.%S2SY.%SYSYSYSX.%SXSX.%SH.&SH.&SHSH.'.'WQ.(.)WQWQ.)VM.)WE.*WEW<.*W<XZ.*X-X-X-.*.+.,.-.-WU..././WXWU.0.0Y$WDY$XN.0XNXN.0UAXNTNTDTDUV.0TD.0.1TITI.1TI.2T?XLU,XLXF.1XFS5.1.2.3.4.4.5.6.7.7.8.9SK.9.:SK.;.;SX.<.=SHSH.=.>SH.>.?S/.?.@S/.A.A.BSUSUW<W<W<.BW<.BW<.C.C.D.E.F.FW0W0W0W0WD.FWDZCXSZ9Z9XSXSZ9ZRZHZH.DZHTNXNZ@XN.CTD.DTDTD.DTD.ETI.E.F.G.G.H.I.J.JXKT@T@SB.JXFXFS-.JXEXE.JSKXET%.JS@.K.L.L.M.NSJ.N.O.P.QSF.Q.R.SS/.SSWSU.SSUSUXWW<.SXZW4.S.TW4.UW4W4W4.U.U.V.WWCWD.WWC.XY%ZP.X.YZ9ZRXSZRZRZFXTXTZHZHXTZWZ@U=XNU=.U.V.WU=.W.X.Y.Z.ZV+/#V+T@/#T@/$U#U#U#/$XJURU#URSL/#SL/$/$/%/&/'/'/(SO/)/)/*S>S>/*/+/,XWXYZ1Z+Z+W4/+W4/,/,WC/-WCWCW5WC/-W5/-W5/.ZSZ7ZS/.ZKZWXTXTZWZWZ?Z?Z?Z=ZZ/,/,ZT/-ZTZEXGZVZVZIZIZVZV/+/,U=/-/-/.U</////0TPTP/0/1/2/3/3/4T=/5/5XJT=XJSN/5SNSNSO/5/6/7/7S>/8/9S>Z.SR/9Z0Z0/9Z*/9W4Y#Y#/9WCY$Y$WC/9XCXC/9/:/;X>/;/<X>X;/<ZSX;XSZS/<ZSZSZBXT/<ZBXUZ?XUZ>Z>ZX/;ZXZVZV/;ZVZVZVZV/;U=/;U=/<U<U</</=/=/>/?/@/@V./AV.V./AV.V.XR/AXRT(/ASNT(/B/B/CSC/D/D/E/FSRSRZ*XWZ*XXZ2Z4Z2/DX>/EX>X>X;/EX;Z;Z;ZN/EZXZXZ6XIZAZQXQXQXMV,V,/C/C/D/ET0/E/F/G/HT(/H/I/J/J/KSE/L/LSR/MXV/MX>/NX:X>X;X:/NX;X;/N/OX;XS/OXSZNZNZMXTV,/NV,/O/O/P/Q/R/R/S/T/USE/USESEXC/UXCXC/UX:Y%X:X:/UX:/VXDXD/V/W/W/X/YT/T5/Y/ZT5Y%/ZY%Y%/Z0#X@X@XMV,XMV&/Z0#0$0%0%XLT4X9V&0%XMV&T90%XLXLV&V&T9T90$T9T9T9XXXX0$VFXZXZVCVKXTXT0#VGXJXJ0#VHXF0#VH0$0$SE0%SE0%VI0&VI0&VF0'VF0'VC0(VCVCVKVCVK0'0(VKVK0(0)VKVK0)0*0+XC0+0,XCXC0,0-XCXC0-0.XCXC0.0/XCXC0/00XCXC00VG01VG01VH02VHVH02VH0303SE04SE04VI05VI05VF06VF06VC07VCVCVKVCVK06XC07XC07VG08VG08VHVGVGVHVHVGVGT9T9VGVGT9T9VGVGT9T9VGVGT9T9VGVG03VHVGVGVHVHVGVGVH02VGVGY&Y&VGVG01SEVGVGVJVJVGVGVJVJVGVGVJVJVGVG0.VIVGVGVIVIVGVGVIVIVGVGVIVIVGVG0+VFVGVGVFVFVGVGVFVFVGVG0)VCVGVGVCVKVGVGVKVKVGVGVKVKVGVGVKVKVGVG0%XCVGVGXCXCVGVGXCXCVGVGXCXCVGVGXCXCVGVGXCXCVGVG/XVGVGVGXNXNV'U6XOXOVATFVATFVATFV'U6V'U6V'U6V'U6U6U6U6V8UWUWU%U%V8U%V8U%U%U%U%TRT*V>T*V>V>VAV>VAVAVATFTFVAVATFTFVATFVATFVATFTFTFV'V'TFTFV'V'TFTFV'U6V'U6V'V'TFV'V'U6V'U6TRTRU%TRYHYHYUYUYHYH/BY7YHYHY7YG/AYGYGYGYGX./AX.X.W=X.X.X.W=X.X.W=X,W=X,W=W=W=X,W=X,X,X,X,X+X,X+X+X+X+WWX+X+X+WWX+X+WWWWX+XSWWWWWWVPVPVPVPVPVPUQT*V>T*V>T*V>T*V>V>VAV>V>V>VAV>V>VAVAV>VATFTFVAVATFTFVAVATFTFVATFV'U6T<T<V'U6V'U6U6U6U6V;U6U6V;V;YHYH/)YUYUYU/)YUYU/)/*/+YUY7/+Y7Y7Y7/+/,YGYG/,YGYGYGYG/,YGYGYGX.YGYGX.X.YGYGX.X./)X.X.X.X.X.X./)X.X./)X.W=W=X.W=X.W=X.W=W=X,W=X,W=W3W3W3X,X,W3X,X,X,X,/$X+X+X,W;X,/#X,W;X+X+W;W;WWWWW;X)W;X)X+X+WWWWX)WWX)WBX+X+WWWWWWWBWWWWWBWBWWVPWBWBVPVPWBW8WBW8W8W8W8VPW8W8VPVPW8VPUQT*XHXHT*V@XQXQV=U8U8V0.LV=V0V=V0V0V=V=TZTZV=V=TZTZTSTSV=TSV=V=TWV)TWV)TWV)TW.GV).GV).HV'V'V?V'V'U6V'U6V;U6V;V;V;V;U6V;V;U6V;V;UWV;V;V;V;V;U&U&Y4.AY4Y4.AY@.B.CXEXEY'.CYH.C.D.E.EYU.FYU.F.GY,Y,.G.HY,.I.I.JYU.K.K.LZ&Z&.L.MZ&Z&.MYV.N.O.O.P.QYG.Q.R.S.T.T.UYEYE.UYG.V.WYGY=YG.W.W.X.Y.Z.Z/#/$/%YG/%/&/'/'X./(/)/)X./*X.X.X./*WOX.X.WOVNX.X.WIWI/(/)VNVNWIWIVNVN/(X&/)/*X&X&/*X&/*WHVN/+WHWHVY/+X&X&X&/+X&W=X&W=/*/+/,/-WG/-/.//W=//W=W=W=W=//W3W=W=W3W3W3X,W%W%W3W3W3W%W%X,W%/,X,X,/,X,X,X+X+X+X+WRX+WRWBWBW8W8V=V=/)V=V=U>XPU>/(U>U>U>V=/(/)/*TWTW/*/+U>U>U>/+TTTTU>TTTWV)TWV)TT/)TTTTTLTL/)TL/)TLTL/*/*TU/+/,V;V;/,/-V;U6V;V;V;/,/-/.V;TBV;TB/-UKUK/.U-U-U-/.TB/.V2V2V2V2U$UJ/-Y@Y@/.Y@Y@/./////0YI/1/1/2/3/4YI/4YI/5Y,Y,/5Y,Y,/5/6/7/7/8/9/:/:/;/</=/=Z&/>/?Z&Z&/?/@/@/A/B/C/C/D/E/F/F/G/HY</H/IY<Y</I/JY/Y//J/KY//L/L/MY<Y</MYG/N/OY<Y<Y</O/O/P/Q/RYGYG/R/S/S/T/UZ%/U/VYGYG/V/WYGYG/WYQZ%/X/X/YWJWJ/Y/ZYG0#VTVTVT0#0#X.WJVR0#0$VRVRVTVR0$0%X.WOVRWOWOVNWOWOVRVRWPWPVNVNWPWPVY/YVNVNVYVYVNVNVYW=VYVYVNVN/WX(W=W=W2W2W=W=W2W2W2W2X(W2W3W3X'X'W2X'X'X'W3W3/RX'/RW%W%W%W%W%W&W&W%W%/Q/RW&WUWUWU/QWUWUWUWUWUWU/QX,X,/QX,/QX+X+X+WU/QWUWU/QWU/R/SX+WRX+WRX+WRX+/RWWW8WWWWX)WWX)X)U>/PU>U>TETE/P/QU>/QU>TT/QTT/RTT/RTLTLTLTL/RTL/STUTU/S/TTL/TTL/U/UUP/VUPV;/V/W/X/X/YUPUP/YUPUPUP/YU-XLXLYBYBYB/YYBYB/YYBYB/YYB/Z/ZYB0#YBYIYI0#0$YI0$YIYI0$YM0%0&0&0'YMYM0'0(0)0*0*0+0,0-0-0.Y*Y*0.0/000101020304Y*04Y*05Y9Y905Y9XVYRY9Y9YR04Y9Y9YG04Y905YGYG0506Y906Y907YGYG0708VQVQVWVQ0708090:VWVW0:XWVQVQVSVQWSWSWS09VSVS090:WSWP0:WSWPWPWSVNVS09VS0:WS0:0;0<0<VN0=0>VNVN0>0?0?0@0A0B0B0CW,W,VNVN0C0DVNX(X(X(0CX(X(X(X(W2WUWUX'X'WUWUX'X'WUX'X'X'X'0@X'WU0@WUWUWUWU0@0@0AWM0BWU0B0C0DWMWM0DWTX%0DX%X%0D0E0F0GU>0GXPV:0GUYV:U/0GTT0H0IUY0I0J0KTTTTUU0KTT0KTTTLTT0KTLTL0KUP0LUP0LUP0MUPXFY>XFS:0L0MS:S:YB0M0N0OS:0OS0S00OT'0PT'YM0PT'YC0PT'S0T&0PT&T&T&0P0QY*XVT&T&T&S9Y9Y9XV0P0P0Q0R0S0S0T0UVO0U0VW(0W0W0XVUVUVOVUWQ0XVUVUWQVU0WX#0XX#0X0YVU0Z0ZX#X#X#X#0ZX#X#0ZVS1#1$1$1%W7W7W7W71%W7W7W7W71%1%1&W71'1'1(1)1*1*1+W9W9W91+W91,X(X(W9W<X(WUWUWU1*W<W<W<WUWUW<WUWTWT1)1*V:1*UFUFU/U/1*U/TM1*TM1+UFULUF1+1+UE1,1-1-TL1.1/ULUL1/UI1/1011UL11XNULXN11UPXNUPXNUPU.U.UPUPUP10UP1011UOX2S:1112S:S:SA12SASASASZSZS0SZS2S0S0S2S0S0T&S0T&S0T&S0S0T&T&SYT&T&1,T&S9T&S9T&S91+1,1-WQS91-S9S91-1.WQWQ1.X#1/X#1/10WQWQX#X#10X#1011W+1212X#WEWE12W9X#13X#W9WEXXW9W9W9121213W<W<W913W<W<13W:W<1414WU1516WUWU16171718W<19WUWU19W<W<WU19X-191:1;W<1;X-X-X-WUWUX-WU1:WU1;WUWUWUWU1;WUWU1;WUWUWU1;1<WU1<WU1=1=1>WXX%UF1>XOUI1>UIUIUIUI1>UIUIUI1>UIU*UH1>1?TH1?TAU*V7U.U.TKTKU.UOU.U.XMXMV7TDU71<U7XMUOU'U.UZUZ1;XMXMV-1;XMXMV%1;XLTI1;T,UN1<1<SASASZXFSZS=1<SASZSZSZSZSZS=SZSZS2SZS2SZS2SZS2S0S0S2S2S0S0S017S0SYSYSYSXT&SXSXT&SHSXSHSXSHSXSH13SHSHSHSHSHSH1313WQSHWQ13WQS1S1WQ1314VMWQWQVMVMWQWQWQWEWEWEVMWEW<11W<XZW)11XZX-X-111213X*VXX*X*12VX13VX1314VX15VX15VX1616W0X*17WUWUW0WU16WUY$Y$Y$WDWUWD15WDWDWD15U*XNXN1516TYUAUVTDUVTDXMXM1516TD16TD17XL17TIU(TI17TITIS=17S=18S=18S5S<S2S2S218S<S<18SBS<1819S<S2S2S21919T#T#T#191:S-S-T#1:1;S.1;SYT#SY1;SY1<SK1<T$1=1>SYSYSK1>SYSXSK1>SK1>1?S@SXSX1?SX1?SXSX1@SXSXS3S3SHSHS3SFSH1>SFSFSH1>SHS/SHSFSFSF1=1>S/S/1>VM1?1@S/SUS/S/VMVMVMSUVMVMSUSU1=W'1>W'W<XZW<X-XZX-W<VXX-VXX-1<1<1=1>WK1>VXVXVXWKWKVXW0WK1=WK1>WDWDW0Y$ZHZGZHZGUVUVTDXMXMTDU+U+TD1:TDTDTDTDTDUBTIU,TITCTITIUBUBTCTCUBTCU,16U,UXUXUXUXTJU,U,TCV+UXTJV+T@XKXK13XKSV13SVSV13S.14S.1415S.XESK1516S@SQS@SL16S@S@SLS7S3S3S315S3S3SJS3S@S7S714S3S314SOSFSFSO1414SOSOSOSOSOSO14S/S/SFS/13SG14SGSGSW14SWS/S/S/SUS/SUSUSUW<W4W4W4VX11W4W>11W>W>W>11W>1213W4W?13WLY$W?1314W?WD14W?W?WCWLWCWD13WCWCWCWCWCW5W5ZPW5W5ZPY%W5W5U+U+1011U+U+11U=U=11U=U=TDTDU=U=TDUBTDUBU=U=U=TXTXUBTXUBUBV+UBUBUBV+UBV+T@U#T@U#1*U#1+U#U#U#1+U#SL1+S7S71+1,1-1.S71.S7SJSJSJSJSO1-SJSNSJ1-SOSJSOSJSOSOSOSO1,SO1-SO1-SOSO1-SG1.S>1.SWS>1/SWSW1/SWSUSUSWXW1.1/S>S>1/WLWLWLW4WLW4W4WLWLWL1.WLWCW4W4WCW5WCW5W5Y%W5ZSW5ZSW5ZSZ7Z7Z7ZBZZXIZZZ5Z=XHZOXHZOXHZ5ZO1&V*U=U=V*TXV*1&U=U<U=U<UB1%U<V$V$UBV$TPV$1$U<U<UBV+TPTPV+V+TPTPT@T@TPT-T-U#T-U#TPT-TPV.T-0W0XT=U#U#T=T=0W0X0Y0ZT=0ZT=T=0Z1#U@U@SNSNSN1#SOSOSOSPSNSPSPSP0Y0ZSPSP0Z1#SPSPSP1#SP1$1$SR1%SRZ.Z.XWZ3Z3Z*Z3Z*W4W4Z,Y#W40ZY$Y$WCW*WCW*W5W5Y%X>W5Y%X>Y%Y%X>XCX>Y%W5X>Y%W5ZSY%X;ZSZSX;XSZBZBZSXSZBZBZ;Z;Z>Z>Z>ZXZTXGXGZVZVZVZVZAU=U<0NU<V,0NV,0OU<U<U<0OU<T;0OT;TPTPU<TGTPTPTGTGT;0MT;TGTGTG0MTG0MV.V.V.0MV.0NV.0NT=0OT=SNSNT(T(SNSN0NT(T(SCT(SCSPSPSC0MSP0M0NSDSDSD0N0OSDSRSDSD0NSRSRSRSD0N0OSRXCX>XCX>XCX>XCX>X>0MX>X>Z;XTZNZNV,T/0L0MT10MT50N0NT;T0T00N0O0P0QT;T;0Q0R0R0S0TV.T0T;T00T0T0U0VV.T(SCT(SCT(T(T(SET(SESESESCSCSC0S0SSESESESESE0S0TSESR0TSR0TSESESEXCX>XCX>XCX:XCX:X:X;X:XDX;X;XDXDX;X;XD0PX;X;0P0Q0QT60R0S0ST30T0UT2T0T70UT0T0T00UT70UT5T50U0V0WT.T00W0X0Y0YV.UM0Z0Z1#T.T.UMUMT.XL0ZSESESEXCXCXCX?0YX:X?Y%X:XDX:0YX:0YX:0ZXDXDXB0ZXDXD0ZXDV,V,V,0Z0ZT5T5T5V,0ZV,V,T.T.0ZT.T/0ZT/T/X:0ZY%Y%XBXBX=0ZXBXBX@X@V,0YV,T40Y0ZT4T4V&T4V&V&T4T40YT40YT/T4T4V&T9V&V&XLX9T9XLT9T9V&T9VIVFVIVFVDVGVDVGXJXJT9VHXFXFVHY&VHY&VHY&Y&SEY&SEY&SEY&SEVJVIVJVIVJVIVJVIVIVFVIVFVIVFVIVFVFVCVFVCVFVCVFVCVBVBVKVKVBVBVKVKVBVBVKVKVBVBVKVKVBVBVKXCVBVBXCXCVKXCVKXCVDVDXCXCVDVDXCXCVDVDXCXCVDVDXCXCVDVDXCXCVDVDXCXCVDVDXCXCVDVDXCXCVDVDXCXCVDVDXCXCVDVGXCVGXCVGXCVGT9VHT9VHT9VHT9VHVHY&VHY&VHY&VHY&Y&SEY&SEY&SEY&SEVJVIVJVIVJVIVJVIVIVFVIVFVIVFVIVFVFVCVFVCVFVCVFVCVKXCVKXCVKXCVKXCXCVGXCVGXCVGXCVGXMVHVGVHT9VHT9VHVHY&VHY&Y&SEY&SEVJVIVJVIVIVFVIVFVFVCVFVCVKXCVKXCXCVGXCVGYHYH/U/VYHYH/VYGYGX.YGYGYHYHYH/UYH/UYHYU/UY7Y7Y7XRY7/UYDY7Y7/UY7YU/UY7Y7Y7Y7/U/VY7/VYGYGYGYG/VYGYGYG/VY=YGX.X.X.X.X./U/VX.X.X&X&X,X,/UW3X,W;X,X,V=V=U8V=TWV)TWV)V)V?V)V?V)/QV)V)Y4Y4Y4/QY@Y@/QY@/Q/RY4Y4Y8/RY@Y@Y'Y,Y'/RYHYHYH/RYHY3Y3Y3Y3/QY3Y3/QYUYUYUYUYUY3YUY3Y3/P/QY3Y3/Q/RY3/RY3Y3YUYU/R/SY,/SY,/TYUYDYUYUYDY7YVYV/R/SYL/T/TYUY3Z&YUXRZ&Z&XRY;/SY;/SZ$Y;/TY7/TYVYVYLYLYL/TYL/TYLYL/T/UYVYG/UYGYGYG/UYGYL/VZ$Z$/VZ$Z$Z$Z$/V/V/WZ&/X/X/YYEYE/YYEYEYE/YYEYEYEYGYGYEYGYE/XYEYEYGYG/XYG/XY=/YYG/YY=Y=Y=Y=Y=Y=/YY=Y=YGY=Y=YN/XYNYGYGYG/XYGYGYG/XYG/XYGYGYXYXYX/X/X/Y/Z0#0#0$YNYNYN0$YN0%Y=X.0%X.YN0%0&0'X.X.0'X.0'0(0)0*0*X.X.X.X.0*X.WOX.X.VNVNX.WIVN0)0)0*0+X&WIX&WIWHX&X&WHWHX&X&WHX&WHWHWIWHWH0'VN0(0(WHVYVYX&X&X&0(WH0(WHWH0(WG0)WGWH0)VYVYVY0)VYVY0)0*W=W=0*WGVYWGWGW=WGW=W=0)W=W30)W3W3W3X,X,WUWUX,X,WUWUV=V=0'0(0(U>U>U>TWTWV=TWV=V=0'0(V=V=0(TOTWTW0(TWTWTWTW0(U>U>U>0(TLTL0(US0(TLTTTL0(TLTLTLTL0(TLTL0(V;TUTU0(TUTLTL0(TU0)0*TU0*TUTU0*V;TU0+V;V;UP0+V;UPV;UPUP0*UP0+V;V;UKUKUKU-UKU-U-0)U-U-U&V20)V2Y4Y4XEY@Y@Y@YIYIY@0'YI0(Y@Y@YIYIY@Y@Y@0'Y@Y'0'0(YI0(YIYIY'Y'0(0)0)0*0+Y,0+0,YIYI0,Y,0-0.YIYIYI0.0.0/YI00Y,Y,00Y,Y,000102Y,02Y,0303YK04YK04Y,0506Y,Y,06070708YM09090:YMYMY,0:0;0<0<0=Z#Z#YM0=YMYM0=0>0?0@Z&Z&0@Z&YK0@0A0B0B0C0D0EZ&Z&0E0FZ&Z&0F0GZ#0GZ#0H0HY-0I0J0J0K0L0M0MY00N0O0O0PY0Y00P0QY00R0R0S0TY+0TY/0UY/0U0VZ&0W0W0XY<Y<0X0YY<Y<0YYEY<Y<YEYEY<Y<0X0YY/Y/Y<0YY/Y/0Y0ZY/1#1#Y<Y21$1$1%1&1'1'1(1)Y<1)Y<Y<Y<YGYGY<1)Y<1)Y<Y<1)1*Y<Y<Y<1*YRYRY<1*1+1,1,Y<Z(1-1-1.YRYRZ(1.YRYG1.1/Y<Y<YGYG1/YGYG1/101111121314Z%Z%YGZ%Y<Y<131414YGYGYGYG14YG15Z%1516YG16YQ171818YQWJWJYQ18YQWJ18X.WJWJ1819YGYGWJWJY)19Y)Y)YGY)VTVTVQVQX.X.17WJX.X.X.17X.X.17X.1718VQVQ18VQVQVQVYVY18VYX(X(18X(X'18X'X'W3W318W%18W%WU1919WUWUWUW%WUWUWUWU18WUWU18X,WUWUX,X+X+X+WUX+WUWUX+X+WUWUWUWU15WU15X+16X+WRWRX%16U>TETETETETEU>U>TETETTTT13TTTTTTTETTTETETETE12TT12TLTLTLTL12TLTUTLTUTL12TUTU12TUTU121314141516U016171819U019U01:U01:1;UPV;V;V;1;1;V;1<UP1<1=UPUPV;V;1=1>V;1>UPUP1>UPUPUP1>U-XLU-YBYB1>1?YBYB1?1@YIYI1@YI1@1AYBYB1AYB1BYB1BYBYBYB1B1CYBYB1C1DYBYBYI1DYI1E1EYM1FYMYIYIYI1F1FYM1GYMYMYMYM1GZ'Z'YMZ'1F1GZ'Z'YPYP1GYPZ'Z'YMYM1F1GYMYJ1GY+YPY+Y+1GY+1H1H1I1J1KY+1K1LYSYWYWY*Y*1K1LY*Y*1LY/1M1NY/Y/1N1OYTYT1O1PYTYT1PYT1P1Q1R1SY/Y/1SXVYTYT1SY9YTXVY9Y9Y*1RY*Y*Y*Y*Y*1R1RY91SY9YRYGXVXVYGYG1RYGWZWZY9Y9WZWZWZ1QWZ1QWZWZ1QX/1R1SY91SY91T1TYG1UWZYGYG1U1V1VVW1W1XVWVWVW1X1X1YX#X#1Y1ZX#X#1ZXW2#X#2#2$VSVSVSVSX#2$VSVS2$2%WSWS2%WSWSWS2%2&VS2&VSVSWSWYWS2&2&2'VSVSWSWSVSWS2&VN2'VNVNVNVN2'VNVN2'2(2(2)2*W#2*2+W#W#WY2+2,2-2-2.2/2020W,21W,W,W,21W7212223W#W#W#W#X(22W#W#W#W#22W#W#W#W#X(X(X'X'WUWUX'WUWUWUWUWUWU2/WU2/20WM20WMWMWMWMWM2021WU21WUWUWUWU21WM2122WMWM22WT23WTX%X)X%X)U>U>U>2222TTUYUYU>22U>U>UYUY22UYU>U>2223U>U>2324TT24UYTTUY24UYUYUY24UY25UY25UYUYU/25U/U/2526U/U/26TTTMUUTTTLTLTLTLTL25TL2526TL272728TLUPTL28TL29TL29TL2:2:YBYB2;YBYB2;YBYBYBS0S02:2;S:S:2;S02<S0S0S0S:S0S0T'2;T'2;T'2<T'YMYMYCYCT'T'S0T'2:T&T&T&Y*2:Y*2;Y9Y92;2<2<2=WFWFY9Y92=Y9Y92=2>2?2?W(WFVZW(W(2?W(XV2?W62@2@W(2A2B2B2CS9W62CY9W(W(2C2DW(W(W(2DW(2E2E2F2GVU2GVUVUVUWQ2GWQWQ2GX#2H2IVU2I2JX#VU2JVUVUX#X#2JX#2JX#VU2KX#2KX#X#X#2KX#X#2K2LX#2MX#W72MW72MW7W7W7VS2MW7W7W72MW7W7X#2MX#X#W7W7W7W9W72LW7W72LW7W7W7W7W72L2MW,W,2MW9W7W9W9W92LW9W9W9W9W9W9W<W7W7W72K2KW92LW92L2MW92NW92N2O2PW<W<2PW<WT2PWTX%2PX%X%X%V:U/V:V:UFU/UFUFTMUUTMTMTMTMTM2MUFULUFUF2LTLTMUETM2L2M2NUEULULULTLTL2MTLUL2MULULTLTL2MTLULUIULUIULUL2LULUL2LULUL2LULUIUL2LXNUEXN2LUPXNXNUPUOUPUOUPUOUPUOUPU.U.U.X2SASASAS:S:SASASAS0SASZ2FS9T&S9S9VO2F2GVOWQWQWQS9WQS9S9WQWQS9WQVUVUWQWQW@2CWQ2DX#X#WQX#WQWQWQ2CWQ2CWQWQ2CWN2D2EX#X#2EX#WNX#W+W+X#2DW+2EW+2EW+WE2EX#2FXXX#2FX#2GX#W9X#W92FW<W<W<W92FW92G2GW<W<W<W9W<W9W9W<2FW<2GW<2GW<W<W:WUW:W:W:W:W<W<W:W:2EW:2EW:W:2FW<X$2F2GW<W<W<2G2G2H2IW)2IW)W<W)X$X$2IW<W<W<W<2IW<W<W)2IW<W<2IW<W)2IW)2JW<X-W<X-X-WU2IWU2IWUX-X-WUWUWU2IWUWUVXWUWUWUWU2HWUWU2HWUWUWU2HWUWUWXY$WXWUWX2GWXWXY$2GX%UFUFUF2GUFUI2GUIUI2GUIUIUHUHUIU*UHTH2FTHUH2FUHTHUH2FU*TAU7UZU7U7UZV-XMV-V-V%XMXM2CV<V5V52CV1U;2DU)U)TVUDXFSAXF2C2CS=S=S=S0SYSYSYS92BSHSHSHS1SHS1XWWQSHWQSHSHS1S1WQWQVM2?WQ2?VMVMW<W)W<W)W)X-2>X-WUWUX-X*X-X-VXVX2<X*VXVXVXVXX-VXX-2;X-VXX*2;VXVXVXX*VX2;VX2;VXVXWUWUVXVXVXVXY#WU29VXX*VX29W0X*W0WU29WUWUWXWXWXWDUI28XNXNU*V7TYTYV7V72728TI28TITITQU;28TITDTITITITITI27TIUDUDV6V4V#V#26TIS=S=262727S=S5S5S=S2S=S2S2S2S<S2XF25XFSBS<S2S<S-SBS<24SVS2T#S2T#S2S2S2T#S2S2S-S-T#T#21T#S.21S.S.S-S.S-21SYSY21SYSYSYSY2121SKSKSK21T$SMT$S.21S.SMT$SKT$SK20SKSKSKSKS@SK2020S@21SXSK21SKS@SXSX21SX21SX22SXSXSXSXS3SHSHSHSFSHS1SHS/S/2/S/S/2/S1S/S/S1VMS1S1S/2.S/S?VMVM2.XWW<W<2.W'W<W'W'W'VXVX2-Y#VXVXVXWK2,VXWKWKVX2,VXVXX-2,X-VXX*W0WKW0WKW0W0W0TITITD2*U,XLU,UXTJXKTJT@SV2(SVSV2(S.S-S.2(S.XES.2(2)2*2+2+SK2,SKSKSKS@S@SKS@2+2,SQSQSLSLS3S3S32+S7SJS7SJ2*S3SOSOSFSF2*SOSOSOSJSOSOSOSO2)SOSGSO2)2)SGSGSGSG2)2*SWVXVXW>2*VXVXVXW>W>W>2)W>W42)W4W42)W4W4W4WL2)WLWLY$W$W?2)2)W?W?W?W?W?WC2)WDWDWDWCXMU+U=U+U+U+2'U+U+U+2'U=U=U+U=U=T@U#T@2&T-U#T-U#U#U#U#2%SLS7SLS7S72$2%2&S7S7SJ2&SN2&XRSN2&SNSNSNS7SJSJSJ2%SJSJSJSJSJSJSOSO2$SO2%2%2&SO2'SOS8SO2'SGSG2'S>2'S>S8S>2'SW2(2)S>SWS>S>SWSW2(SWS>SWS>S>SWXW2'XWWLWLW4WLWLWC2&WCU=V*U=U=V*V*V*U<UBUBUB2$V$V$V$2$T-T=T-T=2#V.V.V.U#V(2#T=V(V(T=2#2#T=T=T=T=2#T=U@T=2#T=T=2#2$2%2&V(V(2&XJSNSNSN2&SO2&SP2'SPSP2'SOSOS>SPSPS>S>2&S>SPSPSP2&2&2'SR2(S6SRS6SRS6SR2'S6WCWC2'WCU=U=2'2(2(U<V,U<V,U<V,U<U<U<2'U<U<U<2'T;2'TGTGTGTGTG2'TG2'V.V.V.TGV.TG2'2'V.V.V.T=T=V.2'V.T=V.V.2&SNT(T(SPSPSC2&SPSPSPSDSPSDSDSDSC2$SCSCSDSDSC2$SRS6SR2$2$SRSDSRSDSD2$SDX>X;X>X;V,V,V,T6T2T2T6T2T1T5T1T51XT5T5T5T51XT5T5T/T/T/1XT8T01XT0T21XT2T21XT0T/T0T0T0T01X1XT;1YT;1YTGT;TGTGV.V.V.T;T;T;1XT0T0T01XT;T01X1YT0V.V.V.1XV.V.V.SC1XSE1YSC1YSCSESE1YSE1Z1ZSESSSESESESE1ZSESTSESEX;X;XDXDX;X;XDXD1W1XXDXDV,T6V,T6V,T6V,T31VT3T3T3V,T3V,T3V,T3T51UT3T31UT51UT01VT0T0T0T01VT7T0T71VT01V1WT.1WT.T.T.1WT.T.T.1W1X1YUMT01Y1Z2#2#UMUMUM2#V.UM2$2$2%UMV.T.2%T.T.2%UMT.2&SE2&SESEXCXCX?2&2&XDXDXDXB2&XBXBXBXB2&XB2&2'XBXB2'XBXBXBV,2'V,2(2(T5T5T5V,T5V,T/T.T.2'T.T5T5T/T/2&XBXBXBX=XSX@X@V,2%V,T4T/T/T42%T/T/2%2&T4T4V&T4T/T/T4T4YU2$YUYU2$Y72%Y7YHYH2%2&YHYHYHYUYUYUYH2%YUY7Y7Y7YUYDYUYDYDY7YDY7YUY7Y7Y7Y7Y7Y71YY7Y7YGYGY7Y7YGYGYGYGY7YG1VY=Y=Y=1V1WX&X&X&1WX&X&X,X,X,W3V?V?V)V?Y4Y4Y41U1UY@Y@1V1V1WY4Y4Y@Y@Y4Y4Y8Y8Y@Y@1U1V1W1XYH1XYUYUY3YUY3Y3YHYU1WYUY,1WY,Y,1WY3Y,1XY3Y31XY,Y3Y3Y31X1XYUY31YYUYUY,Y,Y3Y3Y,Y3Z&Z&1WZ&1WZ&1X1YXRYVYLYLYVYVYLYLYLYLYL1WYUYUY3YUZ&Y;Z&Z&Z$1UZ$Z$Y;Z$Y;Y;Y7Y7YVYVYLYL1SYLYL1SYLYLYVYGYVYVYGYGYV1RYGYG1RYGYVYVYLYLYLYGYLYLZ$Z$Y;Z$Z$Z$Z$YEZ&1NZ&Z&Z$Z$1NYE1NYEZ&YEZ$1NYEYE1NYEYEYEYLYLZ$YEYEYGYEYEYEYGYE1LYEYGYGYG1KY=Y=Y=Y=Y=YGYGYGYGY=1JY=Y=Y=1JY=Y=Y=1JYGYGYG1JYGYGYX1JYGYX1JYX1J1KYQYN1K1LYGYGYN1LYGYGYGYGYG1LYGYGYG1LYXYX1LYNYXYN1LYNYNYNYN1LYNX.X.X.Y=Y=1KYNYNX.YNYNYNYN1J1KYN1KYN1LX.X.1LX.1LYGYGYGYN1LYG1MYGYGYG1MX.X.1MX.X.1MX.X.X.1MX.WOVN1MVNVNX.X.X.1MX.X.X&X&X.1LX&X&WHWH1LWHVYVYVN1LVYWHVYVYX&X&X&WGX&WHWHWHWGWG1IWGWHWGWHWGWHVYVYVYVY1GVYVYWGWGWGW=W=W=1FW=WGWG1FWGW=1FW=W3W=W=1FW3V=V=V=1FV=V=1F1GV=1GU>U>V=V=U>U>V=V=U>1FV=V=1FU>TWTWTTTTTWTWTTTTU>TEU>1DTT1DTTTT1D1ETLTL1ETLTLTLTL1ETLTLV;1EV;V;1ETU1F1GTUTUUGTU1FUG1G1HTUTUTLTLTU1GTUTU1GV;TUV;V;V;TUTU1FUKUPUKUP1FUPUKUP1FUPUPU-U-U-1FTBTBTBV2Y@Y@Y61E1EY6YI1FY@Y@1FYIYI1FYI1G1G1H1IY.YI1IYIYI1I1JY.Y.1J1KY.Y.Y'Y'1K1L1L1M1NY,1N1O1P1Q1QY.YI1RY.Y.1RY.Y.Y,1R1S1S1TYIYI1TY,1U1V1V1WZ)Z)YI1W1X1Y1YZ)1ZZ)1Z2#2$2%Y,Y,2%2&Y,2&Y,2'Y,Y,Y,2'Y,2'2(2)2)2*2+YKY,YKY,Y,2*YKYKYKYKYKY,YK2)Y,2*Y,2*2+Z)Z)2+2,Z)Z)2,2-2.Z#2.Y,Z#2/Z)Z)Z)2/Z)Z)2/20YM20YMYMZ)20212222YMYMYMY,Y,Y,2222232425Z#25Z#Z#25Z#Z#Z#2526Z#Z#2627YMYM2728292:2:2;Y?Y?2;2<Z'Z'Y?Y?Z'Z'Z&Z&2;2<YKZ&YKYKYKYKYK2;YKYK2;2<2<Z&YKYKZ&Z&2<2=YKYK2=2>YK2>2?Y-2?2@Y-Y-Z&Z&Y-Y-2?2@Y-Y-2@Z&Y-Y-Z#2@Z#Z#Z#2@2A2B2BY-2C2DY02DY0Y02D2EY0Y0Y?2EY?Y?2E2FZ'Z'2F2GZ'Z'Z'Z'2G2HY0Y0Y02HZ'Z'Z'2HZ'2H2I2JY-Y-2J2KY-2K2L2M2M2NY0Y02N2OY0Y0Y0Y/2OY/Y0Y02O2PY0Y02P2Q2QY+2RY+Y02RY/2SY/Y/Y+2SZ&2SZ&Z&2SYEYEYE2SY<Z&2TYEYE2TY<YEYEY<Y<Z&Z&2SY<2SY<Y<Y<YEYEY<YEYYYY2RYYYYY<2R2SY<Y<Y<2SY<Y<Y/Y/Y<2RY2Y2Y2Y2Y/2RY<Y<2R2S2SY<Y22TY2Y2Y22TY22TY<Y<2TY<2U2VY<Y<2VY/YEYEYE2VYEYEY<Y<2U2VY<Y<YGY<Y<Y<YGYGY<Y<Y<2TY<Y<2T2UY<Y<2UY<Y<Y<Y<Y<Y<2UY<Y<2U2VY<2VY<Y<2VZ(Z(Z(Y<Y<Z(Y<Z(Y<Z(Y<Y<Y<2TY<Z(Z(Y<Z(Z(Y<XVXVYGYGY<2RYGYGY<YGY<2QY<YGYGYGYGYQYGYG2PZ%2P2QZ%Z%YQ2QYQYQ2QYQYQYQYQYQZ%2QYQYQZ%Z%Y<2PY<Y<2PYGYGYGY<2P2Q2R2RZ%Z%Z%YG2RYGYGZ%Z%Z%YG2QYGYGYG2QYQYQYQYQYQ2Q2RYQYQ2RYQZ%WJ2RWJYNYNYQYQYNYNYN2Q2Q2RYGY)Y)WJY)Y)Y)VTY)Y)WJ2PWJWJX.X.VRVR2OX.VRX.VTVTVT2OVTVT2O2PVTVT2PVQVYVYVNVNX(X(2OX(2O2PX'X'2PW%W%W%W%W%W&W%2O2PWUWUW%W%2PWUWU2PWUWU2PX,X,X,WUWUWUX+WUWUWUX+2NX+X+X+WRWRX%X%2MTT2NTTTT2NTTTTTTTTTT2NTLTUTLTU2M2NTL2O2OTUU0U0TUTU2O2PTU2PUPUP2PV;UPUPTLTLTLU0TLU0U0U0TL2NTL2OTLU0TL2OU0U0U5U0TL2NTLTL2NU22OTLU0UPU0UPU02NU02OU0UPUPUP2N2OUPUPV;V;V;2O2OV;V;V;V;UPUPUPV;V;V;UPV;2MUPUPV;V;UPUPV;V;UPUP2KUPUPUP2KUPUPUPUPUKUPUKYB2JY>Y>Y>2JY>Y>2J2KY>Y>YBYB2KYBYIYI2KYIYB2KYBYBYIYIYBYBY>2JY>2KY>2KY>YBY>2KY>YBYIYIYBYBYIYIYB2JYIYI2J2KYIYI2K2L2LYM2M2NYI2NYIYIYMYM2NYM2NYMYIXRYIYIYI2N2NYMYIYMYIYMYIXR2MYMYMYMZ'2MZ'Z'YPYP2MYPYPYPZ'2MZ'2MZ'Z'2M2N2O2P2P2Q2R2SY/Y/Y+Y+Y+2RY+Y+YJYJYJ2RYJ2RYW2SYJ2SXRYWYWYWYW2SY+Y+2SY+2S2TYSYS2T2UYWY*2UY*Y*Y*2UY/Y/Y/2U2V2WYTY/Y/YTYTY/2VYTYT2V2WYTYTYSYTYSYTYTYTYTY*YTYT2UYTY/Y/2UY/Y/Y/2UY/2UYTYTYTYT2UYTYT2U2VYTYT2VY92WY9Y*Y*Y*Y9Y*2VY*Y*Y*Y9Y9Y92UY9Y*Y*YGYGYG2UWZWZY9WZYGYGWZWZY92SY92TY92TY9Y92T2U2VX#2VX#X#X#Y9X#Y9X#YGYGWZYGWZWZ2TWZYGYG2TYGYG2TYGVWX/VWX/VWX/X/2SX/VWVWX/VWVWVW2RVW2R2SX#X#2S2TX#X#2TX#X#X#X#VWX#2TVWVW2TVWX#VWX#X#WSWSVSVSWSWS2R2SVSVSX#X#VSVS2RVSVSVS2RVS2RWS2SWSVS2SVSVSWSWSVSWSVS2RVSVSWSWYWS2R2R2SVS2TWSWS2TWSVNVN2TVNWP2TWPVNVNVNVN2TVNVN2TWYWYW#W#W#2SVNW#W#VNVNW#W#W#W#2R2SVNW#W#W#W#2RW#W#2R2S2TWYWYWY2T2U2U2V2WW,WY2W2X2Y2Y2Z3#3$3$3%W#3&3&3'W#W#W,3'WS3(WS3(WSW,W,W,3(W,3(3)3*3+3+3,3-3.3.3/W#W#3/30W#W#VNVNW#W#3/WUWMWMWUWU3/WMWU3/30WMWU30WMWMWMWMWM30303132WTWUWUWU32WUWUWU32WU32WMWM32X+WMX+WMWMWM323233WTWTU>U>U>33U>TTU>UYU>32U>3333UYUYUYU>33XPV:3334V:V:V:34V:V:V:34V:U/TTTT34TT34TTUYUYTTTTUYTTUYTTUY33UYTTUYTTUYUYU/32UYUYU/U/UYTT31U/3132UUUU32TLTLTLTL32TLTLUPUP3233TLUPTLUPTLTLTL3232UPUPUPUPUP32UP32UP33UP33UPTLUPTLUPUPUP32YBYBYBYBYBS:3232YB33S:S:33S:S:S:S0S:33S0S033S033S0S0S0S033S034S0S0S034S034T'T'T'T&34T&Y9Y93435Y*35Y*Y*35Y9Y*XV35Y9Y*Y9WFW-WFWFW-34WF35Y9Y9W-W-Y9Y93435Y935363737W(W(W(W-W-37WF3738393:VZVZ3:3;3;3<3=W/3=W(3>W(3>3?VOVOW(W(VOVOW.3>S93?3?3@W63AY9Y93A3BY9Y9Y9W(Y93AW(W(W(W(W(3AW(3AVUVU3AY9W(W(3A3BVUVU3BVUVUVU3B3CVUVUWQVUWQWQX#X#3BX#3BX#VU3CX#X#3CX#3CX#X#X#VU3C3D3E3EX#3FX#3FX#VU3GVUVUVU3G3GX#3H3IVSX#X#X#3HVSX#X#VSVSVS3HVSVS3HVS3HVSX#VSX#X#X#W7VSVSW7W73F3GW7W7W73GW7W7W7W7X#3GW,3GW7W73GW7W7W7W7W7W73GW7W73G3HW7W93HW9W7W9W9W9W73GW7W7W73G3H3I3IW9W9W9W93IW93J3JW<3KW<W93KW9W9W93K3L3MW93MW93N3NW<W<W<W<W<3NW<WTWTWT3NWTY%X%Y%TMTMULULUU3LUUUUULUEUL3LTM3LTMUL3LULULULUE3LULUEUETLUE3LTLTLUE3LULUL3LUL3L3MUEUEUIULUI3M3MTLUEUETL3MXNUPT&S9T&3MS9S9S93M3MWQWQWQW@3MW@W@W@W@WQ3MWQWQWQ3MWQ3MWQWQVVWN3MWNWNWNWQWNWNWNW+W+X#X#WEX#X#3JW+3KW+W+W+WE3J3KWEWEWEX#3KX#3KXXWEWE3KW7X#3LX#3LX#X#W9W9W9W<W9W9W93KW9W<W<W<3JW<W<W<W<W<3JW:3JW:W<W<W<W:W<W<3I3JW<W<W:3JW:W:W:W:3JW:W<W<3JW<X$X$W<W<W<W<W<3IW)W)3I3J3JW<W)W)3J3K3LW)3L3MW<W)X$X$W<W<W<W<W<X-W)3KW)W)3KW<W)W<W)W)3KW<W)W<W)W)X-WUWUWU3IWUX-X-WUWUVXVXWUWUWU3HWUWU3HWUWUWU3HWUWUWXWXWXWXY$WXX%UFUFT>3FUFUFUIUIUI3EUIUIUH3EUH3FUHUH3FTHTH3FTHTAV%3FV%V5T+T+T+3FV3T,3FT,XFSASA3FSZSZ3FS=S9S9SHSH3EWQVMVMWQWQVMVM3DX-W)X-X-3DVXVXVXVXX-VXX*X*3C3DVX3DVXVXVX3DVXVXVXVXX*VXW0W0X*W03B3CWUWUUI3CUIU*TYV7TYV7V7V7V7UAT:T:3AT:3ATQTITITDTDTD3A3AV#TITIS=S=3AS4S=3A3B3CS=S=S=3CS<S<XFSBSBSBSBSVS-T#S-S-T#3@S.S.3@S.S.S.T#SYT#T#SYSYSKSKSYSKSKSKSMT#SM3=SMT$SMT$SYSKSKSKSK3;SKS@SKS@SKS@3:S@S@S@SKS@SKS@39SXSXSXSXSX39SX39SXSXSXS1S1S/S/S1S1S/S/S1S1S?S?S?S?36SUW<W<W<W'35VXVXVXVXVXWKWKVXWKVXWKX-VXX-VXTITITD3232S-S-S-S-S-S-S.S-S-S-S.S.30S.31SMSMSM31S.31S.S.313233SMT$T$T$33T$33T$XESKSKXRSQS@S@SQS@S331S3S3S3S331S331SOSOSOSOSOSO3131SG32SGSOSO32SGSGSWSWSW3132SGSWW>VXW>W>W>W>W431W431W4W4W>31W432W?W?WLW?W?31W?W?Y$W?W$31W?W?WCWCU+U+U=U+U+U+U+U=U#U#3.U#U#U#U#3.S7S7S73.S73.XRSNSNSJ3.SJ3.SJSJSJ3.SJSNSN3.SJSNSNS7S73.SJSOSGSO3.SO3.3/SISOSOSO3/SISISI3/S8S83/S8SOS>SOS>3.S>SISISI3.3/3030SWSWSWS>30S>S>30SWS>SWSWSW30SW30S>S>S>30WCWCWCUB30V$V$V$V$V$30V.30V.V.V(V(T=30V(V(30U@T=30T=T=30U@T=U@T=U@T=T=V(U#3/V(3/U#V(V(V(V(3/V(V(V(V(U@3.V(U@U@SN3.SNSOSOSO3.SOSP3.SPSP3.SO3/30S>S>SP30SPS6S6S6SPSPSP3/S6S6S63/SR3/SR30S630SRSRW4WCW4WCU=U=U=3/U=V,V,V,V,U<V,V,U<U<3-T5U<U<T5T53,TGTGTGTGTGTG3,TPTP3,V.TGV.3,V.TG3,TGV.V.T=T=T=SNSNT(T(SD3*SCSDSCSDSCSDSDSDSE3)S6S63)SRSD3)SDSDSDSD3)SDT53)T5T5T5T;T53)T/3)T/T/T83)T8T0T/T/T2T/T/T03(3)T0T0T03)T;T;3)T;3)3*T;T;T;3*T;TGT;3*T;T0T03*3+V.3+T0T0T0T0T0V.V.T0V.3*V.SC3*3+SESCSESESESCSCSC3*SESESE3*3*SSSSSSSESESSSSSESE3)ST3)XDXDXDXD3)XDXDT3T6T3T3T53(T53)T3T33)3*3*3+T73,T7T0T7T0T0T0T03+T0T0T5T5T0T03*T.T0T.T5T.T03)T.T.T5T.T5T.T03(3)UMUM3)UMUM3)UM3*UMT03*T03+T0T03+T0T03+T0UM3+UMUMUMV.V.V.3+V.V.UMUMUMV.UMUMV.V.3)V.3)UMT.T.UMUM3)UMUMUMT.T.3(SSSESEXCX:X?X:X:3'X:XDXD3'XBXBX:XB3'XBXDXD3'XBXDXDXBXBXD3&XB3'V,T5V,T5V,T5V,T5T5T5V,T5T5T.T53$3$XBX:XBV,V,V,T/T43#T4T43#T4T4T4T43#T4T4Y7Y73#3$Y7Y73$Y73$Y7Y7Y7YHYH3$YGYHYH3$3%YHYUYUYUY7Y7YGYGYGY=Y=Y=2Z3#X.X&3#3$X&X&3$X.X&X&Y43$3%Y@Y4Y43%Y@Y@Y@3%Y@Y@Y43%Y4Y43%Y4Y4Y'3%Y'Y'3%Y,3&Y,Y'Y'Y'3&3&Y,3'Y,YH3'YUYUYHYH3'YHY3Y3Y,Y,Y3Y3Y,3&Y,3&Y,Y,3&Y,Y,Y,Y3Y3Y,Y,Y33%Y3Y33%YUYUYUY,Z&Y,Z&Y,3$3%3&3&Z&Y,Y,Z&Z&3&Z&YLYL3&3'YLZ$Z$Z$YLYL3&YLYVYV3&3'YV3'YVYG3'YGYGYGZ&Z$Z&Z&Z&YEZ&YEZ&YEZ&Z&Z$Z$YEYEYEZ$YEYEYE2ZYEYE2Z3#YGYGY=YGY=Y=Y=Y=YNYNYNYN2YYN2YYGYXYXYGYGYXYXYG2XYGYGYXYNYX2XYNYN2XYNYG2XYGYG2XYNYGYGYNYN2XYGYGYGYNYNYGYGYG2WYXYNYNYNYN2VYNYNYN2V2WX.Y=Y=YNYNYN2VYNYG2VYNYNYNYNYN2VX.2VX.YNYNX.X.2VX.YNYGYGYGYN2UX.X.2UX.X.X.YGYGYG2U2UX.2VX.2VYGX.2WX.X.2WX.WIWIVNWIX.X.2V2WX.X&X&X&WHWHWHVYVYVYVNVYWHWGWHWHWGWGVYWG2RW=W=W=WGWGVYWG2QW=W3W3W=W32QW3V=2QV=U>2Q2RU>U>2RV=U>U>U>U>2RU>2RV=U>U>V=V=U>U>2QTETETETLTLTTTTUT2PUTUTTLTLUTTLV?2OTLTLTLTUTL2OV;V;2O2PTUTUUGTUTL2OTLTLUG2OTLTL2OUGTLUGTLTLTL2OUGTU2OTLV;V;TU2OV;V;2OV;UKUK2OUKUPUK2OUKUPUKUP2O2OU$U$U$Y6YIY6YIY6Y6Y62NY:Y:YIYIY@2MY@YIY.Y.2MY.2MY.YI2NY.2NY.Y.2NY'2O2PY.Y.2P2Q2Q2RYI2SY'Y'2S2T2T2UY.Y.2U2VY.Y.Y'Y'2V2WY'2WY'2X2X2Y2ZY,2Z3#Y'3$3$Y,3%Y,3%Y,Y,Y,Y'Y'3%3&3&Y,3'Y,3'3(3)3*Y,Y,3*Y,Y.Y.3*3+Y.Y.YIYI3*Y.YI3+Y.YA3+3,Y,Y,YAY,3+3,YIYI3,3-YIYIY,Y,3-Y,3-3.YIYI3.YIYIYIYIYIYI3.YIYIZ)YIYIZ)Z)3-YI3-YI3.3.YI3/YIZ)Z)3/Z)YIZ)YI3/YI3/YI3030YM31YMYIYI3132YMYM32YM3233YIYI33Y,343535Z&36Z&36Z&37Z&Y,Y,3738Y,Y,Y,38Y,3839YK393:YKYKY,Y,Y,YKY,39YKYK39YKY,YK39YKYKYKYI39YI3:3:Y,3;Y,3;3<3=3>3>3?3@Z)3@3AZ)Z)3A3BZ)Z)3BY,3C3DY,Y,Z#Y,3CZ#Z)Z)Y,Y,Y,Z#Z#Z#Z#3B3BYM3CYMZ)Z)YM3CZ)YM3CYM3CYMYMYMZ)Z)3C3D3DYMYMYM3D3EYMYMZ)YM3EYM3E3FY,3GY,Y,Y,3GY,Y,Z#Z#Z#Z#Z#YMZ#Z#YMYMY,3DZ#Z#Y,3D3EZ#YKYKZ#Z#YKZ#Z#Z#YMZ#YMYMZ#Z#YMYMZ#Z#YMYMZ#Z#3@3AYMY?YM3AY?Y?3AY?Z#Z#3AZ#Z#Z#Z#Y?YM3@3A3B3BY?3C3DYKZ&YKYKZ&Z&3CZ&YKYKZ#YKYKYK3BYKYKYK3B3CZ&Z&YKYK3B3CYKYK3CZ&3D3EYKYK3E3FYKYK3FY-YKYKY-Y-YK3EY-Y-Z&Z&Y-Y-3DZ&Y-Y-Z&Z&Y-Y-Z&Z&Y-Y-Z&Z&Y-Y-Z#3AZ#Z#3A3BZ#Y0Z#Z#Z#3B3BY03CY03CY-Y-Y-3CY-3D3EY-Y-3EY-Y03EY0Y03E3FY0Y03F3GY0Y03GZ#Y?Y?3G3HY?3I3IY03JY0Y?Y?Y?Z'3IZ'Z'Z'Z'Z'YPZ'Z'Z'YPYPY0Y03GY0Z'Z'YPZ'Y0Z'Z'Z'Z'Z'3E3FZ'Z'Z'3FY-Y-3FY03FY0Y0Y0Y-Y-Y-3F3FY0Y0Y03FY0Y0Y0Y-Y-Y0Y0Y-Y-Y0Y0Y-Y-3D3E3E3F3G3HY03H3IY/Y0Y0Y03IY03IY03J3JY0Y+Y+Y03J3K3LZ'Y+Z'Y+Z'Y+Z'3KY0Y03KY/3KY/Y/Y/Y/Y/Y+3KZ&YEZ&3KYEYE3KYEZ&Y<Z&Y<Y<Y<Z&Y<YE3IY<Y<Z&Z&Z&3IZ&Z&Z&Y<YYYYY03HYYYYY/3HYYYY3HYYY<Y<Y/Y/Y<Y<3GY<3GY2Y/Y/3GY<Y2Y2Y<Y<Y23G3GY<3HY<Y<Y<3HY<Y23HY2Y2Y23HY23IY2Y23IY23IY<Y/Y/3I3J3KY/3KY/Y/Y/YEY<Y<Y<3JYEY<Y<YEY<Y<Y<Y<YGY<Y<YGYGY<Y<3GYG3HY<YGYGYG3HY<Y<Y<3HY<Y<Y<Z(Y<Y<Z(Z(Y<Y<3F3GY<Z(3GZ(Y<Y<YRYRYGY<Y<Y<Y<YGY<3EYG3EZ%Z%YGYG3EYGYQYQZ%YQ3D3EYQYQ3EYQYQYQ3EZ%Z%Z%Y<Y<Y<YG3D3EYGYGYGYG3EYGY<Y<Y<3E3EYGYGYGYG3EZ%Z%YGZ%YGYGZ%Z%YGYGYG3CYQYQZ%YQZ%YQYQYQYQZ%YQYQ3AYQZ%Z%WJWJ3@X.X.X.Z%Z%Y)Y)3?3@Y)Y)WJ3@WJWJX.X.3@X.VTVTVT3@VTVT3@VQVT3@VQVQ3@VQVQVQ3@X(3AX(W3W33AX'W3W33AX'W3W%W%W%3@3AWUWU3AWUWUWUW%W%W%WUWUX,WU3@X,X,3@X,WUWUWU3@U>TTU>3@U>3@U>TTTETETTTTTTTLTLTLTUTUTU3>TUTUTU3>3>U0U1U0TUTU3>3?TUTUTU3?TUV;3?V;TUTU3?3@TU3@3AUP3AU0TLU03AU03BU03BU53CU5TLU3TLTLU5U5TL3BTL3BTLTLUPUP3BUP3BUPUPUPU9U9U93B3B3C3D3EV;UP3EUP3EV;3FV;3F3G3H3IV;V;3I3J3JUPUPUPYB3J3KY>YBYBY>3KYBYB3KY>YBYBY>Y>Y>3JY>3K3KYI3LYBYBYIYBYBY>YBY>YBY>YBY>YBYBYBY>YBYBYB3HYB3H3IYBYB3IYI3JYBYIYI3JYB3J3KYBYBYIYBYBYB3J3KYIYIYIYMYIYIYMYM3JYMYIYIYI3JYMYM3JYM3JYM3KYMYIYIYI3KYIYMYIYI3J3KYMYMZ'YPZ'Z'Z'YPZ'3JYPYP3JYPZ'3JZ'Z'YPYP3J3KYPYJYPYJZ'3JZ'Z'3JYJZ'YJZ'3JYP3K3KY+3LY+YP3LYPYPY+Y+YPY+Y+3KY+3LYJYJ3LYWY+Y+3LY+Y+Y+3L3M3MYW3NYWYW3NYWYWY+Y+3NYSY+3NYSYS3NYSYSYSYSYSYWYSYSYS3M3NYSYSY*Y*Y/Y/3MY/YT3MYTYT3MY/YTYTYTYTY+Y+Y/Y/YT3LY/Y/3LY/3L3M3NYTYTYTY*Y*Y/Y/Y/3MY/Y/3MY/YT3MYTYTYTY/YTYTY/Y/YT3LY/Y/3LY/YTYTYT3LY*3LY*3MY*3MY*Y*Y9Y9Y*Y93LWZWZWZWZX/3LX/Y9X/X/X/X/X/Y93KX/X/3K3LX/X/3LX/Y9Y9Y93LX#X#Y9X#WZWZWZVWVWYGVW3JYGYGYGVWX/X/3IVW3IVWX#X#3IVWX#X#VWVW3IVWX/X/VWX/3HVWX/X#VWX#X#X#VWVW3GVWVWVW3GVWWSWSVS3GWSWS3GWSVSVSX#X#VSVS3FVSWSWS3FWSVSWSVS3F3FWSVSWSVS3FVSVSWS3FWS3GWSWSVS3GWSWS3GWSVS3GVSVS3GWSVSVSVNVNWP3G3GVNVNVNVNVN3G3H3HWY3IWYVNVN3I3JW#W#3J3KW#W#3KW#3K3LW#W#VNVN3L3M3MWYWYWYVNWYWYWY3L3MW,W,WYWY3M3N3N3OWYWY3O3PW,W,WYW,3PW,WYWYWY3PW,3PW,W,3PW,W,W,WYWY3P3QWY3QWYWYW,3Q3R3S3SWYWY3T3T3UW#W#3UW,W#W#W#W#W,W,W,3T3U3V3V3WW#3XW,W,3XW,WSW,3XW,3XW,WSWSW,W,3XW,3XWYWYWY3X3YWYWYWYWY3YWYWYWYWY3Y3YW#WY3ZW#W#3Z4#4#4$4%W#4%4&W#W#W#4&W#W#4&4'W#W#VNVN4'4(VNVN4(4)WUWUWU4)WUWUWUWM4(4)4*WMWU4*WUWM4*WMWMWMWM4*WTWTWMWMWM4*4*4+WTWT4+WTWTWTWU4+WUWUWUWM4+WM4+WUWMWMWUWU4+X+WMWMWM4+WT4+WTWT4+WTWTWT4+UYU>UYU>UYU>4+4+4,U>UYUYUYU>UYU>U>V:V:U>U>4*4+U>U>V:V:4*4+V:V:4+4,4-UY4-TTTTTTUYTTUYTT4,TTUYTT4,U/U/U/4,U/U/U/UU4,UUUU4,TT4-TT4-TLTLTLTL4-TLTLTL4-TLU:4-UPU:UPTL4-TLUPTLUP4-UPUPUP4-UPUPUP4-4.TLUP4.UP4.UPTLUPYBYB4.YBYBYBS:S:YBYBYB4-YB4-S:S:S:S:S:4-4-4.S:4/S0S04/S04/S0S:S0S0T'S0S0S0T'S0T'S0S0S0T'S0T'T'T'T'T&T'T&4*Y9Y9Y9Y9Y94*Y9Y*4*Y*Y*Y*Y9Y*XVY9Y9Y94)W-W-4)W-4)4*WFWFY9Y9W(W(Y9Y94)Y9Y9Y9Y94)W(4)W(W(Y9W(W(W(W(W(4(W(4(WFWFWFVZ4(VZVZ4(4)VZVZVZVZVZ4)VZVZ4)W(W6VZW6W6VZ4(W6W6W6W6W64(W6W64(4)W64)W64*VZ4*4+W(4+W(W6W(4+4,VO4-W(W(4-W(W6W6W.4-4-W6W6W6W6W6W6W/4,W/W/VOW6VOW64,Y9Y9W(W(4+Y9W(W(Y9Y9Y94+W(4+W(W(W(VU4+VUY9Y94+Y9Y9Y9W(4+Y9Y9VUVU4*VUVUVUY9Y9VU4*Y9Y94*VUX#X#4*X#VUX#VU4*X#X#VUVUX#X#VUX#4(X#VUX#4(X#X#X#VU4(VU4)4)X#4*X#X#X#VUX#4)X#VUVUX#X#VU4)VUX#VUVUVUX#VUVUVUX#VUX#VU4&4'VU4'X#4(X#X#VSX#X#VSVS4'4(VSVS4(4)4)4*X#VSVSVSVSW7VSVSW7W74(WS4)4*X#W7X#X#4)W,4*4+4+W7W7W7W7W74+W9W7W7W9W9W74*W9W9W9W9W7W9W7W7W74)4)4*W7W74*4+4,W9W7W9W9W94+W9W9W9W94+W9W9W94+W9W9W<W<4+W<W<W<W9W<4*W<4+W9W<W<4+W<W9W9W94+W<W<4+W<W9W9W94+W94+W9W<W9W<W<W<W9W<W<W<WTWTWTX%TLTL4(TLUEUEULUETMTMTM4'TM4'TM4(UETLUE4(UE4(UEUETLTL4(TLULUL4(UI4(4)UEUETLTLUE4)UIULUIULTLTL4(UETL4(UPUPS9S9T&S9S94'S9WQ4'WQWQWQ4'4(W@VU4(WQWQWQWQVV4(VV4(VVWQVVVVWNWNWNW+WEW+4'W+4'W+W+W+4'W+WE4'WEWEWE4'W+W+W+4'W+4(WEW7W74(W9W9W94(W94(W9X#W9W9W9W94(W9W<4(W<W<W<W<4(W<4(W<W<W<4(W<W<4(W:W<W:4(WUW:W:W:W:4(W<W<4(W<W)W<4(W<W<W<4(W<W<W)W)W<W)W)W<W)W)W<W<4&W)4&4'W)W)W)W)4'W)W<4'W<W<4'W)W<W)W<W<W)W)W<W<W)W)4%4&4'4(X-WUX-4(WUWU4(4)WUWU4)WUWUWU4)4*UFUF4*UIULUL4*UIUHTH4*TH4*THTHTHUHTHTHTHTHTHTA4)V5V<V54)4)4*4+4,V3V3V3T,SA4+SASZSZSZS=4+WQWQ4+WQW)W)W)X-4*X*VXVXX*X*VX4*X*X*4*VXX*X*4*4+VXX*4+X*WU4+4,WU4,W14-4.4.U*UIU*T:T:TI4.TQTQTITI4-TITDTIV#V#TITIS4S4S44,S=S=4,S4S44,S=S=S4S=S=S=S=S=S5S54*4+S.S.S-S.4+S.SMT$SMT$S@4*S@S@SKS@SKS@4)SXSXSXS@SX4)SXS@4)SXS@4)SUSUSUX-VXX-VXTDTDTD4(S-S-SVS-S.SM4'SM4'SM4(SMSMT$SMT$S.SMS.S.SMSM4&4'SM4'4(4)S.SMS.S.T$T$T$4(T$4(T$T$S3S3S34(S3S3S34(SFSFSOSFSO4'SOSGSGSG4'SG4'SGSOSGSOSOSOSGSGSGSG4&4&SW4'SWW>W>W4W4W>W>W4W>W>W>4%4&4&4'W4W4W?W$W?W?W$W?4&W$U#U#T-4&U#U#V(U#S7S7SNS7S7S7S7SNSNSJSNSJSJ3ZSJSJ3ZSJ4#4$SJSJSNSN4#4$4%SJ4%SG4&SGSGSGSG4&SO4&4'SISO4'SO4(SI4(SISI4(S8SOS8SGSG4(SISISISI4(4(S8S84)S>4)S>S>SGSWSGSWSWSWS>4(SWSW4(SW4(SWS>SWSWS>S>S>WLWC4'WCUBV$V$V$V$4&V$TPV.T-V.V.V(V(4%4&V(V(4&4'4'4(T=T=T=4(T=T=V(U#V(V(U#U#U#4'V(V(U@4'V(V(4'V(SNSOSNSO4&SOSPSO4&SOSPSPSOSOSPSOSPSPSP4%SOSOSPSOS>S>SP4$SP4$SPSPS6S64$S64$S6SR4%SR4%SRSRS6S64%S6U=4%V,V,4%T1T1T5U<U<U<4%TGTG4%TGTPTPTP4%TGTGV.V.TG4$TGV.4$SPSDSDSESDSESES64#SRS6SD4#SDSDSDSD4#SE4#T1T5T5T04#T0T0T8T8T/T8T8T0T8T0T/3YT/T/3YT0T/T0T0T0T03YT;T;T03YT03YT0T03YT;T;T;3YTGT;TG3Y3ZT;4#4#V.V.V.4#V.V.V.T;4#T0T04#V.V.V.SCSC4#SESCSCSC4#SCSESESESESE3Z4#SE4#SE4$SESTSTSTX;X;X;XD3Z4#XDXDT3T34#T34#4$T5T54$T3T54%T3T34%T3T74%T7T7T0T04%T0T7T0T7T04$4%T.T.4%T0T.T.T04%T.T.4%V.4&UMT0UMT0UMV.V.4%4&T0UM4&UM4&UMUMUMT0T0T04&T04&T0T04&T0T.4'T0T0T0UMUMUM4&UMV.V.4&4'V.V.4'V.T0T0T.T.4&UMT.UM4&SSSESSX<X<XDX<XDXD4%XDX:XBX:XBXB4$XBXBXDXD4$4%4%XBXBXBT54%T5T5X:XBX:XB4$4%T4T44%4&T4T4T44&T4T4YU4&YUYU4&4'YU4(Y7Y74(Y74(4)Y7Y7YHYGYGYGYHYHYGYGYHYHYGYGX.4&X.X.4&X.X&X&X.X.4&4'X.X.X&X&X.X.X&4&Y44&Y@Y@Y44&Y@Y@Y44&Y@Y@Y@Y@4&Y@Y44&Y4Y4Y@Y@4&Y@Y'4&Y'Y'Y,Y,Y'Y,Y'Y,Y'Y,4$Y'Y,Y,Y'Y,4$Y,4$Y,Y,Y,YHYUYUYUYHYH4#4$Y3Y3Y34$Y,4$Y,Y,4$Y,Y,Y,4$YUY34%Y3YUY3Y3Y,Z&Y,Z&Y,Y,Y,4#4#Z&4$Z&4$Z&Y,Y,Z&Z&4$Z&4$4%Z$Z$YLYLZ$Z$YLYLZ$Z$YL4#YLYL4#YV4$YVYVYGYVYVYGYG4#YGYEYGYEYEY=Y=YGYGY=Y=YGYGY=YNY=Y=YGYGYGYXYXYXYGYXYXYNYXYXYNYN3TYNYGY=YGYGY=Y=YGYGYNYGYGYGYGYGYGYNYXYNYNYNYNX.3OX.YN3OYNX.YNYNYN3OYNYN3O3PYNYN3P3Q3QX.YNYNX.X.3QX.3QX.X.X.YG3QYGYGYG3QYG3RYGYG3RX.3RX.X.X.3R3SYGYG3SYGX.X.3SX.WOWOX.3SX.X.3S3TX&X&3T3UW=W=W=W=W=3U3UW3W3W3V=V=V=3UV=V=3UV=V=V=V=3UV=V=3UV=V=U>V=U>V=V=3T3UU>TETETEUT3TUTUTV?V?3T3UUGUG3UUGV;V9V;3UV93U3VV;UGUGTLTLTUTUUGUG3TUG3UTLTL3UTLTL3UTU3VTLV;V;TUTUV;V;3UTUUKUK3U3VUPUPUP3VUK3VUPUPU-U$U$U$Y6Y6Y6Y:Y@Y@Y@YIYIY.YI3SYI3SYIYIYIY.YIYIY.Y'Y.Y.Y'Y'3QY'Y.Y'Y.Y.3PY.Y.Y.Y.3P3Q3R3R3SYI3TY.3TYIYIY.Y.3T3UYI3UYIYI3UY'Y.Y.3U3VY.Y.Y'Y'3V3W3WY'Y.Y.3WY'Y.3XY'Y'3X3Y3Y3ZY.Y.3Z4#Y.Y.Y'Y'Y'4#4#4$Y'4%Y'Y'4%4&Y'Y'4&Y,Y,Y,4&Y,Y'4&Y'Y'Y'4&Y'Y'4&4'4(Y,4(Y,Y,Y,4(Y,Y,Y,Y'4(4)4*Y'Y'4*4+Y'4+Y'4,4,4-4.4/4/Y,40Y,Y.40414242Y,Y'434344Y.Y.Y'44Y.Y.Y,Y,44Y,YI44YIYI4445YIYI4546YIY.Y.Y.YIYIY.YAY.45YAYA45YAY.45464747YA4849YAYA49YA49Y,4:Y,Y,Y,4:4;YI4;YIYI4;4<YIYI4<Y,YIYIYIYIYIZ)Z)Z)Z)4;YIYIYI4;YI4;YIYI4;4<4=4>4>YIYIYIZ)Z)4>4?Z)Z)YIYIYI4>YMYMYIYMYI4>4>YMYMYMYMYM4>YMYI4>4?YMYIYMYMYM4>YMYMYMY,Y,YIYIY,Y,YI4=Y,Y,4=Y,YI4=4>4?4?Y,Y,Y,4?Z&4@Z&Y,4@Y,4AY,4A4BZ&Y,4BY,Y,Y,Y,YKYKY,YK4AYKY,Y,Y,4A4A4BYKYK4BYKYKYK4BY,4CY,Y,4C4D4EY,Y,Y,YKYKYKY,Y,Y,YKYKYK4B4C4DY,4DY,Y,Y,YIY,4DY,4DY,4EY,4EY,4F4GY,Y,4GY,4G4HZ)Z)4H4IZ)Z)Y,Y,Y,4IY,Y,4IY,4IZ)Z)Z)Z)4IZ)4J4J4KZ)4LY,Y,4LZ)Y,Y,4LZ)Y,Y,4LY,Z)4LZ)Z)4LZ#4MZ#Z)4MZ)4NZ#Z#4NYMZ)Z)Z)YM4MYMYMYM4M4NYMZ)Z)4N4OYM4O4PYMYMZ)4PZ)Z)4PYMYMYM4PZ)YMYMYMZ)YMYMYMYM4OYM4O4PYMYMY,4PY,4Q4Q4RZ#Z#Z#Z#4RZ#Y,Z#Z#Z#4QZ#Y,Y,Y,Y,4Q4RY,Y,Y,4RZ#Z#YMY?Z#Z#Y?4QYM4QYM4RY?Y?4RY?Z#Z#4RZ#YM4RYMYMYMYMYMZ'YMYMZ'4Q4QY?4R4SYM4SY?Y?4SY?Y?Y?Z&Z&YKYKYKYK4RYKYKYK4R4SYKYK4SYKZ&Z&4S4TZ&Z&YK4TZ&Z&4T4UYK4UYKYK4UZ&4V4WYKYKYK4W4WYK4X4YYKYKY-Y-YKY-4XY-Z&Z&Y-Y-Z#4WZ#Z#4W4X4Y4Z4ZZ#Y0Y0Z#4Z5#Y0Z#Y0Y0Y0Z#Y0Y0Y04YY-Z#Y-4YY-Z#4ZZ#4ZZ#5#5#5$Y0Y0Y-Y-Y05$5$5%Y0Y0Y-5%Y0Y05%5&Y0Y05&5'Y0Y05'5(Y0Y0Z#Z#Z#5(Z#Y?5(Y?Y?Y0Y?Y?Y?Y?Y?Z'Y0Y05&Y05&Y0Z'Z'Y?5&Z'Z'Y0Y05&Y0Z'5&Z'YP5&Z'YPYPZ'Z'YP5&Y0Y05&Y0Y-Y-5&Y-Y-Y0Y0Y0Y-Y-5%Y05%5&Y0Y0Y0Y-Y0Y0Y-Y-Y0Y0Y-5$Y-5%5%YYYYYY5%5&5'Y0YYYY5'YYY0Y/5'Y/Y05'Y0Y/Y0Y0Y0Y+Y0Y0Y05&5&Y+Y+Y+Y0Y05&Y0Y0Y05&Y0Y+Y/Y+5&Y/Y/5&Y/Z'Z'Z'Y+Y05%Y0Y0Y0Y/Y/Y/Y+Y/5$Y/Z&YEZ&Z&YEYEZ&5#YEYE5#5$Z&Z&Z&Y<Y0YY5#Y/Y/5#Y/Y/5#YYY/Y/5#5$Y2Y2Y2Y2Y/5$Y25$Y25%Y2Y<Y2Y2Y2Y<Y2Y<Y2Y<Y2Y2Y2Y<4Z5#Y25#Y2Y2Y25#Y25$Y25$Y2Y2Y2Y2Y25$Y/5$Y/Y/Y<Y<Y<5$Y<Y<5$Y/Y/5$Y/Y/Y<5$Y/Y/YEYEY<Y<YGYG5#YGY<5#Y<Y<5#5$Y<Y<Y<YRYRYR5#5$Z(Z(5$5%Z(Z(5%Z(Z(Z(5%YGY<YGYGYGZ%Z%YGYG5$YGYGYGYQYQYGYGYQYQYGYGYQYG4YZ%Z%Z%Y<Y<YGYGY<YGYGYG4WYG4X4YY<Y<Y<4YY<YG4YYGYGYG4YYGYGYGYQYQYQYQ4XYQYNX.X.X.Z%Z%Y)Y)4VY)Y)Y)X.4VWJWJX.X.X.4VVTVT4V4WVTVTVQVQVTVTVQ4VVTVT4VVQX(X(4VX(4VX(X(X(X'4VX'X'4VX'X'X'WU4VWUWU4V4WWUWUW%W%4W4XWUX,WU4XX,X,4XX,WUX+X+X+U>TT4WTT4WTTU>TTTUTU4WTUTUTUTU4WTL4WTLTLTUTU4WTUTUTU4WTUTU4W4XV;4X4YV;V;TUTUTU4YTUTU4Y4Z4ZV;TUV;TUTU4ZUPTLU0TLU0TLU0TLU0TLU0TLU0TLU5TL4W4WU5U5TLTLU4TL4WTL4WTLTLUPUP4WUP4WUPUPUPU9U9U9UPU94VU9U9UPUP4VUPU9U9UPUPU9UPUPUPV;UPV;4T4TV;4UV;4UV;4VV;V;4VV;V;UPUP4VUPV;V;UPUP4UUPUPUPV;V;V;4UV;V;4UUP4UUPUPUPYBYB4UY>4UY>Y>Y>YBYBY>Y>YBYBY>Y>YBYB4SYB4SYBYBYBYBYI4SYI4S4TYBYBYBYB4TYBY(4TY(Y(4TYIYBYBYIYI4T4U4UYIYBYBYBYIYBYBYIYI4T4UYIYI4U4VYI4VYIYIYMYMYIYIYM4UYIYIYI4UYIYIYMYMYIYIYIYM4TYM4TYMYIYMYIYIYIYMYM4SYM4T4TYM4UYMYPYPZ'YPYPYPZ'YP4SYPZ'YPZ'YPZ'Z'YPYP4RYPZ'4RZ'Z'Z'YPZ'4RZ'Y+YPYPYPYPYP4QY+Y+YPY+4PY+Y+Y+YP4PYPY+Y+Y+Y+YTY+YTY+Y+YJYJYJYWYJY+Y+Y+YWY+YWYWY+Y+YWY+YJYWYJYWYJYWYJYWYWYS4H4IY+Y+YS4IY+YSYSYSYSY+YSYSYSYSY*Y*YSYSY*Y*4EY/4F4GYT4GYTY/4GY/Y/Y/Y/Y/YT4GY/Y/4GY/Y/Y/Y/4GY/Y/4GYTY/4GYTYTY/Y/Y/4GY/Y/4GY/YT4GYTYTY/Y/YTYTY/Y/YTYTYTY9Y9Y94DY94EY9Y*Y9Y9Y9Y*4DY*4EYGYGYG4EX/X/Y9X/Y94DY9Y94DY9Y9Y9Y9X/Y9Y9X/X/4CX/Y9X#4C4DVWYGVWVWVWVW4CVWVWVW4C4D4DVWX#X#VWVW4D4EX/VW4EVWVWVWX#X#VWVW4DVW4DWSVSVSWSWSVSVSVSVS4CVS4CWS4DWSWSWSVSWS4CWSVSWSVSWSVS4CWSWSWSWYWS4BWSWSWSWSVSVSWSWSVS4AVS4AVS4BWSWS4BWSVNVN4B4CWPVNVNVNVN4BVN4C4C4DWYWYVNVNVN4D4DWYWYWYVNVNW#W#VNVNW#W#W#W#W#4BW#W#4B4CW#W#WY4CW#4CW#W#VNVN4C4DVNWYVNWY4CWYWYWY4CWYWYWYWYWYWY4CWYWY4CWY4C4DW,W,4D4EW,W,WYWY4E4FWY4FW,W,4F4GW,W,4G4HW,W,WYW,W,W,WYWYWYW,WY4FW,W,4FW,W,W,WYW,W,W,WYWYW,WY4D4EWYWYW,4E4F4GW,WY4G4HWYWY4HWY4HWYWYWYWYWY4H4IW,W,W,4IW,W,4I4JW,W,W#W#WYWY4I4JW#4JW#W#4JW#W#W#4JWY4KW#4KW#4LW#4L4M4N4OW,W,WSWSWSW,WSW,4M4NWSWSW,W,W,4NW#4NWYWYWY4NWYWYW#4N4O4PWYWY4PWYWY4P4QW#W#W#W#4Q4Q4RWYWYW#W#4R4SW#W#4S4TWYWYWY4TWYWY4TWY4TWYW#W#4T4U4V4W4W4XW#W#4X4YW#4ZWY4Z5#W#5#W#W#W#W#5#W#W#5#W#W#W#W#5#W#W#5#W#W#W#WUWU5#5$WUWUWU5$WUWM5$WMWU5$WMWMWU5$WUWMWUWU5$WMWMWMWT5$WM5$WTWTWM5$5%5&WMWMWTWTWMWT5%5&WUX+WU5&WU5&WMWMWUWU5&WMWUWUWUX+WMWT5%WTWM5%WTWTWM5%5&WTU>UYU>UYUYUY5%UYU>5%U>U>5%UYUYUY5%5&V:V:5&V:V:V:U>U>V:5&U>U>5&5'U>5'V:UY5'UYUYUY5'UYU/U/5'5(5)5*UYTTUYTT5)5*U/U/5*5+U/U/5+5,UU5-TTTT5-TT5-TTUUUU5-TLTTTLUPUPTLUPTLTLU:U:U:UPU:U:TL5*UPUPTLUPUPUPTLUP5)UPTLUPTLTLUPUP5(UPTLTLTL5(TL5(TLTL5(YBY>YBYBYB5(YBYBS:5(S:5(S:S:S:S:S0S:5(S0S05(S0S:S0S:S:S0S05'S05'S0S:S0Y9Y9Y*Y*Y9Y9Y*Y*Y*Y9Y*Y*Y9Y9Y9Y*W-W-5#5$WF5$WFWFW-W-WFWFY9Y95#W(Y95#W(W(Y9Y9W(Y94ZW(W(W(W-4ZWFWF4Z5#VZVZ5#5$VZVZ5$5%VZW(VZVZVZ5%VZVZ5%W(VZ5%VZW6W6W6W6W/5$5%W/W/W6W6W6VOW6W/5$W/W6W/W6W6VZW(VZW(VZVZ4Z5#W65#W6W6W6W(VOVOW(W(VO4ZVO4ZVOVO4Z5#VOVO5#W65$W6W.5$S9W6W6W/5$W/5$VO5%VOY9Y9Y9W(Y9Y9W(5$W(W(W(5$W(5$VUVUY9Y95$Y9Y95$VUVUW(VUW(VUVU5#VUVU5#VUVUVU5#X#5$X#X#X#VUX#VUX#VUX#VUVU4Z5#VUVUVU5#VU5#VUVUVUX#5#X#5#X#VUX#VUVUVU5#5#5$VUVU5$5%VU5&VUVU5&VUX#X#5&X#VUX#VU5&VSVSX#5&VSVS5&X#VSVSX#5&VSVS5&VSX#5&X#X#5&VSVSVSWSWSW7WSW75%W7W75%W7W7W7W,W,5%W,W75%W7W75%W,5&W7W7W75&W75&W95'W95'W95(W9W7W9W7W9W75'W7W75'W9W7W9W7W7W75'W7W7W75'W75'5(5)5)W95*W9W9W<W95*W95*W9W9W9W<5*W<W9W<W9W<W9W<W9W95(W<W9W<W95(W95)W<W<5)W<W9W95)5*5*W<W9W<TLTL5*5+TMTMULTMULUL5*UL5*ULTMUL5*TL5+TL5+TL5,5-TLTLUETLUI5,UIUI5,TLUE5-TLTL5-TLUE5-UE5.TLTL5.UETL5.UPUPS9S9S9WQ5-WQWQWQVU5-W@VU5-X#VUVUW@5-WQWQWQWQWQVVWQVVWQVVW+WEW+WEW+WEW+5*W+5*W+5+5+WE5,WEWEWE5,W+5,W+W+W+W+W+W+WEX#W9X#W9W9W95*W95*W9X#X#W9W9W9W<W9W9W9W<W<W<W<5(W<5(W<W:W<W:W<5(W:W:5(W:WUWUW:5(5(5)W<W<W<W<W)W<W<W<W<W)W)W)W<W)W<W<W)W<W<W<W)W)W<W)W)W)W)W)W<W<W<4ZW<W<4ZW)W<W)W)W)W)4Z4ZW<5#W<W)5#W)W)5#W<5$W<WUWU5$5%WUWU5%5&WUWU5&5'WUWU5'WUWUWU5'WX5'WUWXWUT>T>T>5'5'5(UIUIUHTHUHTHUHTHUHTH5&THTATAV<V<V5V5T+T+T+5%T+T+5%UCUCU?U?U?5$V1V1V1SASZ5$SZSZSZS=S=WQWQWQVMX-X-4ZX-X*4ZVX5#X*5#5$VXVX5$VX5%X*X*5%X*VX5%VXVXWU5%WUWU5%5&5'5(5(W1W1W1W1W1WUWUW1W1WUWUUIUIUIU*T:T:TITITD5$TD5%S4S45%S4S=S4S4S4S45$S4S4T#T#S.S.T#T#S.S.S-S-S-S.S@4YS@S@4YSX4ZSXS@4ZS@S@4Z5#S@S@S?S?S?SUTDTI4ZTIS.SMS.SMS.SMS.SMS.SMS.S.4WSMS.4XSMSM4XSM4XT$SMT$SM4XSMSM4XT$T$T$T$4XT$4YT$4YT$4Z4Z5#SJSJS3S35#5$SO5$SOSGSGSG5$SGSO5$SOSOSG5$SGSWSGSGSGSW5#SWSWSWW>W>5#5$W>W>5$5%5%WVWVWVWVWV5%5&W$5&W?W?5&U#5'U#SJS75'S7SNSNSJSJSJSJSNSJSJSJSJSNS75$S75%5%5&SJSJS7SJSJSJSOSG5%5&5&SGSOSGSGSGSISGSOSO5%SISO5%SOSISOSI5%SI5%SISOSOSISISIS8SO5$SOS8SGSGSG5$SIS>SIS>5#5$S8S8S85$S8S85$S>S>S>SWSWS>5$SWSW5$SWS>S>5$SWWLWCWCWCV$5#V$TPT=V(V(V(V(V(4ZV(T=V(T=4ZV(U@U@U@V(4YT=T=4YT=T=T=4YU@T=T=U#V(V(V(V(V(U@U@V(V(U@U@4VSOSPSPSOSPSPSPSP4USPSPS>S>SP4U4US6SPSPS6S64US64US6SRS6S6S6SR4USR4USRSR4US64V4WU=V,V,V,4VT1T1T1U<4VTGTGTGTG4VTGTPTP4VTPTGTGTG4V4VSPSDSPS6S6S64VSDSDSD4V4VSESESET1T1T5T1T0T;T0T0T/4TT/T/4TT0T/T0T0T0T04TT0T;T04TT04TT0T04TT;4UT;4UTGT;TGT;T;T;4UV.V.4UV.4UV.T0T0T04UT0V.T0T04U4VT;T;4V4WT04WV.V.SCSCSCSESCSCSC4VSE4VSSSS4VSSSSSSSESE4VSS4VSSSSSSX;4VXDXD4VXDXDXDT3T3T5T3T54UT5T5T3T34UT5T3T3T54U4U4VT5T5T3T34VT5T0T0T7T0T0T04U4VT04VT0T.4V4WT.4XT0T0T.T.4WT.T.T.T0T04WV.4WUMUMUMUMV.UM4WV.V.4WV.T0T0T04W4WUMT0UMT04WT0T0T04WT04XT0T04XT0T0T0T.4XUMUM4XUMV.V.V.4XV.V.4XV.4XUMUMUMUMUMT.4XSESSSE4XXDXD4X4YXB4YXBXBXDXD4Y4ZXDXD4ZXBXB4ZXBXB4ZT.T5T54Z5#T4T4T/T/T4T4T/4ZT4T44ZT/T4T4T/4ZT4T4YUY7YU4ZY7Y7YUYUY7Y74YY7YU4YYUYU4YY7YUYUYUYUYUY7YU4XY7Y7X.X.X.4XX.X.4X4YX&4YX&X&4YX&X&X&4Y4ZX&X&Y4Y44Z5#5#5$5%Y@5%5&Y@Y@Y@Y@5&5'5'Y4Y4Y4Y@Y@5'5(Y,Y,5(Y,Y'Y'Y,Y,5'Y,5(Y,5(Y,5)Y,YHYH5)5*YHYH5*YHY3Y3Y,Y,Y35)Y,Y,5)Y,Y,Y,YUYUY3YUY3YUY35(Y,Y,Y,Z&Y,Z&Y,Z&5&Z&Z&Z&Y,Z&Y,5&Y,5&Y,Z&YLYLZ$Z$YLYLZ$5%YV5%YLYLYVYV5%YV5%YLYLYL5%5&5'YG5'5(YXYNYNX.X.X.YN5'YNX.YNYNYN5'YNYN5'5(YNYN5(YNYNYN5(5)5)X.5*X.X.X.YNYNX.X.5)X.YNYN5)X.5)5*YGYGYGYGYG5*YG5*YGX.YGYGYG5*5*X.X.X.YG5*X.X.YGYGX.YGYGYGX.5)X.X.WO5)X.X.X.X&5(5)X&X&5)X&X&X&WGWGW=5)5)WGW=W=W35)W3W3W=W=W=W3V=V=V=5(V=V=5(V=V=V=V=5(V=V=5(5)V=V=V=5)V=V=5)V=5)TLUT5*5*5+V?TL5+TLTLTL5+UG5,5-5-V9V;5.5.V;V;V;5.5/V;V;UGUG5/UG5/50TLTLTLUGTL50UGUG50TU50TLTLTL5051TUTUUKUKUK51UKUK51UKUPUKUPUKUKUK50UKY.Y.YI50YI50YIYIY.Y'Y.50Y'Y'Y.Y.Y.Y.5/505051YIYI51YIYIYIY.Y.5152Y.Y.52Y.5253YI54Y.Y.Y.545455YIYI55Y.56Y.56Y.YIYIY'Y'56Y'Y'Y'56575758Y.Y.Y'Y'5859Y'Y.595:Y'Y'Y.Y'Y'Y'Y'Y.Y.Y'Y.Y.57Y.Y.Y.Y.Y'Y.57Y.57Y.Y.Y'Y'57Y.Y'57Y.Y.57Y'5859Y'Y'Y,Y,Y'58Y'Y'Y,Y,Y'Y,Y'57Y'Y'Y'57Y,Y,5758Y,Y,Y'Y'Y,Y,Y,Y,57Y,Y'Y,Y'Y'Y,56Y'57Y'Y'Y'57Y'5758Y,Y'Y,Y,Y,Y,Y,57Y,57Y,Y,Y,Y'57Y'Y'5758Y,Y,58Y,Y,Y,58Y.Y.Y.Y'58Y.59Y'Y'Y'59Y'59Y'5:Y'5:Y'Y'Y,Y,5:Y,Y'Y'Y'5:Y,Y,5:Y,5:5;Y,Y,5;Y,5<Y,5<Y'5=Y'Y.5=5>5?5?Y'Y'Y'5?Y'5@5A5A5BY'5C5C5DY.5EY'Y'5EY'5E5FY'Y,Y,Y,Y.Y,Y.Y.YIYIY.Y.YI5DY.Y.5DY.Y.5DYIYIYIY.YIY.Y.YAY.5CYAYA5CYAY.Y.Y.5CYI5CYIYI5C5DYIYI5DYAYAYAYAYA5D5EYAYAYA5EYAYA5EYIYAYA5E5F5FY,YAY,YI5FYI5GY,Y,5GY,5GY,YIYI5G5H5IYI5I5JYIYIY,Y,5J5KZ)Z)YIYIYI5JZ)Z)Z)5JYIYI5J5K5LZ)5L5MYIYI5MZ)Z)5NZ)YI5N5O5O5PYIYIZ)Z)YIYIZ)Z)YIYIYIYIYMYMYIYMYI5MZ)Z)YMYMYMYM5LYMYIYI5L5MYIYMYIYI5LYMYMYMY,5LYIYIY,Y,5LY,YI5L5M5NYIYI5NY,5NY,Y,Y,5NY,Y,Y,Y,Z&5NZ&5NZ&5OZ&Y,Z&5OZ&5OZ&Y,Y,Y,5OY,5PY,Y,Y,Z&5OZ&5PZ&5PYKYKYKY,Y,Y,5PY,Y,YKYKY,Y,YKYKY,YKYKYKY,Y,5MY,YKY,YKYKY,5L5MZ&Y,5MY,5N5NZ&Z&Z&YIYIYI5NYI5N5OY,YI5OYI5P5P5Q5RY,YIYIYI5RYI5RYIYIYIY,5RY,5RY,YIY,5RY,YI5SY,Y,5SY,Y,Y,Y,5S5SZ)Z)Z)5S5TZ)Z)5T5UZ)Z)Z)5UZ)Z)Y,Y,Y,5UY,Y,5UY,5U5VZ)Z)Z)Y,Z)Z)5UZ)Z)Z)Y,Y,5UY,Y,Y,5UY,Z)Y,Z)Z)Y,Z)Z)Z)5S5TZ)Z)Y,Y,Z)Y,Y,Y,Z)5SY,Y,Z#Z#5RZ#5SZ#Z)Z#Z)5S5SZ#5TYZZ#Z#Z#YMZ)Z)Z)YMZ)Z)YMYMZ)Z)YMZ)Z)Z)Z)YMZ)Z)Z)5O5OZ)5P5QZ)YM5QYMZ)Z)Z)5Q5QYM5RYMYM5RYMYMZ)5RYMYMZ)Z)Z)5RZ)YM5RYMY,Y,Y,5R5RZ#Z#Z#Y,Y,Z#Z#5QZ#Z#Z#Y,Z#Y,5QY,5QY,Z#Y,Y,Y,5QY,Y,5QZ#Y,Y,Y,Z#Y?Z#Y?Y?YMYMYMY?5NY?5O5PY?Y?5PY?Z#Z#Y?Y?YMYMYM5OY?Y?Z'5O5OY?Y?Y?5O5PYMYMY?Y?5P5QYMYM5QYM5QY?5R5SYKYKZ#YKYKYKYKZ#YKYKZ#5QYKYK5QYKZ&Z&YKYKZ&YKYKYKZ&Z&YK5OZ&Z&5O5PZ&Z&5PZ&YK5PYKYK5PZ&YK5QYK5QYKYKZ&Z&5QZ&YKYKYKY-YKYKYK5P5PY-Y-Y-5PY-Y-Y-YKY-Y-Y-YK5OZ#Z#Z#Z#Z#5OZ#Z#5OY0Z#Y0Z#Z#Y0Y0Z#Z#Z#Z#5MZ#Z#Z#5MZ#Z#5MY0Y05MYKZ#YKZ#5MZ#5N5N5OZ#5PZ#5PZ#5QZ#5QZ#Y05QY-Y0Y0Y-Y-Y0Y0Y-Y-Y05PY05PY0Y0Y-Y-Y0Y0Y-Y-Y0Y0Y-Y-Y05NY-Y-5N5OY-Y-5O5PY-5PY0Y05PY-Y0Y05P5QY0Y0Z#5QY?Y?Z#5Q5R5SY0Y05SY05SY0Y?Y?Y?Y?Y?5SY0Y05SY0Z'Z'5S5TZ'Z'5TZ'5TZ'YP5UY0Y05UY0Y-Y-5U5VY05VY0Y0Y-Y0Y0Y05UY0Y0Y0Y-Y-Y-5UY-YYYYYYY-YY5TYYY-Y-Y-5TYYYY5T5U5U5VY0Y0YYYYY0YYY0Y/Y/Y/Y0Y/Y/Y/Y0Y0Y05SY05SY+Y+Y0Y05SY0Y0Y0Y05SY+Y/Y+Y+Y/Y/5R5SY05SY0Y/Y+Y+Y+Y/5RYEZ&5SY<5SY<Y<5SY<Y<Y<Y0Y/Y/Y/YYYYY/5RYYYY5RY/Y<Y<Y2Y2Y<Y<5QY<5QY2Y/Y2Y<Y<Y2Y2Y25PY2Y2Y2Y<Y2Y2Y<Y<Y2Y<5NY<5OY<Y<Y<Y25OY25OY25PY25PY2Y<Y2Y2Y<Y<5OY<5PY<Y<5PY<Y/5PY<Y/Y/5PY/Y/Y/Y<5PY/Y/YGYGY<5P5PYGY<YGYGYGY<Y<YGYGY<Y<Y<Y<Z(Z(Y<5MZ(Z(5MZ(Z(Z(5M5NZ(Z(Y<Y<Z(Z(YGYG5M5NYGYGZ%Z%YQZ%Z%Z%YGYGY<YGY<5K5L5MYGYG5MYGY<YGYGYGY<YG5LYGYGYGYG5LYQYQZ%Z%Z%Z%5KY)X.X.WJWJX.X.VRVRVTVTVQVQVTVTVQVQVT5GVQVQ5GVQVQVQVNX(VN5G5G5HX(X(5HW3X'X'W35H5I5JW%W%WUWUW%W%WU5IW%W%5IW%WUW%WUWUW%W%WUWUWU5GWUWU5G5HWUWUU>U>U>5H5H5IU>U>TUTU5I5JTUTU5J5KTL5KTL5LTUTU5L5MTUTU5M5NTUTU5N5OTU5OTU5PTUTU5PV;TUV;V;V;TUTUTU5OTUTU5O5PTUTU5P5QTU5QTU5RTUTU5RUPTLU55RU5TLU5U5U5TLU4TLU4TL5PTLTLU0UP5PUP5PUPU0UPU9UPU95P5PUPU9U95PUP5QUPTUTUTU5QTU5Q5RV;5RV;5SV;5SV;V;V;5SUPV;V;5SUPV;5TV;UPUPUPV;V;V;5SV;UP5SUPUP5SUPUP5S5TY>Y>YB5T5UY>Y>Y>Y>5U5UYBYBYBYBYBYB5UYB5UYBYB5UYIYBYBY>YB5UYBY(5UY(Y(YIYIY(Y(YI5T5U5VYIYI5VYIYB5VYBYBYIYI5V5WYIYIYBYBYIYI5V5WYIYI5WYIYIYMYIYMYMYM5VYMYIYI5V5WYIYM5WYM5WYMYIYMYMYMYM5WYM5WYMYMYMYM5W5X5X5YYMYM5Y5ZZ'6#6#YPZ'6$6$YPZ'Z'6$YJZ'6%YPYPYP6%YPYPYPY+YPY+YPY+YW6#YW6$6$YSYSYSY+Y+YSYSY/Y/6#Y/Y+6#Y+Y+6#6$Y+Y+YTYT6$Y/YTY/Y/Y/YTY/YTYTY/Y/5Z6#Y/Y/6#6$6$YTYTYT6$YTYTYTY/Y/Y/6$Y/Y/YT6$6$YTYTYT6$Y96%Y9Y*6%Y*6&Y*Y*Y*Y9Y*Y9Y*Y9YGWZYGWZX/X/Y9Y9X/X/Y9Y9X/X/Y9X/Y9Y95X5YX#X#5YX#VWVW5YVWVWVWX#X#5XVWX#X#X#5XX#X#VWVWX#X#VWVW5W5XX/X/5XVWVWVW5X5YWSWSVSVSX#VSX#X#5WWSVSVSVSVSVSWS5VWS5WWSVSWSVSVSWSWS5VW,5VWSVS5WWSWS5WWSVS5WVSVS5WWSVSVSWP5WWPWPVNVNWP5WVNVNVN5WWY5WWYWY5W5X5YWY5Y5ZWYWYVNWYWYWY5Y5ZWYWYW#W#W#5ZW#W#5Z6#6#WYWYWY6#W#WYW#VNVN6#6$W#6$W#W#VNVNW#W#6#6$WYWYVNVNWYWYWYWYWY6#WYWY6#W,W,6#W,W,WYWYW,W,WYWYW,W,WYWYW,W,WY5XWY5Y5YW,W,W,WYWYWY5YWYWY5YWYWYWYW,5YWY5Y5Z6#6#W,6$W,WYWYWY6$WYWYW,W,W#W#WY6#W#W#6#WYW,W,W,6#W,6#W,WY6#6$WYWYW,WYW,W,WYWY6#6$WYWY6$WY6$WYWYWYWYWYWY6$WYWYWY6$W,W,W,W#W,W,W#W#5Z6#W#W#W,6#W,W,6#6$6%W#W#W,W#6%W,W,6%6&WYWY6&W,6&W#W#W#6&W#6'W#6'W#WYW#WYWYW#6'W#W#6'W#W#6'W#W#6'W#W#W#WS6'WSWS6'W,WSWSW,6'W7W7W#6'W#WY6'W#WYW#W#W#6'6(WY6(WYWY6(6)WYWYWYWY6)WYWYWYWYW#WYWY6(6)W#W#6)6*WY6*WYWYW#W#6*W#W#6*WYWY6*W#WYWYW#W#6*6+W#W#WYWYWYWYWYW#WYWYW#WYWYWYW#6(WYWYWY6(WYWY6(6)WY6)6*6+6+W#W#W#6+6,W#W#6,W#W#W#6,WYW#6-6-WY6.W#W#6.W#W#WYWYW#W#6-W#W#W#6-6.W#W#W#6.W#W#6.6/W#W#VNVN6/60VNW#60W#WU60WUWM60WUWMWMWU6061WM61WMWMWM61WM62WMWUWMWUWMWU61WMWM61WMWT6262WT63WTWMWMWM63WM63WTWT63WTWTWTWM63646565WTWTWTWUX+WUX+WUWUWU6464WMWMWMWM64WMWMWMWM64WMWMWM64WTWT64WTWT64UY65UYU>65U>6666UYUYUYU>66V:V:6667V:V:6768V:V:U>68V:V:6869V:V:696:V:V:U>U>6:6;U>UY6;UY6;UY6<6=TTTTUYUYTTTT6<TTUY6<TTTT6<TTTTTTUYUYU/6<UYUY6<6=UYUYU/6=UYUY6=U/TTTT6=6>TTTT6>TT6>6?UUUU6?TTUU6@UU6@UUUUTTTLTTTLTLUPTLUPTLUPTLUPUPUPUP6=TLTLTL6=TLUPTLUPY>6<Y>6=YBYBY5Y5S:S:6<6=S:S:S:6=S:6=S:S:S0S06=S0S:S0S:S:S:S0S:S0W-W-6;6<W-W-6<W-6<W-WFWF6<6=W(W(Y9Y9Y96=Y9Y96=Y96=W-WF6>W(W(VZVZ6=W(VZVZ6=W(VZVZW(W(VZVZVZW(VZ6<W(W(6<W(VZ6<6=W(VZW(W(W(VZW66<W6W6W6W/W/W6W6W/W66:W6W6W6VZVZVZW6VZW(W6W(6869W66:W(W(6:6;VO6;VOVOW(W(VOVOW(W(VOW(69W6W.W.69W6W6W669W6W.W6696:W/W/W6VO6:VO6:VOVOVOY9Y9W(6:W(W(W(6:W(6:VUVUY9Y96:W(Y9Y96:VUVU6:VUVU6:Y9VUVUX#X#VUX#VUX#VUX#VU68VUX#68X#X#X#VUVUVU68VU68VUVU68X#X#X#68X#VUX#VU68VU69X#X#69X#X#X#696:VU6:VUVUX#X#6:X#6:6;VUVUVUVUW@6;6;X#VU6<X#X#6<X#VSVSX#X#VSVSX#X#VS6:X#6;VSVS6;VSX#6;X#X#6;VSVSVS6;6<W76=WSWS6=W7W,W,W76=6=6>W76?W,W,6?W,6?6@W7W76@W76AW76AW96B6CW76CW7W7W7W7W76CW7W9W9W9W76BW7W76B6CW76DW7W7W7W96CW7W9W96CW9W9W9W7W7W76CW9W96CW9W9W96CW9W7W9W7W9W9W<W9W9W96AW9W9W9W96A6B6BW<W9W<W96BW9W9W9W96B6C6CW<W<W<W9W9W96CW9W96CW<W96CW9W<UUTLUUUUTLTL6BTLTMUL6BULULUL6BULTLTL6BTL6BTLUEUETL6BUE6CUE6CUEUE6CTL6DTLUIULUIUITLTLUE6C6CTLUEUETLTLUEUETLTL6B6CUE6CUEUE6CTLUEUE6CTL6DUPS9WQS9WQVU6CVUVU6CX#VUVUW@WQWQWQW+WEW+W+W+W+W+6AW+6AW+W+W+WE6AWE6A6BW+W+6B6CW+W+WE6CW+W+W9W9X#6CX#6CX#X#W<W<W<6CW<6CW<W:W:W:W<W<W:W:6BW:W:6BW:W:W:W:W<W:W:W:W:W<W)W)W<W<W)W)W<W<W)W)W)6>W)6>W)6?W)W<6?W<W)6?W)W)6?W<W<W<W)W<W)W<WUWUWUX-6=X-X-X-WUWUWU6=WUWU6=6>WUWU6>W1WUWUW1W1WUWUW1WUWU6<6=WXWUWUWXWXT>T>T>6<UI6<UIUI6<UIUIUI6<6=TATAT+6=UC6>UCUC6>UCU?UCU?V1SASZ6=SZX-6=6>VXX*X*6>6?VX6?VXX*X*X*6?VX6?6@6AVXX*X*VX6AVX6AVXVX6AX*6BX*VXVXVX6BWUWUWU6BWU6BWU6CWUWUWAWUWU6BWUWU6BWUWUWU6B6CW1W1TD6CTD6DTDTITDTIS4S4S=S=S46BS4S4SXSXS@6BSXSX6BSXS@SXS@SX6ASXS@S@S@6AS@S@6ASX6BSXTDTDTD6BS.SMS.6B6B6CS.S.6CSM6DSM6DT$SMSMSMSMSM6DSMSM6DT$T$SKT$6D6DSK6ESK6ESK6FSKSKSK6FSKS3S3S36FS3S36FSJS3S36F6G6GSO6HSO6HSGSGSGSGSGSO6H6HSG6I6JSGSGSG6JSGSWSWSWW>W>W>6IW>6I6J6K6KW>6L6MW>W>6MWVW>WV6MWVWVWVWVW4WVW4W4W46KW$6LW$U#U#T-U#T-6KT-T-SJ6KSJ6LS7S7S76LS7SJSJSJS7S76KSJS7S7SJSJSOSOSO6J6JSGSGSGSO6JSOSOSOSISISISO6ISOSISOSISO6ISO6ISOSI6IS86JS86JSISISIS8SIS8S8SI6ISIS8S86IS8S>6I6JS>S>S>SWS>6JSWSW6JSWS>6JS>S>6JTP6KTPV(V(V(6KT=V(T=6KV(V(V(6K6K6LT=T=6LU@T=T=6LSO6M6NSP6NSPSP6N6OSP6PSP6PSPSPS6S66PS6SRS6S6S6S6S6S66OS66O6PSRS6S6S66P6PSRSRSRSRS6SRSR6O6PT1T1U<6PTGTGT;TG6PTGTPTP6PV.TGV.TGV.SPSP6O6PS66PS6S6SRSR6PSRSE6PSESET/6PT/T/6PT06QT0T06QT06R6RT;6S6TT06TT0T0T;T;6T6UT06UT0T;6UTGT;6VT;6VT;T;V.V.6VV.6V6W6XT0T06X6YV.T0T0T06Y6YV.6ZV.T;6ZT0T06ZT;7#T;T07#V.V.SCSESCSESESESS6Z6ZSESSSSSESESE6Z6ZSSSSSSX;6ZXDXD6ZXDXDXDT3T36Z7#T57#T5T5T5T3T5T5T56ZT57#T3T3T37#7#T5T5T5T0T0T07#T0T07#T0T07#T.T.7#T0T.7$T0T07$T0T.T0T.7$T0T0T0T.T0T07#7$7$7%UMUMUM7%UMUM7%V.7&7'7'UM7(UMT07(T0UMT0UMT07(T0UM7(UM7(UMT0UMT0T07(T07(T.T.T.7(UM7)UMV.7)UMUMV.V.7)V.UM7)UMUMUMUMT.UMSE7(SE7)XDXDXB7)7)XD7*7+7+7,XBXBXDXDXB7,XDXD7,XDXDXD7,XDXB7,XBXB7,7-T5T5T/T/T4T4T/T/T4T4T/T/T4T4T/T/T4T4T/T/T4T47(YUYUYUY7Y77(Y7Y7Y7YU7(Y7Y77(Y7YUY7YUY7X.X.X.X&7&7'X&X&X.X.X&X&7&7'X&X&7'X&X&X&X.X.7'7(X.X.X.7(Y4Y4Y@7(7(Y@7)Y@Y4Y4Y47)Y47)Y@Y@7)Y@Y@Y@Y4Y47)Y@Y4Y4Y@Y@Y@Y@Y4Y4Y@Y@7'Y@7'7(Y4Y4Y47(Y4Y47(Y4Y4Y4Y'Y,Y'Y'Y'Y'Y'7'Y'7'Y'Y,Y'Y,Y'Y,Y'Y,Y,Y,YH7%YUYU7%YUYUYUYHYHYUYHY3Y37$Y,Y,7$Y,Y,Y3YUY3Y3Y,Y,7#Z&Y,7#7$Z&7$Z&Y,7%7%YLZ$Z$YVYVYLYLYLYV7$YVYL7$YLYLYV7$YVYV7$YG7%YGYV7%YVYG7%7&YXYXYNYN7&YNYN7&7'X.YN7'YNYG7'7(YGYG7(7)YGYG7)YNYNYNX.7)X.X.YNYNX.X.YNYNYN7(7(X.X.X.YNX.7(X.YNX.X.X.X.YGYGYGYGX.YGYGYG7%YG7&YG7&YGX.YGYGYGX.YG7%X.X.YGYGX.7%X.YGX.YGX.X.WOX.X.X.X.7#X.X.7#X&X.X&X&X&WGW=W=W=WGWG6Y6ZW=W=W3W=V=V=U>U>V=V=U>U>V=V=U>U>V=V=U>U>V=V=U>U>V=V=U>U>V=V=U>U>6RTLUT6S6STLTLTLV?V?V?6SV?V?6STLV?V?TLTLUGUGTL6RTL6RTLTLUGUGTLUGV;V9V;V9V96PV;V;V;V;6PV;V9V96P6QV9V9V9V;TL6P6QUG6QUGTLTLUGUGTLTLUGUGTL6PUGUGUG6P6P6QTLTLV;6QTUTUV;V;TUTUUKUK6P6QUKUK6QUKUKUKUPUKY.Y.6PY.YI6PYIYI6PY'Y.Y'Y.Y.Y.6PY.Y.6PYIY.Y.YIYIY.Y.6O6P6PYIYIYI6P6QYIYI6Q6RYIYIY.Y.6RY.YI6RYIYIY.Y.YIY.6QY.YIY.Y.Y.YIYIYI6PYIYI6P6QYIYIY.Y.6QY.YI6QYI6RYIY.YIY.Y.6QY.6RY'Y'Y.Y.Y'6QY.Y.Y'Y'Y'6QY'6QY.Y.Y.6Q6RY.6R6SY.Y.Y'Y'Y.Y.Y'Y.Y.Y.Y'Y'Y.Y.6PY'Y.Y'Y'Y'6PY'6PY.Y.Y.Y'Y'6PY.Y'Y'6PY'Y.6PY.6QY'Y'6QY'Y'Y'Y'6QY'Y,Y'Y'Y,Y'Y,6PY'Y'6P6QY'Y'6QY'Y,Y,Y'6QY,Y,Y'Y,Y'6PY'Y'Y'Y'Y'Y,Y'Y'Y,6OY'6OY,Y,Y,Y,6OY,6OY,6PY,Y'Y,Y'Y'Y'6OY,Y,6OY,Y,Y,Y,Y'Y,Y,Y.Y'Y.Y.Y'Y'6MY'Y.6M6NY'Y'Y'Y'Y,Y'Y,Y'6MY'Y'6MY,Y'Y,Y'6M6MY,6NY,Y'Y'Y'6N6NY,Y,Y,Y'Y'Y'6N6NY,Y,Y,Y,Y,6NY'6N6OY,Y,Y.Y.Y.Y'Y.Y'6NY'Y.6NY.6OY.Y.6O6P6P6QY'Y'6QY'Y'Y'Y'Y'6Q6R6RY,Y'6SY,Y,6SY,Y'6SY'6TY,Y,6TY,Y'6TY'6U6UY'Y.6VY'Y'6VY'6VY'6W6X6XY'Y.Y.Y'6XY'Y,6X6YY,Y,YI6YYIYIY.Y.6YY.Y.6YYIYIY.YAY.Y.YAYA6XYAY.Y.Y.6XY.Y.YIYI6W6XYIYI6X6YYI6Z6Z7#Y.7$7$7%YIYI7%7&YIYIYAYA7&7'YAYA7'YIYAYAYA7'YAY,Y,Y,YA7&YAY,Y,Y,7&Y,YI7&YIYIY,Y,7&Y,YI7&YI7'Y,7'Y,7(YI7(YIYIYI7(YIYIYI7(YIYI7(Y,YIYI7(Y,7)7*7*7+YIYIYIYI7+7,7,7-YIYIYIZ)YIYIZ)Z)7,Z)YI7,YIZ)Z)Z)Z)7,Z)YIYIYI7+Z)7,Z)Z)Z)Z)7,Z)7,YIYI7,YIYIYIZ)Z)YIYI7+YIYIYIYIYMYIYIYMYM7*YMYIYIYM7*YIYIYMYMYMYIYMYMY,Y,Y,7(7(Y,YIYIYI7(YIY,YIYIYI7(7(Y,Y,Y,YIYI7(YIYIY,YIY,7'Y,Y,Y,Y,Z&7'Z&7'Z&Y,Z&Y,7'Y,Y,Y,7'Y,7(Y,Z&Y,Y,7'Z&7(Z&7(Z&Z&Z&Z&Z&7(Z&7(Z&Y,Y,Y,YKYKYKY,Y,Y,7'Y,Y,YK7'Y,7'Y,Z&Y,Y,Y,7'Y,Y,Y,7'7'Z&7(7)7)Z&7*Z&YIYIYI7*YIYIYIY,YIYI7)Y,YI7)7*Y,7*Y,7+Y,YI7+YIY,7+Y,Y,Y,YIY,Y,Y,7*Y,7+Y,7+Y,YIYIYIYIYI7+YI7+YIY,7+Y,YI7,7,Y,YI7-Y,Y,7-7.Y,Y,Y,7.YI7.Z)Z)Z)7.Z)7/Y,Y,7/70Y,Y,Z)Z)7/Z)Z)Z)Y,7/Z)Z)Y,7/Z)Z)7/Y,Z)Z)Y,Y,Z)Z)7.7/Z)Z)Z)Z)Y,Y,Z)Z)7.Z)Y,Y,Z)Z)Y,Y,Z)7-Y,Y,7-Z)7-Z#Z)7.Z)7.Z)7/Z)Z)7/Z#Z#Z#7/Z#7/YZYZYZ7/YZ70YZ70YMZ)Z)Z)Z)70Z)YMZ)7071Z)Z)71Z)Z)YM71YMZ)Z)Z)YMZ)Z)70YM70YMYMYMYMZ)YM70Z)YM70YMZ)Z)YMYMZ)Z)7/70Y,7071Z#Y,71Z#Z#7172Z#Z#Y,72Y,7373Z#Z#Z#7374Y,Z#74Z#Z#Z#YMY?74Y?74Y?YMYMY?74YMYM7475YM76YM76YM77Y?Y?Z'77YM7778Y?78Y?YMYMY?Y?YM78YM78YMYM78Y?YM79YMYM797:7:Y?YM7;YMYMYM7;7;Y?Y?Y?YKYKZ#Z#YKYKZ#YKYKZ&YKYKZ&Z&78Z&Z&Z&7879Z&Z&797:7:7;YKYK7;YKYKYK7;Z&7<Z&7<Z&YK7=Z&Z&YK7=YKYKYK7=YK7=Y-Y-Y-7=Y-Y-YKYKZ#Z#Z#Z#Z#7<7<Y07=Y07=7>Y0Y0Z#Z#7>Z#Z#7>7?Y0YKYKZ#YKY-Y-7>Y-Z#Y-Z#Z#7=Y-Z#Z#Y-Y-7=Y-Z#7=Z#Y-Z#Y-Z#Z#Z#Z#Z#7<Z#7<Z#Y0Y-Y-Z#Y07;Y-Y0Y-Y-Y-Y07;Y07;Y0Y07;7<Y0Y07<7=Y0Y07=Y-Y0Y07=Y0Y0Y0Y-Y-7=Y-Y-Y-7=Y-Y-Y-Y-7=Y-7=Y0Y0Z#Z#7=Z#Y?Y?7=Y?7=7>Y?Y?Z#7>Y?Y?Y?Y07>Y07>Y0Y?Y?Y?Y?Z'7>7>Y07?7@Z'Z'Z'7@Z'Z'YP7@Z'Z'YPZ'Z'Z'Z'7?7?Z'YPZ'Y-Y-Y-7?Y-Y-Y-Y07>7?Y0Y0Y07?Y0Y07?7@Y0Y0Y-Y-Y-7@Y-7@YYYYY-7@Y-7AYYYY7A7BYYYY7BYYY-Y-Y0Y07A7BY0Y0Y0Y07B7CY07CY+Y+Y0Y07CY0Y0Y0Y07CY/Y/Y+Y+Y/Y/7BY/Y07BY0Y/YEYEZ&Z&Z&7AZ&YEYE7AY<Y<YEYEY<Y<YYYYYY7@YYYY7@7A7AY<Y2Y27AY2Y/Y2Y<Y<Y2Y2Y<Y<Y2Y<Y27?Y2Y<Y<Y<Y2Y<Y2Y<Y2Y<Y2Y<7=Y<7=Y<Y2Y<7=Y<Y/7>Y/7>Y/Y/7>7?Y<Y/Y<Y<Y/Y/7>Y/Y/Y/Y<Y<Y/Y/YGYG7=7>YGYGY<Y<Y<Y<7=Y<Y<Y<Y<Z(Y<Y<Z(Z(Y<Y<Z(Z(Y<7:Y<Y<7:YGY<Y<7:YG7;YGYGYGY<Y<YGYG7:7;YGYGY<YGY<YG7:YGYGYGYG7:Z%Y)Y)Y)VT79VQVQ797:VQVQVNX(VNX(VNVN797:7:X(X(X(X'W3X'W3W3W3W379W379X'X'79X'X'X'797:WUWUW%W%WUW%797:WUWU7:X,WUWUX,X,WU7:U>TTU>7:U>U>U>TTU>79TTTTTUTUTLTLTUTUTLTLTUTUU0U07677U0U0TLU077U07778TLTL78TUU0U0TUTUU0U07778U0U0TUTUU0U0TUTU7778TUTUV;V;TU77TU7878V;79V;797:V;V;TUTUTU7:TUTU7:7;TUTU7;7<TUTU7<7=TUTU7=7>7>V;7?V;7?V;V;V;TUTUUPUP7>U57?U5U4U4TLU4U0UPU0UPU0UPU0UPUPUPU97<U97<U9U9V;7<V;7=V;7=V;7>TUTUTU7>7>V;7?V;TU7?TU7@TUV;TUV;7?V;TUV;TUV;TUV;V;7>V;7?UPUP7?7@7@UP7AUPV;V;V;UP7@UPUPUPV;UPUPUPYB7?YBY>7?YBY>Y>YBYB7?Y>YB7?Y>Y>Y>YB7?YBY>7?Y>YBYBYBYBYIYB7>YBYBYIYIYBYIY>YBYBYBYIYIY(Y(YIYIYI7;YIYIYBYBYIYB7:YI7:YIYIYIYBYIYBYIYIYIYBYBYIYIYBYBYIYIYBYIYIYI7677YIYI77YIYMYMYI77YI77YI78YIYIYFYIYMYM77YM77YMYIYMYMYMYM77YM77YMYMYMYM77YO77YMYOYMYOYO777878YMYMYM78YPZ'Z'YPYP78YP78YPZ'YPYPYPZ'YPYPYPZ'77Z'YPZ'Z'Z'YJZ'7676YJZ'YJYP76YPY+YWYWYW76YSYSYWYSYW7576YS76Y/Y+7777Y/Y+Y+Y/Y/Y+Y+Y/Y/Y+Y/YT7576Y/76Y/YTYTY/Y/YTYTY/Y/Y/7575YTYTYTY/Y/757676YTYTYTY/Y/76Y/YTY/YTYT75YTYTYTY9Y975Y9Y*Y9Y*Y*Y*Y*Y*74Y*74Y*Y*Y9Y9Y9X#Y973X#X#73X#X#X#VWVWX#73VW7374X#74VWX#VWX#74X#X#7475X#X#X/VWX/X/VWVWVW74VWVW7475VSWSVS75VSVSVS75VS75VSVS75WSWSW,WSWS75WSWSWSVSWSWSWS74757576VSVSWSWSVSWSWPVNWPWP74VNWP75VNVN75WY75WYWYWYVNVN7576VN76WYWY76WYWYWYVNVN7677VN77WYWY7778WYWYVNWYWYWYW#77W#WYWY77WYWY7778WYWYW#WYWYWYW#WYWYWYVNVNW#W#VNVN75VNW#VNW#W#VNVNVN7474WY75WYWY75W,W,75WYW,W,WYWYW,W,WYWYWY74WY74WYWYWYWYW,W,WYWY7374WYWY74W,WYWYW,W,WYWYWY73WYWY7374WYWY747575WYW,W,WY75WY76WYWYW,W,W#W#WY75W#W#75WYW,W,7576W,W,W,7676WYWYWY76WYWYWYW,76W,W,76WYW,W,WYWYW,WYWYWY75WYWYWYWY75WYWYW#W#W,W,W#W#73W#W#W#7374W,W,7475W,W,75W,W,W,W,W,W#W#W#W#W#74W#W,74W,W,W,W,W#WYWY73WYW,W,W,W#WYWYW#W#71W#W#W#7172WYWYW#727374WYWYWYW#W#WYWYWY72WYWYWYWS72WS73W,W,73WSW,W,7374W#WYW#WYWY73WYW#W#W#W#73W#W#WYW#WY72WYWY72WYWYWYWYW#WYWYWYWY7172WYWY72W#72W#W#W#W#W#WYWYW#W#71W#W#W#717272W#WYWYW#W#W#72W#W#727373W#WY747475WYWYWYWYW#WYWYWYWY74WYWYWY74WY7475W#WYWYWY757576W#W#7677W#W#77W#W#W#WYWYWY77WY7778W#78W#W#W#WYWYW#WYWYWYW#W#WYWY767777W#W#W#W#77W#W#WY7778W#WY78WY7979W#7:W#VNVNW#W#VNVNW#W#VNVNW#78W#78W#W#78VNW#W#VNW#W#W#WUWUWU77WUWU77WUWUWUWU77WUWU77WM77WMWMWMWMWM77WMWUWMWMWMWU76WMWMWMWMWT76WT76WTWTWMWMWM767677WTWTWMWMWM77WM7778WT78WTWTWTWMWMWM78WM78WTWT78WTWTWT78WTWTWTWU78WMWMWUWM7879WM79WM7:WMWMWM7:WMWM7:7;WT7;WTWTU>UYU>UYU>7:U>7;U>U>U>7;U>7;U>U>U>UYUYUYU>U>7:7;U>U>7;V:U>U>V:V:U>U>V:V:U>79V:V:U>U>79V:U>U>V:V:U>U>V:V:U>77V:V:77U>V:V:U>77UYUY77U>UYUY7778UYUYV:UYV:78V:UY78U/UYUY7879UYUYUYTTUYUYTTTT77TTTTTTUY77U/U/7778U/U/78U/U/U/U/78U/U/7879U/U/TTTTUUUUTTTTUUUUTTTT77TTUU77UUUUUU77UUUU77TTUU78TTTT78TTUUTTUUUUUPUP77UPTLUP77UP77YBY>YBY>YBY>777778S:79797:S:S:S:7:7;S;S0S07;7<7<S0S:S:W-W-7<7=W-7=7>WFW-W-7>W-WFW-WFWFY9Y9W(7=7=W(W(W(Y9Y9W(7=Y9Y97=Y9W-W-WFW-W-W-WFWFW(W(7;7<W(W(7<7=VZ7=VZW(7=W(W(W(VZVZVZW(VZVZVZW(VZW6VZW6W6W6W6W/W679W6W6W(W(79W(79W(W6W(VO79VOVOW(W(79W(VOW(VOW(W6W6W.78W.W.78W6W.W.W.W6W6W6W/W/W6W/W/W/W6W6W675W6VOW6VO7475W(W(W(VUW(VUW(74W(VU74W(W(W(Y9Y9Y974VU74VUVUY9Y9VUY9X#73X#X#7374X#X#VUVU747575X#VUVU75X#76X#X#X#VUX#VU7576X#X#X#VUX#X#X#7576X#X#X#76X#X#VUVUX#X#VU7575X#VUX#VUX#VUVU7475VUVUVUVUW@W@X#X#74X#X#X#VUX#VU73VU74VSVSX#VSX#73X#X#VSVS73VSX#X#X#7373VSVSVSW773W7W773WSW7WSW773W7W77374W7W77475W77676W,W777W,W,77W,77W,W778W,W,78W,W778W7W778W,W7W,W7W7W,W7W,W7W,W,W7W9W7W9W775W7W7W9W975W975W9W7W7W775W9W97576W7W7W9W9W7W7W9W975W975W9W7W9W7W775W975W9W9W9W7W9W7W974W9W9W9W7W9W7W773W<W<W<W9W9W97373W<W<W<73W<W9W9W9W<W9W9W9W9W972W972W<W<W9W<W<W<W9W9W971W9W9W9W<W970W9W970TLUU71TM7172UL72UL737474TLUE75UE75UEUETLTL75TL75TLUE76UETLUE76TLTL76TL76TLTLTLTLTLUE767677UE78UE78UEUE78TL79TLUE79UEUE797:UEUETLUPTL7:TL7:UPUP7:X#VUVUX#X#7:7;W+W+W+7;W+WEW+W+7:WE7;WEWEWE7;7<WEWE7<7=WEWE7=W+WEW+W+W+WE7<WEW+W9W97<W9X#7<X#W9W<7<W<7=W<W:W<W:7<W:W<W<7<WUW:7=W)W<W)7=W<W<7=W<7=W<W<W<W<W<7=W<W)7=W)7>7>W<W<W<WU7>7?7@WUWUWU7@WUWUWU7@WU7@W1W17@W1W1W1WUWUWUWXWUWXWXWX7>UIUIUIULUL7>7?UL7?7@UITHTHTATATHTHTATHT+T+UCUCUCUCUC7=UCUC7=UCSA7=SASZX-X-X-7=7=VXVXVX7=X*VXVXX*X*7=X*7=X*X*X*X*X*7=X*X*X*X*7=X*X*7=7>X*VXX*VXX*X*VXX*VX7<VXVXX*X*7<X*VX7<VX7=VXX*VXX*WUW1WUW1WUWUWU7;WU7;WU7<WU7<WUWUWAWA7<WAWU7<W1W17<W1W1W17<TI7=TI7=TITDTI7=S4S4S4SX7=S@7>7>SXS@7?S@7?S@S@S@7?S@S@SXSX7?SXS@7?S@S@TD7?TD7@S.SMS.S.S.SMS.S.SMSM7>7?SMSM7?SMS.SMS.SMSM7>SMSMSMSMSM7>7>7?T$T$T$SK7?SKT$7?T$7@T$7@T$7AT$7A7BSKT$SKSKSK7ASKT$SKS3S37A7BS3S3SJSJS3S3S37A7AS3SO7BS3SOS3SO7ASOSOSOSO7A7BSG7BSGSOSOSOSGSOSGSO7ASOSO7ASOSOSOSGSGSWSWW>W>W>WVW>W>W>7?WV7?WVWV7?WVWVWVW>W>7?W>WV7?WVWVW>W>7?7@W>W>WVWVW>WVW>WVW$W$W$W?W$W?W?W?7<U#T-U#SJSJSJ7<SJ7<SJSJS7S77<7=S77=7>SJSOSOSO7>SGSG7>SGSO7>SOSG7>SISISISISI7>SISISISOSISOS8SOS8SOS8SOS8SG7;SG7<SISISIS8S8S8S8S>SISIS>S>SISIS>S>S>78S>S>78SWS>79S>S>S>SWV$TPV$78V$TPV$TPV(V(V(7777U@T=78V(V(T=T=V(V(77T=V(7778T=U@U@78U@SPSOSP78SP78SPSP78SOSPSPSP78SPSPS>S>SPSPS>S>77S>SP77SPSPSPS6SPSPS6S6SRS6S6S6S6SRSRSR74SR7475SRSRS6S67576S676SRSRU<U<U<76U<U<76U<U<TGTGTGT;TGT;TG747576V.SD76SDSDSPSP76SPS6S6S676SRSR76SRSESDSESET/75T/7676T077T077T0T/T0T0T0T077T077T0T0T0T;T077T077T0T0T;T;77T;T0T;T0T07677T0T0T;T;77T;T077T0T;T;77T;78T;TGT;T;T;T;T;7777V.78V.78V.797:V.V.7:V.T0T0T;T0T0T079V.79V.V.V.T0T079V.T0T0T0V.78V.V.V.T;T;7879T;T;79T;T079T0T0T0T079V.SESESSSSSESESESSSESE7778SE78SESSX;X;7879X;X;797:T57:T5T5T3T37:7;7;7<T5T5T5T3T5T3T5T3T5T5T3T37:T3T57:T5T5T0T0T7T7T0T0T7T7T0T.T.T.T.T0T.T.7677T.T.T0T077T0T.77T.T.UMUMT0UMV.V.UMV.T075T0UMUMV.UMUMUMV.UM74V.V.74V.UM74UMUMV.V.UMV.T0UMT0UM72UM73UM7374UMUM74UMT075T0T0T0UMT0UMT0T073T.T.T.T0T073T073UMT0UMT0UM73UMV.V.UM7373V.UM747475UMUMSSSSSE75SESSSSSS74XBXBXBXDXD74XD7475XBXB75XD76XD76XDXBXBXDXBXBXBXDXDXB75XDXD7576XDXD76XD7677XBXB7778T5T5T.T.T5T.YUY7YUYUYUY7YUYUY7Y7YUYUY7Y7YUY7X.X.X&X&X.X.X&X&X&X.X&X&X.X.X&X&X.X&X&X&X.X.X&X&X.X.X&X&X.X.X.X&Y4Y4Y@Y@Y4Y@Y4Y@Y4Y@Y@Y@Y4Y4Y@Y@Y4Y4Y@Y@Y4Y@Y@Y@Y4Y@Y@Y@Y4Y@Y4Y4Y@Y@Y4Y4Y@Y@Y4Y4Y4Y@Y4Y4Y@Y@Y4Y4Y'Y,Y'Y,Y'Y,Y'Y,YHYHYUYUYHYHYUYUY3Y3Y,Y,Y,Y3Y,Y,Y,Y,Y,Z&Z&Z&Y,Z&Y,Y,Y,Z&Z&Z&Y,Z&Z&Z&Y,Z&YLYLZ$Z$YLYVYLYVYVYVYLYLYVYGYVYVYGYGYVYGYVYVYVYGYVYVYVYGYNYNYXYXYNYNYXYNYXYXYXYNYNYNX.X.YNYNYNX.YNYGYNYNYGYNYGYGYNYNYGYGYGYNYGYGYNYNYGYGYNYNYNYGYNYNX.X.YNX.X.X.YNYNX.X.YNX.YNX.YGYGYGX.YGX.YGX.YGYGYGX.YGYGX.X.X.YGX.YGX.X.X.X&X.X&X&X&WGWGW=W=WGWGW=W=UTTLUTUTUTTLUTUTUTTLUTTLV?V?V?TLV?V?TLTLUGUGTLUGTLUGTLTLV9V;V9V;V9V9V9V;V9V9V;V;V9V9V;V;TLUGUGUGTLUGUGUGUGUGTLUGUGUGTLUGUGUGUGTUUGUGTLTLUGTUTLTLV;V;TUV;UKUKUKUPUKUKUPUPUKUKUPUPY.Y.YIY.Y.Y.YIY.Y.Y'Y.Y.Y.Y.YIYIY.YIYIYIY.Y.YIYIY.Y.YIYIY.YIYIYIY.Y.YIY.Y.Y.Y.YIY.Y.YIYIY.Y.YIY.Y.Y.YIY.Y.Y.YIY.YIYIYIY.Y.Y.YIYIY.Y.YIYIY.Y.YIY.Y.Y.YIYIY.Y.YIY.YIY.YIY.Y'Y'Y.Y'Y.Y'Y.Y'Y'Y'Y.Y.Y'Y'Y.Y.Y'Y.Y.Y.Y'Y'Y.Y.Y'Y.Y.Y.Y'Y'Y.Y.Y'Y'Y.Y.Y'Y'Y.Y'Y.Y'Y.Y'Y.Y'Y.Y.Y'Y'Y.Y.Y.Y'Y.Y.Y.Y'Y.Y'Y.Y'Y.Y.Y'Y'Y.Y'Y'Y'Y,Y,Y,Y'Y,Y,Y'Y'Y,Y,Y'Y'Y,Y,Y'Y'Y,Y,Y,Y,Y'Y'Y'Y,Y'Y,Y'Y'Y,Y,Y'Y'Y'Y,Y,Y,Y'Y'Y'Y,Y'Y'Y'Y,Y,Y,Y'Y'Y,Y,Y'Y'Y,Y,Y'Y'Y.Y.Y.Y'Y'Y'Y.Y'Y.Y.Y'Y,Y'Y'Y'Y'Y'Y,Y'Y,Y'Y'Y,Y,Y'Y,Y'Y,Y'Y,Y'Y'Y,Y,Y'Y,Y'Y,Y'Y,Y,Y,Y'Y,Y,Y,Y,Y'Y'Y'Y'Y'Y,Y,Y'Y,Y,Y,Y.Y.Y.Y'Y.Y'Y.Y.Y.Y.Y.Y'Y.Y.Y.Y'Y.Y'Y'Y'Y.Y'Y.Y'Y.Y'Y'Y'Y'Y'Y.Y'Y'Y'Y'Y,Y'Y,Y,Y,Y'Y,Y'Y'Y'Y,Y'Y,Y,Y,Y,Y'Y'Y,Y,Y,Y'Y,Y'Y'Y,Y,Y'Y,Y'Y,Y'Y,Y'Y,Y'Y,Y.Y'Y.Y'Y'Y'Y.Y.Y'Y'Y.Y'Y.Y'Y.Y'Y'Y'Y.Y.Y'Y'Y.Y.Y'Y'Y'Y.Y'Y'Y'Y,Y'Y,Y,Y,Y'Y,Y,Y,Y.Y.YIYIYIY.YIYIY.Y.YIYIY.Y.Y.YAY.YAY.Y.Y.Y.Y.YIY.Y.YIYIY.Y.YIYAY.YAYAYAYIYAYIYAYAYAY.Y.YAYAY.YAY.YAY.YAYAYAYIYIYAYAYIYIYAYAYIYIYAYAYIYAYAYAYAYIYAYAYIYAYAYAYIYIYAY,YAY,YAY,YAY,Y,Y,YIYIYIY,YIYIYIY,YIY,YIY,YIY,Y,Y,YIYIY,YIY,Y,Y,Y,Y,YIY,YIYIYIY,YIYIYIY,Y,YIYIY,Y,YIYIY,Y,YIY,YIY,YIYIY,YIYIYIYIY,YIYIY,Y,YIY,YIYIYIZ)YIYIZ)Z)Z)Z)Z)YIZ)Z)Z)YIYIZ)Z)Z)YIZ)YIZ)Z)Z)Z)YIYIZ)YIZ)YIYIZ)Z)Z)Z)Z)YIZ)Z)Z)YIZ)YIYIYIZ)Z)YIYIYIYMYIYMYMYIYMYMY,Y,YIY,Y,Y,YIYIYIY,YIYIYIY,YIY,YIY,Y,Y,YIYIY,Y,Y,Y,YIY,Y,Z&Z&Z&Y,Z&Y,Z&Y,Z&Y,Z&Y,Z&Y,Z&Y,Y,Y,Z&Y,Y,Y,Z&Y,Z&Z&Z&Z&Z&Y,Z&Y,Z&Y,Z&Y,Z&Y,Y,Y,Z&Y,Z&YKY,YKYKY,Z&Z&Z&Y,Z&Z&Z&Y,Y,Y,Z&Y,Y,Y,Z&Z&Z&YKYKZ&Z&YKYKY,Y,Y,Z&Y,Z&Z&Z&YIYIYIY,YIY,Y,Y,YIY,Y,Y,YIY,YIY,YIY,YIY,YIY,YIY,YIYIYIY,YIY,Y,Y,YIY,YIY,YIY,YIY,YIY,YIY,YIYIYIY,YIY,Y,Y,YIY,YIY,Y,Y,YIY,YIY,YIY,Y,Y,Z)Y,Y,Y,Y,Z)Y,Y,Z)Z)Y,Y,Z)Y,YIYIZ)Z)Z)Z)Y,Y,Z)Y,Z)Z)Y,Y,Z)Z)Y,Z)Z)Z)Y,Z)Z)Z)Y,Y,Y,Z)Y,Y,Y,Z)Y,Y,Z)Y,Y,Y,Y,Z)Y,Y,Z)Z)Z)Z)Y1Y1Y,Y,Z)Z)Y,Y,Z)Z)Z)Z#Z)Z#Z#Z#Z)Z#Z)Z#Z)Z#Z)Z#Z)Z#Z)Z#Z#Z#YZZ#YZZ#Z)YZYZYZYZYZZ)YZZ)YZZ)Z)Z)Z)YMZ)YMZ)YMYMYMZ)YMYMZ)Z)YMYMZ)Z)YMYMZ)YMZ)YMZ)Z)Z)YMZ)YMYMYMYMZ)YMYMZ)Z)Z)YMZ)Z)YMYMZ)YMYMYMY,Y,Y,Z#Y,Y,Y,Z#Y,Y,Z#Z#Y,Y,Y,Z#Y,Y,Z#Z#Y,Z#Y,Y,Y,Z#Z#Z#Y,Z#Z#Z#Y,Y,Y,Z#Y,Y,Z#Z#Y,Z#Z#Z#YMY?Y?Y?YMY?YMYMY?Y?Y?YMY?Y?YMYMY?Y?YMY?YMY?YMY?YMYMYMY?YMY?YMYMZ'Y?Z'Z'YMY?Y?Y?YMY?Y?Y?Y?Y?YMYMYMY?YMYMYMY?YMYMY?Y?YMYMYMY?YMYMYMYMY?Y?YMYMY?YMY?Y?YMY?Y?Y?YMYMYMY?Y?Y?YMYMYMY?Z&Z&YKZ&Z&Z&YKYKZ&Z&YKYKZ&Z&YKYKZ&Z&YKZ&YKZ&YKYKZ&Z&YKYKZ&Z&YKYKYKYKYKZ&Z&Z&YKZ&YKZ&YKYKZ&Z&YKZ&Z&Z&YKYKYKYKY-YKYKYKYKY-Y-YKY-Y-Z#Z#Y0Y0Z#Z#Z#Y0Z#Y0Y0Y0Z#Z#Y0Y0Z#Z#Y0Y0Z#Z#Y0Y0Z#Y0Z#Y0Z#Y0Y0Y0Z#Y-Z#Y-Z#Y-Z#Z#Z#Y-Z#Z#Z#Y-Y-Y-Z#Z#Z#Y0Z#Z#Z#Y0Y0Y-Y0Y0Y0Y-Y0Y0Y0Y-Y0Y0Y-Y-Y0Y0Y-Y-Y0Y0Y-Y-Y0Y0Y-Y-Y0Y0Y-Y-Y-Y0Y-Y-Y0Y0Y-Y-Y0Y-Y-Y-Y-Y0Y-Y-Y0Y0Y-Y0Y0Y0Z#Z#Z#Y?Y?Y?Z#Z#Z#Z#Y?Y?Z#Z#Y?Y?Z#Y?Z#Y?Y?Y0Y0Y0Y0Y0Y?Y0Y?Z'Z'Z'Y0Z'Z'Z'Z'Y0Y0Y0Y0Y0Z'Y0Z'Z'Z'YPYPZ'YPYPYPYPYPZ'Z'Z'YPYPY-Y-Y0Y0Y-Y-Y-Y0Y-Y-Y0Y0Y0Y-Y0Y0Y-Y-Y0Y0Y-Y0Y0Y0Y-Y-Y-YYY-Y-YYYYY-YYY-YYY-YYY-Y-YYYYY0Y0YYY0Y0Y0Y0YYY0Y0Y-Y-Y0Y0Y-Y0Y0Y0Y0Y0Y0Y+Y0Y0Y+Y+Y0Y+Y+Y+Y0Y0Y+Y+Y0Y0Y0Y/Y+Y/Y+Y+Y0Y0Y0Y/YEYEZ&YEYEYEY<Y<YYYYY/Y/YYYYY/Y/YYY/Y/Y/Y<Y<Y2Y2Y2Y2Y/Y2Y2Y<Y2Y2Y2Y<Y<Y<Y2Y<Y2Y<Y<Y<Y/Y/Y/Y<Y/Y<Y/Y<Y/Y/Y<Y<Y<Y/Y<Y<Y/Y/Y<Y/Y/Y/Y<YGY<Y<YGYGY<YGY<Y<Z(Z(YGYGY<Y<YGYGY<YGY<YGY<YGY<Y<Y<YGYGYGY<YGYGYGY<Y<YGYGY<YGYGYGZ%Z%VTVTVTVQVTVTVQVQVTVQVQVQVNVNX(X(VNX(X(X(VNVNVNX(W3W3W3X'W3W3X'X'W3W3X'X'W%W%WUWUW%W%WUW%WUX,WUWUX,X,WUWUX,X,WUWUWUX,WUX,U>TTU>TTU>TTTTTTTUTUU0U0TUTUU0U0TLU0TLU0TLU0TLTLU0U0TLTLTUTUU0U0TUTUU0U0TUTUU0U0TUTUTUV;TUTUV;V;TUTUTUV;TUV;V;V;TUV;TUV;TUV;TUV;TUTUTUV;TUTUV;V;TUTUTUUPTUTUUPUPTUTUUPUPTUTUUPUPTUTUUPUPTUTUUPUPTUTUUPUPTUTUUPUPTUTUUPUPTUV;TUV;TUV;TUV;TUTUTUV;TLTLTLU5TLU5U5U5UPUPU9U9UPUPU9U9V;UPV;UPV;UPV;UPV;UPV;V;V;V;V;UPTUV;V;V;TUV;TUV;TUTUTUV;TUTUTUV;TUV;V;V;TUTUTUV;V;UPV;UPUPUPV;V;UPUPV;V;UPUPV;UPV;UPV;UPV;UPV;UPV;V;UPUPYBYBYBY>YBYBY>Y>YBYBYBY>YBYBYBY>Y>YBYBYBY>YBYBYBYIYIYBYBYIYIYIYBYBYIYBYIYIYIYBYIYIYIYBYBYIYIYBYBYIYIYBYBYMYMYIYMYIYIYIYFYFYFYIYFYMYMYIYMYIYMYIYMYMYMYMYOYMYOYMYOYMYMYOYOYMYMYOYOYOYOYMYMYOYOYMYMYOYOYOYMYPYPZ'Z'YPYPZ'YPZ'YPZ'Z'YPYPZ'YPZ'YJZ'YJYJYJZ'YJYPY+Y+Y+YWYWYSYSYWYSYWYSYWYSYSYSY/Y/Y+Y/Y/Y/Y+Y/Y+Y/Y+Y+YTYTY/Y/YTYTYTY/Y/Y/YTYTY/YTYTYTY/Y/YTYTY/Y/Y/YTY/YTYTYTY/YTYTYTY/Y/Y/YTY/YTYTYTY9Y9Y*Y9Y*Y9Y*Y*Y*Y*Y*Y9Y9Y9X#X#Y9X#X#X#VWVWX#VWVWVWVWX#VWVWX#X#VWVWX#X#VWVWX#X#VWVWX#X#VWVWX#X#VWVWX#X#VWVWX#X#VWVWX#X#WSWSVSVSVSWSVSWSVSWSVSWSWSWSWSW,WSWSVSVSVSWSVSVSWSWSVSWSVSWSVSVSWSWSVSWSVNVNWPVNVNVNWPWPVNVNVNWYVNWYWYWYVNVNVNWYVNWYWYWYVNVNVNWYVNWYVNVNWYVNWYWYVNVNWYWYVNVNWYWYVNVNWYWYVNVNWYWYW#WYWYWYWYW#WYWYW#W#WYWYW#WYWYWYVNVNW#VNVNVNWYWYVNWYVNWYVNWYWYWYWYWYW,W,WYWYW,WYWYWYWYW,W,W,WYW,WYWYW,W,WYWYW,W,WYW,W,W,WYW,WYWYWYWYW,W,WYWYW,W,WYWYW,W,WYWYW,W,WYWYW,W,W,W,WYW,W,W,WYW,W#W#WYWYW#WYWYWYW,W,W,WYW,WYWYWYW,WYWYWYW,W,W,WYW,WYWYWYWYWYW,W,WYWYW,W,WYWYW,WYWYWYW#W#W,W,W#W#W,WYW,W,WYWYW,W,WYWYW,W,WYW,W,W,W,WYW,W,W#W#W#W,W#W,W,W,WYWYWYW,W#WYW#WYW#W#WYWYW#W#WYW#W#WYW#WYW#WYW#W#WYWYW#WYWYW#WYWYWSWSWSW,W,W,WSWSW,W,WSWSW,W,W7W7W,W,W7W7WYW#WYW#W#W#WYWYWYW#WYWYW#WYWYWYWYW#W#W#W#WYW#WYWYWYWYW#WYWYW#W#WYW#WYWYWYW#WYWYW#W#WYW#WYW#WYWYW#W#WYWYW#W#WYWYW#W#WYWYW#W#WYW#WYW#WYWYW#W#W#WYW#WYWYWYWYWYWYW#WYWYW#W#WYWYW#W#WYWYW#W#WYW#WYW#WYWYWYW#WYWYW#W#WYWYW#WYW#W#WYW#WYW#W#W#WYWYWYW#WYWYW#W#WYW#W#W#WYWYW#W#WYWYWYW#WYWYW#W#WYW#WYW#WYWYW#W#WYW#W#W#WYW#W#W#W#W#WYWYWYWYW#W#W#W#WYWYWYWYW#W#W#VNW#W#VNVNW#W#VNVNW#VNWUWUWMWMWMWMWMWUWUWUWUWMWUWUWUWMWUWUWUWMWUWMWUWUWUWUWMWMWMWMWTWTWMWMWTWTWMWTWMWTWMWMWMWTWMWTWTWTWMWMWTWMWMWMWTWTWMWTWTWTWMWMWTWTWMWTWTWTWMWMWMWTWMWMWTWTWMWTWTWTWUWUWMWMWUWMWMWMWMWUWMWMWMWTWMWMWMWTWMWTWMWMWTWMWMWMWMWTWMWMWTWTWMWTWTWTUYUYU>UYU>UYU>UYU>UYUYUYU>UYU>U>U>U>V:V:U>U>V:V:U>U>V:V:U>U>V:V:U>U>V:V:U>U>U>V:U>U>V:V:U>U>UYUYU>U>UYUYU>U>UYUYU>UYUYUYV:UYV:UYV:V:U/U/U/UYU/U/UYUYU/U/UYUYUYTTUYUYU/U/UYUYU/U/UYUYU/U/UYUYU/U/UYUYU/U/UYUYU/U/UYUYU/U/TTTTUUTTTTUUUUUUUUTTUUUUTTTTUUTTTTTTUUTTUUTTUUUUUPUPTLUPTLTLUPUPY>YBY>YBY>YBY>YBS:S;S:S;S:S:S;S;S;S;S:S:S:S:S;S:S:S:S;S:S:S:S;S:S:S;S:S:S:S0S:S:S0S0S:S0S0S0S:S0W-W-WFWFW-WFWFWFW-W-W-WFWFW-WFWFWFW-WFW-Y9Y9W(W(Y9Y9Y9W(W(Y9W(W(W(Y9W(W(W(W(VZVZW(W(VZW(W(W(W(VZW(W(VZW(VZVZW(VZVZW(VZW(W6W(W6W6W6W(W6W(W6W(W6W6VOW(VOW(W(W(VOW(W6W6W.W6W.W.W.W6W6W6W6VOY9Y9W(Y9Y9Y9W(W(W(W(W(VUY9Y9W(W(Y9VUY9VUY9Y9VUY9X#VUX#X#VUVUX#X#VUVUX#X#VUVUVUX#VUX#X#X#X#X#VUX#VUVUVUX#X#X#VUX#VUVUVUX#VUVUX#X#VUX#VUVUX#X#VUX#X#VUVUVUVUX#VUVUVUX#VUX#X#X#X#VUX#X#VUVUVUX#VUVUVUX#VUX#VUX#VUX#X#VSX#X#VSVSX#VSX#X#X#VSX#VSVSVSW7WSW7W7WSWSW7WSWSWSW7WSWSWSWSW7WSWSW7W7W7W,W7W7W,W,W7W,W7W,W7W7W,W,W7W,W7W,W7W7W,W,W7W,W7W,W7W7W7W,W7W7W,W,W7W,W7W,W7W7W,W,W7W,W7W9W7W7W7W9W7W9W7W9W7W7W7W9W9W9W9W9W7W7W9W9W7W9W9W9W7W9W7W9W7W9W7W7W7W9W7W7W7W9W7W9W9W9W9W9W9W<W9W9W<W<W9W9W9W<W9W<W9W<W9W<W<W<W9W9W9W<W9W9W9W<W9W<W9W<TLTLUUTLTLTLUUTLTMULTMULTMTMTMULULULTMULTMULTMTMULULTMULUETLUEUEUETLUETLTLTLUETLTLTLUETLUETLUEUEUETLTLTLTLTLUEUETLTLUETLUETLTLTLUETLUETLTLTLUEUETLTLUETLUETLUEUETLTLUETLTLTLUETLUETLUEUEUETLUEUETLTLUEUETLTLUETLTLUPTLUPTLUPUPUPX#X#VUVUX#X#VUVUX#X#VUX#W+W+W+WEW+W+W+WEW+WEWEWEW+WEW+W+WEWEW+WEWEWEW+W+WEWEW+W+WEW+WEW+W+W+WEW+X#W9X#X#X#W9W9W9W<W<W<W:W<W:W:W:W<W:W<W:WUWUW:W:W:WUW:W:W)W<W)W)W)W<W)W<W)W)W)W<W<W<W)W)W)W)W)W<W)W<W)W<W)W)W<W)WUX-X-X-WUWUX-X-WUX-X-X-WUWUW1WUWUW1W1W1WUWUWUW1WUW1W1W1T>UIUIUIUIULUIUIULULUIULULULUIUIULUIULUIUCUCU?U?UCUCU?U?SASZSASZX-X-X-VXX-VXX-VXX*X*VXVXVXX*VXX*VXX*VXX*X*X*X*VXX*X*X*VXX*X*VXVXX*VXVXVXVXX*VXVXVXX*VXVXX*X*VXX*VXX*VXX*WUWUWUWAWUWAWAWAWUWAWUWAWUWUWUWAWAWAWUWAWUWUWUW1WUW1W1W1TDTITITITITITDTITDTITDTDS4S=S4S4SXSXSXS@SXSXS@S@SXSXS@S@SXSXS@SXSXSXS@SXSXSXS@S@S@SXS@S@S@SXS@SXTDTITDTITDTITDTISMSMS.S.SMSMS.S.SMSMS.S.SMT$SMSMSMT$SMSMSMSMSMT$SMSMT$T$T$T$T$SKT$T$T$SKT$SKT$SKT$SKT$SKT$SKT$T$T$SKSKSKT$SKT$SKT$SKT$SKS3SJSJSJSJS3SJSJS3SOS3SOS3S3SOSOSOS3SOSOS3SOS3SOSOSGSGSGSOSOSOSGSOSGSOSOSOSGSOSOSGSGSOSOW>W>WVWVW>W>WVWVW>WVWVWVW>W>WVW>WVW>WVWVWVW>WVWVW>WVWVWVT-U#T-U#SJS7SJS7SJS7SJSJS7S7S7SJS7S7SJSJS7S7S7SJS7S7SJSJSOSGSOSGSOSGSGSGSOSGSOSGSOSOSOSISISISOSISGSGSGSISGSISGSIS>SWS>S>SWSWS>SWSWSWS>S>V$TPTPTPV(V(V(T=T=V(T=T=T=U@T=T=V(V(T=T=V(T=T=T=V(V(T=T=U@U@T=T=SOSOSPSOSPSOSPSPSOSOSOSPSOSPSPSPS>S>SPS>SPS>SPSPS6S6S6SRSRS6SRSRS6S6S6SRS6S6S6SRS6S6SRSRS6S6SRSRU<U<U<T1U<U<T1U<TPTPTPV.TPTPV.V.TPV.V.V.SPSPSDSPSDSPSDSPS6SRS6S6SDSRSDSRT/T/T0T0T/T0T/T/T/T/T0T0T0T0T/T0T/T0T/T0T0T0T;T;T0T;T0T0T;T;T0T;T0T;T0T0T0T;T0T;T0T;T0T0T;T;T0T;T;T;T0T;T;T;T0T;TGTGT;TGT;TGT;T;T;V.T;T;V.V.T;V.T;V.T;V.T;V.T;V.T;V.T;T0V.V.T0T0V.V.T0V.T0T0V.V.T0V.V.V.T0T0T0V.T0V.V.V.T;T;T0T0T;T;T0T0T;T;T0T;T;T;T0T;T0V.V.V.SESESESSSESSSSSSSESSSESSX;XDXDXDXDX;XDXDX;X;XDXDX;XDXDXDT3T3T5T3T5T3T5T5T3T3T5T3T3T3T5T3T3T3T5T5T3T3T5T5T3T3T5T5T.T0T.T.T0T0T.T0T.T0T.T.T.T0T.T.UMUMT0UMUMV.UMUMV.UMUMUMV.V.UMV.T0UMT0UMT0T0T0UMT0T0T0UMT0UMUMUMT0UMT0T0T0UMT0T0T0T0T.T.T.T0T.T.T0UMT0UMT0UMUMUMUMV.UMV.V.V.UMUMUMV.UMUMUMV.UMUMV.V.UMUMSESSSSSSXDXDXBXBXDXDXBXDXBXDXBXDXDXDXBXDXDXDXBXDXBXDXBXBXDXDXBXDXBXDXBXBXDXDXBXBXDXDXBXDXDXDXBXDXBXDXBXBXDXDXBXBT5T.T5T5T.T.T5T5",T=["Africa/Abidjan","Africa/Accra","Africa/Addis_Ababa","Africa/Algiers","Africa/Asmara","Africa/Bamako","Africa/Bangui","Africa/Banjul","Africa/Bissau","Africa/Blantyre","Africa/Brazzaville","Africa/Bujumbura","Africa/Cairo","Africa/Casablanca","Africa/Ceuta","Africa/Conakry","Africa/Dakar","Africa/Dar_es_Salaam","Africa/Djibouti","Africa/Douala","Africa/El_Aaiun","Africa/Freetown","Africa/Gaborone","Africa/Harare","Africa/Johannesburg","Africa/Juba","Africa/Kampala","Africa/Khartoum","Africa/Kigali","Africa/Kinshasa","Africa/Lagos","Africa/Libreville","Africa/Lome","Africa/Luanda","Africa/Lubumbashi","Africa/Lusaka","Africa/Malabo","Africa/Maputo","Africa/Maseru","Africa/Mbabane","Africa/Mogadishu","Africa/Monrovia","Africa/Nairobi","Africa/Ndjamena","Africa/Niamey","Africa/Nouakchott","Africa/Ouagadougou","Africa/Porto-Novo","Africa/Sao_Tome","Africa/Tripoli","Africa/Tunis","Africa/Windhoek","America/Adak","America/Anchorage","America/Anguilla","America/Antigua","America/Araguaina","America/Argentina/Buenos_Aires","America/Argentina/Catamarca","America/Argentina/Cordoba","America/Argentina/Jujuy","America/Argentina/La_Rioja","America/Argentina/Mendoza","America/Argentina/Rio_Gallegos","America/Argentina/Salta","America/Argentina/San_Juan","America/Argentina/San_Luis","America/Argentina/Tucuman","America/Argentina/Ushuaia","America/Aruba","America/Asuncion","America/Atikokan","America/Bahia","America/Bahia_Banderas","America/Barbados","America/Belem","America/Belize","America/Blanc-Sablon","America/Boa_Vista","America/Bogota","America/Boise","America/Cambridge_Bay","America/Campo_Grande","America/Cancun","America/Caracas","America/Cayenne","America/Cayman","America/Chicago","America/Chihuahua","America/Costa_Rica","America/Creston","America/Cuiaba","America/Curacao","America/Danmarkshavn","America/Dawson_Creek","America/Denver","America/Detroit","America/Dominica","America/Edmonton","America/Eirunepe","America/El_Salvador","America/Fort_Nelson","America/Fortaleza","America/Glace_Bay","America/Godthab","America/Goose_Bay","America/Grand_Turk","America/Grenada","America/Guadeloupe","America/Guatemala","America/Guayaquil","America/Guyana","America/Halifax","America/Havana","America/Hermosillo","America/Indiana/Indianapolis","America/Indiana/Knox","America/Indiana/Marengo","America/Indiana/Petersburg","America/Indiana/Tell_City","America/Indiana/Vincennes","America/Iqaluit","America/Jamaica","America/Juneau","America/Kentucky/Louisville","America/Kentucky/Monticello","America/Kralendijk","America/La_Paz","America/Lima","America/Los_Angeles","America/Lower_Princes","America/Maceio","America/Managua","America/Manaus","America/Marigot","America/Martinique","America/Matamoros","America/Mazatlan","America/Menominee","America/Merida","America/Mexico_City","America/Miquelon","America/Moncton","America/Monterrey","America/Montevideo","America/Montserrat","America/Nassau","America/New_York","America/Nome","America/Noronha","America/North_Dakota/Beulah","America/North_Dakota/New_Salem","America/Ojinaga","America/Panama","America/Pangnirtung","America/Paramaribo","America/Phoenix","America/Port-au-Prince","America/Port_of_Spain","America/Porto_Velho","America/Puerto_Rico","America/Punta_Arenas","America/Rankin_Inlet","America/Recife","America/Regina","America/Rio_Branco","America/Santarem","America/Santiago","America/Santo_Domingo","America/Sao_Paulo","America/Scoresbysund","America/Sitka","America/St_Barthelemy","America/St_Johns","America/St_Kitts","America/St_Lucia","America/St_Thomas","America/St_Vincent","America/Tegucigalpa","America/Thule","America/Thunder_Bay","America/Tijuana","America/Toronto","America/Tortola","America/Vancouver","America/Whitehorse","America/Winnipeg","America/Yakutat","America/Yellowknife","Antarctica/Casey","Antarctica/Davis","Antarctica/DumontDUrville","Antarctica/Macquarie","Antarctica/Mawson","Antarctica/McMurdo","Antarctica/Rothera","Antarctica/Syowa","Antarctica/Troll","Antarctica/Vostok","Arctic/Longyearbyen","Asia/Aden","Asia/Almaty","Asia/Amman","Asia/Anadyr","Asia/Aqtau","Asia/Aqtobe","Asia/Ashgabat","Asia/Atyrau","Asia/Baghdad","Asia/Bahrain","Asia/Baku","Asia/Bangkok","Asia/Barnaul","Asia/Beirut","Asia/Bishkek","Asia/Brunei","Asia/Chita","Asia/Choibalsan","Asia/Colombo","Asia/Damascus","Asia/Dhaka","Asia/Dili","Asia/Dubai","Asia/Dushanbe","Asia/Famagusta","Asia/Gaza","Asia/Hebron","Asia/Ho_Chi_Minh","Asia/Hong_Kong","Asia/Hovd","Asia/Irkutsk","Asia/Jakarta","Asia/Jayapura","Asia/Jerusalem","Asia/Kabul","Asia/Kamchatka","Asia/Karachi","Asia/Kathmandu","Asia/Khandyga","Asia/Kolkata","Asia/Krasnoyarsk","Asia/Kuala_Lumpur","Asia/Kuching","Asia/Kuwait","Asia/Macau","Asia/Magadan","Asia/Makassar","Asia/Manila","Asia/Muscat","Asia/Nicosia","Asia/Novokuznetsk","Asia/Novosibirsk","Asia/Omsk","Asia/Oral","Asia/Phnom_Penh","Asia/Pontianak","Asia/Pyongyang","Asia/Qatar","Asia/Qostanay","Asia/Qyzylorda","Asia/Riyadh","Asia/Sakhalin","Asia/Samarkand","Asia/Seoul","Asia/Shanghai","Asia/Singapore","Asia/Srednekolymsk","Asia/Taipei","Asia/Tashkent","Asia/Tbilisi","Asia/Tehran","Asia/Thimphu","Asia/Tokyo","Asia/Tomsk","Asia/Ulaanbaatar","Asia/Urumqi","Asia/Ust-Nera","Asia/Vientiane","Asia/Vladivostok","Asia/Yakutsk","Asia/Yangon","Asia/Yekaterinburg","Asia/Yerevan","Atlantic/Azores","Atlantic/Bermuda","Atlantic/Canary","Atlantic/Cape_Verde","Atlantic/Faroe","Atlantic/Madeira","Atlantic/Reykjavik","Atlantic/South_Georgia","Atlantic/St_Helena","Atlantic/Stanley","Australia/Adelaide","Australia/Brisbane","Australia/Broken_Hill","Australia/Currie","Australia/Darwin","Australia/Eucla","Australia/Hobart","Australia/Lord_Howe","Australia/Melbourne","Australia/Perth","Australia/Sydney","Etc/GMT","Etc/GMT+1","Etc/GMT+10","Etc/GMT+11","Etc/GMT+12","Etc/GMT+2","Etc/GMT+3","Etc/GMT+4","Etc/GMT+5","Etc/GMT+6","Etc/GMT+7","Etc/GMT+8","Etc/GMT+9","Etc/GMT-1","Etc/GMT-10","Etc/GMT-11","Etc/GMT-12","Etc/GMT-2","Etc/GMT-3","Etc/GMT-4","Etc/GMT-5","Etc/GMT-6","Etc/GMT-7","Etc/GMT-8","Etc/GMT-9","Etc/UTC","Europe/Amsterdam","Europe/Andorra","Europe/Astrakhan","Europe/Athens","Europe/Belgrade","Europe/Berlin","Europe/Bratislava","Europe/Brussels","Europe/Bucharest","Europe/Budapest","Europe/Busingen","Europe/Chisinau","Europe/Copenhagen","Europe/Dublin","Europe/Gibraltar","Europe/Guernsey","Europe/Helsinki","Europe/Isle_of_Man","Europe/Istanbul","Europe/Jersey","Europe/Kaliningrad","Europe/Kiev","Europe/Kirov","Europe/Lisbon","Europe/Ljubljana","Europe/London","Europe/Luxembourg","Europe/Madrid","Europe/Malta","Europe/Mariehamn","Europe/Minsk","Europe/Monaco","Europe/Moscow","Europe/Oslo","Europe/Paris","Europe/Podgorica","Europe/Prague","Europe/Riga","Europe/Rome","Europe/Samara","Europe/San_Marino","Europe/Sarajevo","Europe/Saratov","Europe/Simferopol","Europe/Skopje","Europe/Sofia","Europe/Stockholm","Europe/Tallinn","Europe/Tirane","Europe/Ulyanovsk","Europe/Uzhgorod","Europe/Vaduz","Europe/Vienna","Europe/Vilnius","Europe/Volgograd","Europe/Warsaw","Europe/Zagreb","Europe/Zaporozhye","Europe/Zurich","Indian/Antananarivo","Indian/Chagos","Indian/Christmas","Indian/Cocos","Indian/Comoro","Indian/Kerguelen","Indian/Mahe","Indian/Maldives","Indian/Mauritius","Indian/Mayotte","Indian/Reunion","Pacific/Apia","Pacific/Auckland","Pacific/Bougainville","Pacific/Chatham","Pacific/Chuuk","Pacific/Easter","Pacific/Efate","Pacific/Enderbury","Pacific/Fakaofo","Pacific/Fiji","Pacific/Funafuti","Pacific/Galapagos","Pacific/Gambier","Pacific/Guadalcanal","Pacific/Guam","Pacific/Honolulu","Pacific/Kiritimati","Pacific/Kosrae","Pacific/Kwajalein","Pacific/Majuro","Pacific/Marquesas","Pacific/Midway","Pacific/Nauru","Pacific/Niue","Pacific/Norfolk","Pacific/Noumea","Pacific/Pago_Pago","Pacific/Palau","Pacific/Pitcairn","Pacific/Pohnpei","Pacific/Port_Moresby","Pacific/Rarotonga","Pacific/Saipan","Pacific/Tahiti","Pacific/Tarawa","Pacific/Tongatapu","Pacific/Wake","Pacific/Wallis"];if(W=+W,!(-90<=(Y=+Y)&&Y<=90&&-180<=W&&W<=180))throw new RangeError("invalid coordinates");if(90<=Y)return"Etc/GMT";var S=-1,V=48*(180+W)/360.00000000000006,X=24*(90-Y)/180.00000000000003,Z=0|V,M=0|X,G=96*M+2*Z;for(G=56*U.charCodeAt(G)+U.charCodeAt(G+1)-1995;G+T.length<3136;)G=56*U.charCodeAt(G=8*(S=S+G+1)+4*(M=0|(X=2*(X-M)%2))+2*(Z=0|(V=2*(V-Z)%2))+2304)+U.charCodeAt(G+1)-1995;return T[G+T.length-3136]}"undefined"!=typeof module&&(module.exports=tzlookup);
+function tzForCoord(lat,lon){
+  /* 邊界窄帶修正：tz-lookup 網格在印尼巴布亞／PNG 邊界（141°E）附近會誤判成
+     Pacific/Port_Moresby（UTC+10），Jayapura 本身就在這帶，實際為 Asia/Jayapura（UTC+9） */
+  if(lat>-3.4 && lat<-1.6 && lon>139.5 && lon<141) return "Asia/Jayapura";
+  return tzlookup(lat,lon);
+}
+function utcOffsetLabel(lat,lon,date){
+  /* 先依座標判 IANA 時區，再以當下日期用 Intl 算實際 UTC offset，日光節約自動生效
+     顯示用斜字體 𝑼𝑻𝑪（雪梨12月 𝑼𝑻𝑪+11、紐約12月 𝑼𝑻𝑪-5、柏林12月 𝑼𝑻𝑪+1、印度 𝑼𝑻𝑪+5:30）；
+     offset 為 0 時只寫 𝑼𝑻𝑪，不加 +0（倫敦12月 𝑼𝑻𝑪） */
+  try{
+    var tz=tzForCoord(lat,lon);
+    if(!tz) return "";
+    var now=date||new Date();
+    var parts=new Intl.DateTimeFormat("en-US",{timeZone:tz,year:"numeric",month:"2-digit",
+      day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"})
+      .formatToParts(now);
+    var v={};
+    parts.forEach(function(x){ v[x.type]=parseInt(x.value,10); });
+    var asUTC=Date.UTC(v.year,v.month-1,v.day,v.hour%24,v.minute,v.second);
+    var offMin=Math.round((asUTC-now.getTime())/60000);
+    if(offMin===0) return "𝑼𝑻𝑪";
+    var sign=offMin<0?"-":"+";
+    var abs=Math.abs(offMin), h=Math.floor(abs/60), m=abs%60;
+    return "𝑼𝑻𝑪"+sign+h+(m?":"+(m<10?"0":"")+m:"");
+  }catch(e){ return ""; }
+}
+function localTimeLabel(lat,lon,date){
+  /* 把解析當下的時間（台灣時間貼怪的這一刻）換算成座標當地時間，24 小時制 HH:MM，
+     依座標 IANA 時區、含日光節約；不是怪的消失時間 */
+  try{
+    var tz=tzForCoord(lat,lon);
+    if(!tz) return "";
+    var parts=new Intl.DateTimeFormat("en-GB",{timeZone:tz,hour:"2-digit",
+      minute:"2-digit",hourCycle:"h23"}).formatToParts(date||new Date());
+    var v={};
+    parts.forEach(function(x){ v[x.type]=x.value; });
+    if(v.hour===undefined || v.minute===undefined) return "";
+    return "𝑳𝒐𝒄𝒂𝒍 𝒕𝒊𝒎𝒆: "+String(+v.hour%24).padStart(2,"0")+":"+v.minute;
+  }catch(e){ return ""; }
+}
+/* 署名是同一個多行框：使用者自己決定幾行，每行行首空白原樣保留不 trim，
+   只去掉最前／最後的空行，避免多出空白行 */
+function sigLines(sig){
+  var lines=String(sig==null?"":sig).split(/\r\n|\r|\n/);
+  while(lines.length && lines[0].trim()==="") lines.shift();
+  while(lines.length && lines[lines.length-1].trim()==="") lines.pop();
+  return lines;
+}
+/* 網址署名：新格式 #sig=<整段多行署名編碼>；
+   相容舊連結 #sig=<第一行>|<第二行>，自動合併成多行 */
+function sigFromHash(hash){
+  var m=String(hash||"").match(/^#sig=([\s\S]*)$/);
+  if(!m) return null;
+  var raw=m[1], bar=raw.indexOf("|");
+  try{
+    if(bar>=0){
+      var a=decodeURIComponent(raw.slice(0,bar));
+      var b=decodeURIComponent(raw.slice(bar+1));
+      if(a&&b) return a+"\n"+b;
+      return a||b;
+    }
+    return decodeURIComponent(raw);
+  }catch(e){ return null; }
+}
+function formatSpawn(sp,sig){
+  var lines=[];
+  if(sp.sp){
+    var dex="#"+String(sp.sp.dex).padStart(4,"0");
+    var head=(SHINY[sp.sp.dex]?"✨ ":"")+dex+" "+sp.form.zhName+" "+devanagari(sp.sp.en);
+    var tail=[];
+    if(sp.gender) tail.push(sp.gender);
+    if(sp.weather) tail.push(sp.weather);
+    var typeIcons=sp.form.types.split("").map(function(t){return TYPE_ICONS[t]||"";}).join("");
+    if(typeIcons) tail.push(typeIcons);
+    if(tail.length) head+=" "+tail.join(" ");
+    lines.push(head);
+  }else{
+    lines.push(sp.rawName||"（名稱未辨識）");
+  }
+  if(sp.ivPct!==null && sp.ivPct!==undefined){
+    var ivLine="𝑰𝑽 "+(sp.ivPct>=100?"💯":sp.ivPct+"%");
+    if(sp.iv) ivLine+=" (A"+sp.iv[0]+"/D"+sp.iv[1]+"/S"+sp.iv[2]+")";
+    lines.push(ivLine);
+  }
+  if(sp.cp || sp.level){
+    var cpLine="";
+    if(sp.cp) cpLine+="𝑪𝑷 "+sp.cp;
+    if(sp.cp && sp.level) cpLine+="   ";
+    if(sp.level) cpLine+="𝑳𝑽 "+sp.level+(String(sp.level)==="35"?"🈵":"");
+    lines.push(cpLine);
+  }
+  if(sp.moves && sp.moves.length) lines.push(sp.moves.join(" / "));
+  sp.extras.forEach(function(e){ lines.push(e); });
+  if(sp.minutes!==null && sp.minutes!==undefined)
+    lines.push("⏰ "+sp.minutes+" मिनट में गायब होगा");
+  /* 輸出保證：國旗＋小地名＋城市，最多兩段，國家英文名永遠不出現 */
+  var pcOut=sp.placeCleaned?{city:sp.city||"",code:sp.countryCode}
+    :placeClean(sp.city||"",sp.countryCode||codeFromFlag(sp.flag||""));
+  var flagOut=sp.flag||(pcOut.code?flagEmoji(pcOut.code):"");
+  /* 輸出保證去重＋縮短：地名照原文（原文沒地名才用反查補），
+     重複段只留一次（Zaragoza, Zaragoza → Zaragoza），
+     顯示最多兩段小地名＋城市（Yuanlin, Changhua） */
+  var placeLine=(flagOut+" "+shortenPlaceName(pcOut.city,
+    sp.coord&&sp.coord.geo?sp.coord.geo:null)).trim();
+  var localLine="";
+  if(sp.coord){
+    /* UTC offset 與 local time 用同一個解析當下時刻、同一座標 IANA 時區計算，
+       保證兩者一致（含群島／各州分區與日光節約） */
+    var nowDate=new Date();
+    var utc=utcOffsetLabel(sp.coord.lat,sp.coord.lon,nowDate);
+    if(utc) placeLine=placeLine?placeLine+"  "+utc:utc;
+    localLine=localTimeLabel(sp.coord.lat,sp.coord.lon,nowDate);
+  }
+  if(placeLine) lines.push(placeLine);
+  if(localLine) lines.push(localLine);
+  sigLines(sig).forEach(function(l){ lines.push(l); });
+  if(sp.coord) lines.push(sp.coord.lat.toFixed(5)+","+sp.coord.lon.toFixed(5));
+  else lines.push("座標未提供");
+  return lines.join("\n");
+}
+function parseAll(raw,now){
+  var blocks=splitSpawns(raw);
+  var spawns=blocks.map(function(b,i){ return parseBlock(b,i,now||Date.now()); });
+  var coords=extractCoords(raw,blocks);
+  return {spawns:spawns,coords:coords};
+}
+
+module.exports = {
+  parseAll: parseAll,
+  formatSpawn: formatSpawn,
+  assignCoords: assignCoords,
+  reconcileSpawnGeo: reconcileSpawnGeo,
+  reverseGeocode: reverseGeocode
+};
