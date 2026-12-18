@@ -181,6 +181,40 @@ async function getSavedSignature(userId) {
   }
 }
 
+// pending 署名時誤貼怪訊的防呆：怪訊絕不能存成署名。
+// 強標記任一命中即視為怪訊；一般多行署名（emoji＋文字）不會命中。
+function looksLikeSpawnReport(text) {
+  const s = String(text || "");
+  const strong = [
+    /:flag_[a-z]{2}:/i, // :flag_fr: 格式
+    /^\s*#{1,3}\s+\S/m, // ### Name Discord 標題格式
+    /\bDSP\s+in\b/i, // (DSP in 27m42s)
+    /\bDespawns?\b/i,
+    /^\s*Pokemon\s*:/im, // 暴力攻格式
+    /暴力攻/,
+    /\bIV\s?\d{1,3}\b/i, // IV100 / IV 100 / IV62
+    /\(A\d+\/D\d+\/S\d+\)/i, // (A15/D15/S15)
+    /-?\d{1,2}\.\d{4,}\s*,\s*-?\d{1,3}\.\d{4,}/, // 座標 lat,lon
+    /<a?:[a-z0-9_]+:\d+>/i, // Discord 自訂表情代碼
+    /\b(?:Great|Ultra|Master)\s+League\s+Rank\b/i,
+  ];
+  if (strong.some((re) => re.test(s))) return true;
+  // CP＋等級同時出現（如 **CP814** **L31**、CP 814 LV 31）
+  if (/\bCP\s?\d+\b/i.test(s) && /\b(?:LV|L)\s?\d+(?:\.\d+)?\b/i.test(s)) {
+    return true;
+  }
+  // 長文又帶弱標記（招式/等級/消失等）也視為怪訊；短署名不受影響
+  if (s.length > 200) {
+    const weak = [
+      /\bCP\s?\d+\b/i, /\b(?:LV|L)\s?\d+(?:\.\d+)?\b/i,
+      /moveset/i, /level\s*:/i, /location\s*:/i, /timestamp\s*:/i,
+      /\bIV\b/i, /💯/, /⏰/,
+    ];
+    if (weak.some((re) => re.test(s))) return true;
+  }
+  return false;
+}
+
 // 保留每行開頭空格（對齊用）；去掉頭尾空行與行尾空白
 function normalizeSignature(text) {
   const lines = String(text || "")
@@ -356,12 +390,18 @@ function mismatchNote(mismatched) {
 
 // 每批最多 5 則（LINE reply/push 上限）：第一批用 reply，之後用 push 補送，
 // 貼再多隻都全部送出，不再只回前 5 隻
-function buildMessageBatches(texts, mismatched) {
-  if (!texts.length) return [[{ type: "text", text: USAGE }]];
+function buildMessageBatches(texts, mismatched, prefixNote) {
+  if (!texts.length) {
+    const msgs = prefixNote
+      ? [{ type: "text", text: prefixNote }, { type: "text", text: USAGE }]
+      : [{ type: "text", text: USAGE }];
+    return [msgs];
+  }
+  const all = prefixNote ? [prefixNote].concat(texts) : texts;
   const batches = [];
-  for (let i = 0; i < texts.length; i += MAX_MESSAGES_PER_REPLY) {
+  for (let i = 0; i < all.length; i += MAX_MESSAGES_PER_REPLY) {
     batches.push(
-      texts.slice(i, i + MAX_MESSAGES_PER_REPLY).map((text) => ({ type: "text", text }))
+      all.slice(i, i + MAX_MESSAGES_PER_REPLY).map((text) => ({ type: "text", text }))
     );
   }
   const note = mismatchNote(mismatched);
@@ -414,13 +454,13 @@ async function replyOrPush(event, messages) {
   }
 }
 
-async function sendSpawnMessages(event, texts, mismatched) {
-  const batches = buildMessageBatches(texts, mismatched);
+async function sendSpawnMessages(event, texts, mismatched, prefixNote) {
+  const batches = buildMessageBatches(texts, mismatched, prefixNote);
   const userId = event.source && event.source.userId;
   if (!userId && batches.length > 1) {
-    // 拿不到 userId 就無法 push 補送，至少回前 5 隻並註明
+    // 拿不到 userId 就無法 push 補送，至少回前 5 則並註明
     const first = batches[0];
-    const rest = texts.length - MAX_MESSAGES_PER_REPLY;
+    const rest = texts.length + (prefixNote ? 1 : 0) - MAX_MESSAGES_PER_REPLY;
     first[first.length - 1].text +=
       "\n\n還有 " + rest + " 筆未顯示，請分批貼上。";
     await replyOrPush(event, first);
@@ -525,7 +565,8 @@ async function handleEvent(event) {
     return;
   }
 
-  // 等待輸入署名中：這一則存為署名（「取消」除外）
+  // 等待輸入署名中：這一則存為署名（「取消」除外；怪訊除外，見下）
+  let prefixNote = null;
   if (userId) {
     let pending = false;
     try {
@@ -541,6 +582,12 @@ async function handleEvent(event) {
           await replyOrPush(event, textReply("已取消登記署名。"));
           return;
         }
+        if (looksLikeSpawnReport(rawText)) {
+          // 誤貼怪訊：不存署名、取消 pending，往下照常解析這筆怪
+          await clearPending(userId);
+          logSig("pending-spawn-guard", userId, { len: raw.length });
+          prefixNote = "署名登記已取消（偵測到怪訊）";
+        } else {
         const signature = normalizeSignature(rawText);
         if (!signature) {
           await replyOrPush(
@@ -575,19 +622,25 @@ async function handleEvent(event) {
           textReply("署名登記好了，之後解析會用這個署名：\n" + signature)
         );
         return;
-      } catch (e) {
-        console.error("[sig] pending-save failed:",
-          maskUserId(userId), e && e.message);
-        try {
-          await replyOrPush(
-            event,
-            textReply("署名登記失敗，請再打一次「署名」重新登記。")
-          );
-        } catch (e2) {
-          console.error("[sig] fallback reply also failed:",
-            maskUserId(userId), e2 && e2.message);
         }
-        return;
+      } catch (e) {
+        if (!prefixNote) {
+          console.error("[sig] pending-save failed:",
+            maskUserId(userId), e && e.message);
+          try {
+            await replyOrPush(
+              event,
+              textReply("署名登記失敗，請再打一次「署名」重新登記。")
+            );
+          } catch (e2) {
+            console.error("[sig] fallback reply also failed:",
+              maskUserId(userId), e2 && e2.message);
+          }
+          return;
+        }
+        // 怪訊防呆已成立（prefixNote 有值）：不回登記失敗，往下照常解析
+        console.error("[sig] spawn-guard error, parsing anyway:",
+          maskUserId(userId), e && e.message);
       }
     }
   }
@@ -601,10 +654,15 @@ async function handleEvent(event) {
       event.timestamp || Date.now(),
       signature || DEFAULT_SIGNATURE
     );
-    await sendSpawnMessages(event, texts, mismatched);
+    await sendSpawnMessages(event, texts, mismatched, prefixNote);
   } catch (e) {
     console.error("parse/send failed:", e);
-    await replyOrPush(event, textReply(USAGE));
+    await replyOrPush(
+      event,
+      prefixNote
+        ? [{ type: "text", text: prefixNote }, { type: "text", text: USAGE }]
+        : textReply(USAGE)
+    );
   }
 }
 
@@ -678,6 +736,7 @@ module.exports._test = {
   signatureMemory,
   handleEvent,
   normalizeSignature,
+  looksLikeSpawnReport,
   redisConfig,
   DEFAULT_SIGNATURE,
   USAGE,
