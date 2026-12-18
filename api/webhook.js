@@ -231,36 +231,59 @@ function normalizeSignature(text) {
 // （emoji/中文被 \uXXXX 跳脫、<>& 跳脫、空白、斜線跳脫），簽名就對不上 → 401。
 // 對策：能讀原始 stream 就讀；body 已解析時，逐一試多種序列化候選，
 // 任一 HMAC 相符即通過（仍需知道 channel secret 才能偽造，安全性不變）。
-function escapeNonAsciiJson(s) {
-  return s.replace(/[\u0080-\uffff]/g, (ch) =>
-    "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0"));
+function escapeNonAsciiJson(s, upper) {
+  return s.replace(/[\u0080-\uffff]/g, (ch) => {
+    const hex = ch.charCodeAt(0).toString(16).padStart(4, "0");
+    return "\\u" + (upper ? hex.toUpperCase() : hex);
+  });
 }
-function escapeHtmlJson(s) {
-  return s.replace(/</g, "\\u003c").replace(/>/g, "\\u003e")
-    .replace(/&/g, "\\u0026");
+function escapeHtmlJson(s, upper, gsonSafe) {
+  const esc = (hex) => "\\u" + (upper ? hex.toUpperCase() : hex);
+  let out = s.replace(/</g, esc("003c")).replace(/>/g, esc("003e"))
+    .replace(/&/g, esc("0026"));
+  // Gson html-safe 另跳脫 = 與 '
+  if (gsonSafe) {
+    out = out.replace(/=/g, esc("003d")).replace(/'/g, esc("0027"));
+  }
+  return out;
 }
 function jsonCandidates(obj) {
   const base = JSON.stringify(obj);
-  const variants = [
-    ["stringify", base],
-    ["unicode-escaped", escapeNonAsciiJson(base)],
-    ["unicode+html-escaped", escapeHtmlJson(escapeNonAsciiJson(base))],
-    ["html-escaped", escapeHtmlJson(base)],
-    ["slash-escaped", base.replace(/\//g, "\\/")],
-    ["unicode+slash-escaped",
-      escapeNonAsciiJson(base).replace(/\//g, "\\/")],
-    // 部分序列化器在 : 與 , 後加空白
-    ["spaced", base.replace(/":/g, '": ').replace(/,"/g, ', "')],
-    ["unicode-escaped-spaced",
-      escapeNonAsciiJson(base).replace(/":/g, '": ').replace(/,"/g, ', "')],
+  // 各序列化器跳脫方式是組合的（unicode 大/小寫 hex、<>&[=']、斜線、
+  // 空白、結尾換行），逐一組合試；如 Avalugg 怪訊同時有國旗 emoji、
+  // <:IV:…> 的 <> 與招式 /，只試單一跳脫會漏掉組合 → 401 沒解析。
+  // 候選去重後通常遠少於組合上限，HMAC 成本可忽略。
+  const unicodeModes = [
+    ["", (s) => s],
+    ["unicode", (s) => escapeNonAsciiJson(s, false)],
+    ["unicodeUpper", (s) => escapeNonAsciiJson(s, true)],
+  ];
+  const htmlModes = [
+    ["", (s) => s],
+    ["html", (s) => escapeHtmlJson(s, false, false)],
+    ["htmlUpper", (s) => escapeHtmlJson(s, true, false)],
+    ["gson", (s) => escapeHtmlJson(s, false, true)],
+    ["gsonUpper", (s) => escapeHtmlJson(s, true, true)],
   ];
   const seen = new Set();
   const out = [];
-  for (const [name, s] of variants) {
-    for (const [suffix, str] of [["", s], ["+newline", s + "\n"]]) {
-      if (seen.has(str)) continue;
-      seen.add(str);
-      out.push({ name: name + suffix, buf: Buffer.from(str, "utf8") });
+  for (const [uName, uFn] of unicodeModes) {
+    for (const [hName, hFn] of htmlModes) {
+      for (const slash of [false, true]) {
+        for (const spaced of [false, true]) {
+          let s = hFn(uFn(base));
+          if (slash) s = s.replace(/\//g, "\\/");
+          // 部分序列化器在 : 與 , 後加空白
+          if (spaced) s = s.replace(/":/g, '": ').replace(/,"/g, ', "');
+          const name = [uName, hName, slash ? "slash" : "",
+            spaced ? "spaced" : ""].filter(Boolean).join("+") || "stringify";
+          for (const [suffix, str] of [["", s], ["+newline", s + "\n"]]) {
+            if (seen.has(str)) continue;
+            seen.add(str);
+            out.push({ name: name + suffix, buf: Buffer.from(str, "utf8") });
+          }
+        }
+      }
     }
   }
   return out;
