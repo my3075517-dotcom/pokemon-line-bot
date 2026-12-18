@@ -6,10 +6,10 @@
 //     每位使用者自訂署名儲存（Upstash Redis REST）；
 //     也接受 Vercel KV 的 KV_REST_API_URL / KV_REST_API_TOKEN。
 //     未設定時署名登記不可用，解析一律用預設署名。
-"use strict";
-
-const crypto = require("crypto");
-const parser = require("../lib/parser.js");
+// Vercel Edge runtime：request.text() 拿到 LINE 原始 body bytes，
+// 簽名驗證不再受 Node functions 預解析 req.body 影響
+// （emoji/中文訊息重新序列化後 HMAC 對不上 → 401 的根源）。
+import parser from "../lib/parser.cjs";
 
 const DEFAULT_SIGNATURE =
   "🌈彩虹巨星阿仁的經紀人🌈\n🐬鄭阿仁男神粉絲後援會🐬";
@@ -27,19 +27,19 @@ const PENDING_TTL_SECONDS = 600; // 等待輸入署名 10 分鐘
 const MAX_SIGNATURE_LENGTH = 500;
 const LINE_REPLY_URL = "https://api.line.me/v2/bot/message/reply";
 const LINE_PUSH_URL = "https://api.line.me/v2/bot/message/push";
-// 反查時間預算：reply token 約 60 秒失效、Vercel maxDuration 60 秒，
+// 反查時間預算：reply token 約 60 秒失效、Edge 約 25 秒內要開始回應，
 // 貼很多隻時逐筆反查會拖爆兩者 → 平行反查＋快取＋總預算，逾時就先回覆
-const GEO_BUDGET_MS = 20000; // 反查總預算，超過就用已拿到的結果回覆
+const GEO_BUDGET_MS = 12000; // 反查總預算，超過就用已拿到的結果回覆
 const GEO_PER_REQUEST_MS = 3000; // 單筆反查逾時
 const GEO_CONCURRENCY = 4; // 平行反查數（快取命中不打 Nominatim）
 const GEO_CACHE_TTL_SECONDS = 30 * 24 * 3600;
 const geoMemoryCache = new Map(); // warm lambda 內快取，key=lat,lon(5dp)
 
 // Nominatim 使用政策要求可識別的 User-Agent；解析核心的 fetch 沒帶，這裡補上
-if (typeof fetch !== "undefined" && !global.__lineBotFetchWrapped) {
-  const originalFetch = global.fetch;
-  global.__lineBotFetchWrapped = true;
-  global.fetch = function (url, opts) {
+if (typeof fetch !== "undefined" && !globalThis.__lineBotFetchWrapped) {
+  const originalFetch = globalThis.fetch;
+  globalThis.__lineBotFetchWrapped = true;
+  globalThis.fetch = function (url, opts) {
     if (String(url).startsWith("https://nominatim.openstreetmap.org/")) {
       opts = Object.assign({}, opts, {
         headers: Object.assign({}, opts && opts.headers, {
@@ -52,18 +52,27 @@ if (typeof fetch !== "undefined" && !global.__lineBotFetchWrapped) {
 }
 const MAX_MESSAGES_PER_REPLY = 5; // LINE reply API 上限
 
-// Vercel：關閉自動 body 解析，簽名驗證需要原始 body
-module.exports.config = { api: { bodyParser: false } };
+export const config = { runtime: "edge" };
 
-function verifySignature(rawBody, signature, secret) {
+// WebCrypto HMAC-SHA256 over 原始 body（Edge 無 Node crypto/Buffer）
+async function verifySignature(rawBody, signature, secret) {
   if (!secret || !signature) return false;
-  const expected = crypto
-    .createHmac("sha256", secret)
-    .update(rawBody)
-    .digest("base64");
-  const a = Buffer.from(expected);
-  const b = Buffer.from(String(signature));
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw", enc.encode(secret),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
+  );
+  const data = typeof rawBody === "string" ? enc.encode(rawBody) : rawBody;
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, data));
+  let bin = "";
+  mac.forEach((b) => { bin += String.fromCharCode(b); });
+  const expected = btoa(bin);
+  const a = enc.encode(expected);
+  const b = enc.encode(String(signature));
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
 }
 
 // ---- 署名儲存（Upstash Redis REST）----
@@ -224,99 +233,6 @@ function normalizeSignature(text) {
   while (lines.length && lines[0].trim() === "") lines.shift();
   while (lines.length && lines[lines.length - 1].trim() === "") lines.pop();
   return lines.join("\n");
-}
-
-// Vercel Node functions 不吃 Next.js 的 bodyParser:false，req.body 常已被
-// 解析成 object；重新 JSON.stringify 與 LINE 原始 bytes 可能不同
-// （emoji/中文被 \uXXXX 跳脫、<>& 跳脫、空白、斜線跳脫），簽名就對不上 → 401。
-// 對策：能讀原始 stream 就讀；body 已解析時，逐一試多種序列化候選，
-// 任一 HMAC 相符即通過（仍需知道 channel secret 才能偽造，安全性不變）。
-function escapeNonAsciiJson(s, upper) {
-  return s.replace(/[\u0080-\uffff]/g, (ch) => {
-    const hex = ch.charCodeAt(0).toString(16).padStart(4, "0");
-    return "\\u" + (upper ? hex.toUpperCase() : hex);
-  });
-}
-function escapeHtmlJson(s, upper, gsonSafe) {
-  const esc = (hex) => "\\u" + (upper ? hex.toUpperCase() : hex);
-  let out = s.replace(/</g, esc("003c")).replace(/>/g, esc("003e"))
-    .replace(/&/g, esc("0026"));
-  // Gson html-safe 另跳脫 = 與 '
-  if (gsonSafe) {
-    out = out.replace(/=/g, esc("003d")).replace(/'/g, esc("0027"));
-  }
-  return out;
-}
-function jsonCandidates(obj) {
-  const base = JSON.stringify(obj);
-  // 各序列化器跳脫方式是組合的（unicode 大/小寫 hex、<>&[=']、斜線、
-  // 空白、結尾換行），逐一組合試；如 Avalugg 怪訊同時有國旗 emoji、
-  // <:IV:…> 的 <> 與招式 /，只試單一跳脫會漏掉組合 → 401 沒解析。
-  // 候選去重後通常遠少於組合上限，HMAC 成本可忽略。
-  const unicodeModes = [
-    ["", (s) => s],
-    ["unicode", (s) => escapeNonAsciiJson(s, false)],
-    ["unicodeUpper", (s) => escapeNonAsciiJson(s, true)],
-  ];
-  const htmlModes = [
-    ["", (s) => s],
-    ["html", (s) => escapeHtmlJson(s, false, false)],
-    ["htmlUpper", (s) => escapeHtmlJson(s, true, false)],
-    ["gson", (s) => escapeHtmlJson(s, false, true)],
-    ["gsonUpper", (s) => escapeHtmlJson(s, true, true)],
-  ];
-  const seen = new Set();
-  const out = [];
-  for (const [uName, uFn] of unicodeModes) {
-    for (const [hName, hFn] of htmlModes) {
-      for (const slash of [false, true]) {
-        for (const spaced of [false, true]) {
-          let s = hFn(uFn(base));
-          if (slash) s = s.replace(/\//g, "\\/");
-          // 部分序列化器在 : 與 , 後加空白
-          if (spaced) s = s.replace(/":/g, '": ').replace(/,"/g, ', "');
-          const name = [uName, hName, slash ? "slash" : "",
-            spaced ? "spaced" : ""].filter(Boolean).join("+") || "stringify";
-          for (const [suffix, str] of [["", s], ["+newline", s + "\n"]]) {
-            if (seen.has(str)) continue;
-            seen.add(str);
-            out.push({ name: name + suffix, buf: Buffer.from(str, "utf8") });
-          }
-        }
-      }
-    }
-  }
-  return out;
-}
-
-async function readBodyCandidates(req) {
-  if (Buffer.isBuffer(req.body)) {
-    return { path: "buffer", candidates: [{ name: "buffer", buf: req.body }] };
-  }
-  if (typeof req.body === "string" && req.body) {
-    return {
-      path: "string",
-      candidates: [{ name: "string", buf: Buffer.from(req.body, "utf8") }],
-    };
-  }
-  if (req.body && typeof req.body === "object") {
-    return {
-      path: "parsed-object",
-      payload: req.body,
-      candidates: jsonCandidates(req.body),
-    };
-  }
-  // 無預解析 body：讀原始 stream（真正的 raw bytes）
-  const chunks = [];
-  for await (const chunk of req) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-  }
-  return { path: "stream", candidates: [{ name: "stream", buf: Buffer.concat(chunks) }] };
-}
-
-async function readRawBody(req) {
-  const { candidates } = await readBodyCandidates(req);
-  return candidates[0].buf;
 }
 
 // 是否需要座標反查：反查只用於多筆配對驗證與無地名時補地名。
@@ -755,52 +671,40 @@ async function handleEvent(event) {
   }
 }
 
-async function handler(req, res) {
-  if (req.method === "GET") {
-    res.statusCode = 200;
-    res.setHeader("Content-Type", "text/plain; charset=utf-8");
-    res.end("ok");
-    return;
+async function handler(request) {
+  if (request.method === "GET") {
+    return new Response("ok", {
+      headers: { "Content-Type": "text/plain; charset=utf-8" },
+    });
   }
-  if (req.method !== "POST") {
-    res.statusCode = 405;
-    res.end("method not allowed");
-    return;
+  if (request.method !== "POST") {
+    return new Response("method not allowed", { status: 405 });
   }
 
   const secret = process.env.LINE_CHANNEL_SECRET;
   if (!secret) {
     console.error("LINE_CHANNEL_SECRET not set");
-    res.statusCode = 500;
-    res.end("server not configured");
-    return;
+    return new Response("server not configured", { status: 500 });
   }
 
-  const bodyInfo = await readBodyCandidates(req);
-  const signature =
-    req.headers && (req.headers["x-line-signature"] || req.headers["X-Line-Signature"]);
-  const matched = bodyInfo.candidates.find((c) =>
-    verifySignature(c.buf, signature, secret));
-  console.log("[webhook] body path=" + bodyInfo.path,
-    "candidates=" + bodyInfo.candidates.length,
-    "matched=" + (matched ? matched.name : "none"),
-    "bytes=" + (bodyInfo.candidates[0] ? bodyInfo.candidates[0].buf.length : 0));
-  if (!matched) {
-    res.statusCode = 401;
-    res.end("invalid signature");
-    return;
+  // Edge：原始 body 原封不動，emoji/中文/跳脫方式都與 LINE 簽名時一致
+  const rawBody = await request.text();
+  const signature = request.headers.get("x-line-signature");
+  const ok = await verifySignature(rawBody, signature, secret);
+  console.log("[webhook] edge raw bytes=" +
+    new TextEncoder().encode(rawBody).length + " sig=" + (ok ? "ok" : "bad"));
+  if (!ok) {
+    return new Response("invalid signature", { status: 401 });
   }
 
-  let payload = bodyInfo.payload;
+  let payload;
   try {
-    if (!payload) payload = JSON.parse(matched.buf.toString("utf8"));
+    payload = JSON.parse(rawBody);
   } catch (e) {
-    res.statusCode = 400;
-    res.end("invalid json");
-    return;
+    return new Response("invalid json", { status: 400 });
   }
 
-  // 先處理完再回 200：serverless 回應後可能被凍結，先回應會讓 reply 送不出去
+  // 先處理完再回 200，確保 reply/push 都送出
   const events = Array.isArray(payload.events) ? payload.events : [];
   for (const event of events) {
     try {
@@ -810,18 +714,15 @@ async function handler(req, res) {
     }
   }
 
-  res.statusCode = 200;
-  res.setHeader("Content-Type", "application/json");
-  res.end(JSON.stringify({ ok: true }));
+  return new Response(JSON.stringify({ ok: true }), {
+    headers: { "Content-Type": "application/json" },
+  });
 }
 
-module.exports = handler;
-module.exports.config = { api: { bodyParser: false } };
+export default handler;
 // 供本機測試
-module.exports._test = {
+export const _test = {
   verifySignature,
-  readBodyCandidates,
-  jsonCandidates,
   parseSpawnText,
   buildReplyMessages,
   buildMessageBatches,
