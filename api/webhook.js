@@ -108,14 +108,76 @@ async function redisCmd(args) {
 const sigKey = (userId) => "sig:" + userId;
 const pendingKey = (userId) => "pending:" + userId;
 
+// warm lambda 內備援：Redis 讀寫失敗（或不同請求剛好打到不同實例前）
+// 仍能完成登記流程；正式儲存仍以 Redis 為準
+const pendingMemory = new Map(); // userId -> 到期 timestamp(ms)
+const signatureMemory = new Map(); // userId -> signature
+
+function maskUserId(userId) {
+  const s = String(userId || "");
+  if (s.length <= 6) return s ? "***" : "(none)";
+  return s.slice(0, 3) + "***" + s.slice(-3);
+}
+function logSig(stage, userId, extra) {
+  console.log(
+    "[sig]", stage, "user=" + maskUserId(userId),
+    extra ? JSON.stringify(extra) : ""
+  );
+}
+
+async function setPending(userId) {
+  pendingMemory.set(userId, Date.now() + PENDING_TTL_SECONDS * 1000);
+  try {
+    await redisCmd([
+      "SET", pendingKey(userId), "1", "EX", String(PENDING_TTL_SECONDS),
+    ]);
+    logSig("pending-set", userId, { redis: true });
+  } catch (e) {
+    console.error("[sig] pending redis set failed, memory fallback:",
+      maskUserId(userId), e && e.message);
+  }
+}
+async function clearPending(userId) {
+  pendingMemory.delete(userId);
+  try {
+    await redisCmd(["DEL", pendingKey(userId)]);
+  } catch (e) {
+    console.error("[sig] pending redis del failed:",
+      maskUserId(userId), e && e.message);
+  }
+}
+async function isPending(userId) {
+  const expiry = pendingMemory.get(userId);
+  if (expiry && expiry > Date.now()) return true;
+  if (expiry) pendingMemory.delete(userId);
+  try {
+    const value = await redisCmd(["GET", pendingKey(userId)]);
+    if (value) {
+      pendingMemory.set(userId, Date.now() + PENDING_TTL_SECONDS * 1000);
+      return true;
+    }
+    return false;
+  } catch (e) {
+    console.error("[sig] pending redis get failed, memory fallback:",
+      maskUserId(userId), e && e.message);
+    return Boolean(expiry && expiry > Date.now());
+  }
+}
+
 async function getSavedSignature(userId) {
-  if (!userId || !redisConfig()) return null;
+  if (!userId) return null;
+  if (!redisConfig()) return signatureMemory.get(userId) || null;
   try {
     const value = await redisCmd(["GET", sigKey(userId)]);
-    return value ? String(value) : null;
+    if (value) {
+      signatureMemory.set(userId, String(value));
+      return String(value);
+    }
+    return signatureMemory.get(userId) || null;
   } catch (e) {
-    console.error("get signature failed:", e);
-    return null;
+    console.error("[sig] get signature failed, memory fallback:",
+      maskUserId(userId), e && e.message);
+    return signatureMemory.get(userId) || null;
   }
 }
 
@@ -400,16 +462,17 @@ async function handleEvent(event) {
   const storageReady = Boolean(userId && redisConfig());
 
   // 署名指令（引導式登記：打「署名」→ 下一則訊息存為署名）
+  // 全部走 replyOrPush：reply token 失效也改 push，絕不靜默沒回
   if (raw === "署名") {
-    if (!storageReady) {
+    logSig("prompt-request", userId, { storageReady });
+    if (!userId) {
       await replyOrPush(event, textReply(STORAGE_UNAVAILABLE));
       return;
     }
-    await redisCmd([
-      "SET", pendingKey(userId), "1", "EX", String(PENDING_TTL_SECONDS),
-    ]);
-    await replyToLine(
-      event.replyToken,
+    // 就算 Redis 未設定/寫失敗，記憶體 pending 也能接下一則
+    await setPending(userId);
+    await replyOrPush(
+      event,
       textReply(
         "請輸入你的署名（可多行，開頭空格會保留）：\n" +
           "下一則訊息就會存成你的署名，之後解析自動套用。\n" +
@@ -419,31 +482,42 @@ async function handleEvent(event) {
     return;
   }
   if (raw === "我的署名") {
-    if (!storageReady) {
+    try {
+      const saved = await getSavedSignature(userId);
+      logSig("show", userId, { saved: Boolean(saved) });
+      await replyOrPush(
+        event,
+        textReply(
+          saved
+            ? "你目前的署名：\n" + saved
+            : "你還沒登記署名，目前用預設署名：\n" + DEFAULT_SIGNATURE
+        )
+      );
+    } catch (e) {
+      console.error("[sig] show failed:", maskUserId(userId), e && e.message);
       await replyOrPush(event, textReply(STORAGE_UNAVAILABLE));
-      return;
     }
-    const saved = await getSavedSignature(userId);
-    await replyToLine(
-      event.replyToken,
-      textReply(
-        saved
-          ? "你目前的署名：\n" + saved
-          : "你還沒登記署名，目前用預設署名：\n" + DEFAULT_SIGNATURE
-      )
-    );
     return;
   }
   if (raw === "清除署名") {
-    if (!storageReady) {
-      await replyOrPush(event, textReply(STORAGE_UNAVAILABLE));
-      return;
+    try {
+      signatureMemory.delete(userId);
+      pendingMemory.delete(userId);
+      if (redisConfig()) {
+        await redisCmd(["DEL", sigKey(userId), pendingKey(userId)]);
+      }
+      logSig("cleared", userId);
+      await replyOrPush(
+        event,
+        textReply("已清除你的署名，改回預設署名：\n" + DEFAULT_SIGNATURE)
+      );
+    } catch (e) {
+      console.error("[sig] clear failed:", maskUserId(userId), e && e.message);
+      await replyOrPush(
+        event,
+        textReply("清除署名失敗，請再試一次，或打「我的署名」查看。")
+      );
     }
-    await redisCmd(["DEL", sigKey(userId), pendingKey(userId)]);
-    await replyToLine(
-      event.replyToken,
-      textReply("已清除你的署名，改回預設署名：\n" + DEFAULT_SIGNATURE)
-    );
     return;
   }
   if (raw === "說明" || raw.toLowerCase() === "help") {
@@ -452,46 +526,74 @@ async function handleEvent(event) {
   }
 
   // 等待輸入署名中：這一則存為署名（「取消」除外）
-  if (storageReady) {
-    let pending = null;
+  if (userId) {
+    let pending = false;
     try {
-      pending = await redisCmd(["GET", pendingKey(userId)]);
+      pending = await isPending(userId);
     } catch (e) {
-      console.error("get pending failed:", e);
+      console.error("[sig] isPending failed:", maskUserId(userId), e && e.message);
     }
+    logSig("pending-check", userId, { pending, len: raw.length });
     if (pending) {
-      if (raw === "取消") {
-        await redisCmd(["DEL", pendingKey(userId)]);
-        await replyOrPush(event, textReply("已取消登記署名。"));
-        return;
-      }
-      const signature = normalizeSignature(rawText);
-      if (!signature) {
-        await replyToLine(
-          event.replyToken,
-          textReply("署名是空的，請再輸入一次，或打「取消」。")
+      try {
+        if (raw === "取消") {
+          await clearPending(userId);
+          await replyOrPush(event, textReply("已取消登記署名。"));
+          return;
+        }
+        const signature = normalizeSignature(rawText);
+        if (!signature) {
+          await replyOrPush(
+            event,
+            textReply("署名是空的，請再輸入一次，或打「取消」。")
+          );
+          return;
+        }
+        if (signature.length > MAX_SIGNATURE_LENGTH) {
+          await replyOrPush(
+            event,
+            textReply("署名太長了，請縮短後再輸入一次，或打「取消」。")
+          );
+          return;
+        }
+        // 先存記憶體再寫 Redis：Redis 寫失敗也不丟署名（warm lambda 內有效）
+        signatureMemory.set(userId, signature);
+        let redisSaved = false;
+        if (redisConfig()) {
+          try {
+            await redisCmd(["SET", sigKey(userId), signature]);
+            redisSaved = true;
+          } catch (e) {
+            console.error("[sig] redis save failed, memory kept:",
+              maskUserId(userId), e && e.message);
+          }
+        }
+        await clearPending(userId);
+        logSig("saved", userId, { redisSaved, len: signature.length });
+        await replyOrPush(
+          event,
+          textReply("署名登記好了，之後解析會用這個署名：\n" + signature)
         );
         return;
-      }
-      if (signature.length > MAX_SIGNATURE_LENGTH) {
-        await replyToLine(
-          event.replyToken,
-          textReply("署名太長了，請縮短後再輸入一次，或打「取消」。")
-        );
+      } catch (e) {
+        console.error("[sig] pending-save failed:",
+          maskUserId(userId), e && e.message);
+        try {
+          await replyOrPush(
+            event,
+            textReply("署名登記失敗，請再打一次「署名」重新登記。")
+          );
+        } catch (e2) {
+          console.error("[sig] fallback reply also failed:",
+            maskUserId(userId), e2 && e2.message);
+        }
         return;
       }
-      await redisCmd(["SET", sigKey(userId), signature]);
-      await redisCmd(["DEL", pendingKey(userId)]);
-      await replyToLine(
-        event.replyToken,
-        textReply("署名登記好了，之後解析會用這個署名：\n" + signature)
-      );
-      return;
     }
   }
 
   try {
-    const signature = storageReady
+    const signature = userId
       ? await getSavedSignature(userId)
       : null;
     const { texts, mismatched } = await parseSpawnText(
@@ -572,6 +674,8 @@ module.exports._test = {
   geocodeCoords,
   sendSpawnMessages,
   geoMemoryCache,
+  pendingMemory,
+  signatureMemory,
   handleEvent,
   normalizeSignature,
   redisConfig,
