@@ -619,7 +619,7 @@ async function handleEvent(event) {
         logSig("saved", userId, { redisSaved, len: signature.length });
         await replyOrPush(
           event,
-          textReply("署名登記好了，之後解析會用這個署名：\n" + signature)
+          textReply("署名登記成功\n" + signature)
         );
         return;
         }
