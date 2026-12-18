@@ -26,6 +26,14 @@ const STORAGE_UNAVAILABLE =
 const PENDING_TTL_SECONDS = 600; // 等待輸入署名 10 分鐘
 const MAX_SIGNATURE_LENGTH = 500;
 const LINE_REPLY_URL = "https://api.line.me/v2/bot/message/reply";
+const LINE_PUSH_URL = "https://api.line.me/v2/bot/message/push";
+// 反查時間預算：reply token 約 60 秒失效、Vercel maxDuration 60 秒，
+// 貼很多隻時逐筆反查會拖爆兩者 → 平行反查＋快取＋總預算，逾時就先回覆
+const GEO_BUDGET_MS = 20000; // 反查總預算，超過就用已拿到的結果回覆
+const GEO_PER_REQUEST_MS = 3000; // 單筆反查逾時
+const GEO_CONCURRENCY = 4; // 平行反查數（快取命中不打 Nominatim）
+const GEO_CACHE_TTL_SECONDS = 30 * 24 * 3600;
+const geoMemoryCache = new Map(); // warm lambda 內快取，key=lat,lon(5dp)
 
 // Nominatim 使用政策要求可識別的 User-Agent；解析核心的 fetch 沒帶，這裡補上
 if (typeof fetch !== "undefined" && !global.__lineBotFetchWrapped) {
@@ -68,17 +76,27 @@ function redisConfig() {
   return { url: String(url).replace(/\/+$/, ""), token };
 }
 
+async function fetchWithTimeout(url, opts, timeoutMs) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, Object.assign({}, opts, { signal: ctrl.signal }));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function redisCmd(args) {
   const cfg = redisConfig();
   if (!cfg) throw new Error("redis storage not configured");
-  const res = await fetch(cfg.url, {
+  const res = await fetchWithTimeout(cfg.url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Authorization: "Bearer " + cfg.token,
     },
     body: JSON.stringify(args),
-  });
+  }, 3000);
   if (!res.ok) {
     const detail = await res.text().catch(() => "");
     throw new Error("redis REST " + res.status + ": " + detail);
@@ -126,38 +144,134 @@ async function readRawBody(req) {
   return Buffer.concat(chunks);
 }
 
+// 是否需要座標反查：反查只用於多筆配對驗證與無地名時補地名。
+// 每隻怪自己區塊裡剛好一組座標、且原文都有地名時，配對是結構性的、
+// 顯示地名照原文、時區用座標本地 tz-lookup 算 → 完全不用反查（貼很多隻最常見）。
+const US_STATE_NAMES = new Set(
+  ("Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|" +
+   "Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|" +
+   "Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|" +
+   "Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York|North Carolina|" +
+   "North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|" +
+   "South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|" +
+   "Wisconsin|Wyoming|District of Columbia").split("|")
+);
+function hasDisplayPlace(spawn) {
+  const city = String(spawn.city || "").trim();
+  if (!city) return false; // 暴力攻無地名，要反查補
+  if (/[\u4e00-\u9fff]/.test(city)) return false; // 中文地名靠反查補英文
+  const segs = city.split(",").map((x) => x.trim()).filter(Boolean);
+  if (segs.length === 1 && US_STATE_NAMES.has(segs[0])) return false; // 只寫州名
+  return true;
+}
+function needsGeocode(spawns, coords) {
+  if (!coords.length) return false;
+  const structural =
+    coords.length === spawns.length &&
+    coords.every((co, i) => co.block === i);
+  if (structural && spawns.every(hasDisplayPlace)) return false;
+  return true;
+}
+
+const geoKey = (co) => co.lat.toFixed(5) + "," + co.lon.toFixed(5);
+
+async function geocodeCoords(uniq, opts) {
+  const budgetMs = opts.budgetMs != null ? opts.budgetMs : GEO_BUDGET_MS;
+  const perRequestMs =
+    opts.perRequestMs != null ? opts.perRequestMs : GEO_PER_REQUEST_MS;
+  const concurrency = opts.concurrency || GEO_CONCURRENCY;
+  const deadline = Date.now() + budgetMs;
+
+  // 快取：先記憶體，再 Redis（geo:lat,lon）；命中就不用打 Nominatim
+  const pending = [];
+  await Promise.all(
+    uniq.map(async (co) => {
+      const key = geoKey(co);
+      if (geoMemoryCache.has(key)) {
+        co.geo = JSON.parse(JSON.stringify(geoMemoryCache.get(key)));
+        return;
+      }
+      if (redisConfig()) {
+        try {
+          const cached = await redisCmd(["GET", "geo:" + key]);
+          if (cached) {
+            co.geo = JSON.parse(cached);
+            geoMemoryCache.set(key, co.geo);
+            return;
+          }
+        } catch (e) {
+          /* 快取讀不到就照常反查 */
+        }
+      }
+      pending.push(co);
+    })
+  );
+
+  // 平行反查（取代逐筆＋1.1 秒間隔）；總預算到就停，沒查到的 geo=null，
+  // assignCoords 對無 geo 座標照結構/順序配對，不會擋住回覆
+  let next = 0;
+  async function worker() {
+    while (next < pending.length) {
+      const co = pending[next++];
+      const remain = deadline - Date.now();
+      if (remain <= 0) {
+        co.geo = null;
+        continue;
+      }
+      const timeoutMs = Math.min(perRequestMs, remain);
+      try {
+        co.geo = await Promise.race([
+          parser.reverseGeocode(co),
+          new Promise((resolve) => setTimeout(() => resolve(null), timeoutMs)),
+        ]);
+      } catch (e) {
+        co.geo = null;
+      }
+      if (co.geo) {
+        geoMemoryCache.set(geoKey(co), co.geo);
+        if (redisConfig()) {
+          // 寫快取不擋回覆
+          redisCmd([
+            "SET", "geo:" + geoKey(co), JSON.stringify(co.geo),
+            "EX", String(GEO_CACHE_TTL_SECONDS),
+          ]).catch(() => {});
+        }
+      }
+    }
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, pending.length) }, worker)
+  );
+}
+
 // 與網頁解析器 doParse 相同流程：解析 → 座標反查（只配對/驗證國旗時區）
 // → assignCoords（對不上不硬配）→ reconcileSpawnGeo → formatSpawn
-async function parseSpawnText(raw, now, signature) {
+async function parseSpawnText(raw, now, signature, opts) {
+  opts = opts || {};
   const parsed = parser.parseAll(raw, now || Date.now());
   // 讀不到寶可夢名稱的段落（sp 為 null）不算報怪，避免閒聊也回一筆假解析
   const spawns = parsed.spawns.filter((s) => s.sp);
   const coords = parsed.coords;
   if (!spawns.length) return { texts: [], mismatched: [] };
 
-  if (coords.length && typeof fetch !== "undefined") {
+  if (typeof fetch !== "undefined" && needsGeocode(spawns, coords)) {
     const uniq = [];
     const seen = {};
     coords.forEach((co) => {
-      const key = co.lat.toFixed(5) + "," + co.lon.toFixed(5);
+      const key = geoKey(co);
       if (!seen[key]) {
         seen[key] = co;
         uniq.push(co);
       }
     });
-    for (let i = 0; i < uniq.length; i++) {
-      try {
-        uniq[i].geo = await parser.reverseGeocode(uniq[i]);
-      } catch (e) {
-        uniq[i].geo = null;
-      }
-      // Nominatim 使用政策：逐筆查並間隔，避免限流
-      if (i < uniq.length - 1) {
-        await new Promise((r) => setTimeout(r, 1100));
-      }
+    try {
+      await geocodeCoords(uniq, opts);
+    } catch (e) {
+      console.error("geocode failed, reply without geo:", e);
+      uniq.forEach((co) => { if (co.geo === undefined) co.geo = null; });
     }
     coords.forEach((co) => {
-      co.geo = seen[co.lat.toFixed(5) + "," + co.lon.toFixed(5)].geo;
+      co.geo = seen[geoKey(co)].geo || null;
     });
   }
 
@@ -169,55 +283,100 @@ async function parseSpawnText(raw, now, signature) {
   return { texts, mismatched };
 }
 
-function buildReplyMessages(texts, mismatched) {
-  if (!texts.length) return [{ type: "text", text: USAGE }];
-
-  const shown = texts.slice(0, MAX_MESSAGES_PER_REPLY);
-  const messages = shown.map((text) => ({ type: "text", text }));
-
-  const notes = [];
-  if (texts.length > MAX_MESSAGES_PER_REPLY) {
-    notes.push(
-      "還有 " +
-        (texts.length - MAX_MESSAGES_PER_REPLY) +
-        " 筆未顯示，請分批貼上。"
-    );
-  }
-  if (mismatched && mismatched.length) {
-    notes.push(
-      "有 " +
-        mismatched.length +
-        " 組座標跟地名／國家對不起來，沒有硬配：" +
-        mismatched
-          .map((co) => co.lat.toFixed(5) + "," + co.lon.toFixed(5))
-          .join("；")
-    );
-  }
-  if (notes.length) {
-    if (messages.length < MAX_MESSAGES_PER_REPLY) {
-      messages.push({ type: "text", text: notes.join("\n") });
-    } else {
-      // 已滿 5 則：提醒併入最後一則，不超過 LINE 上限
-      messages[messages.length - 1].text += "\n\n" + notes.join("\n");
-    }
-  }
-  return messages;
+function mismatchNote(mismatched) {
+  if (!mismatched || !mismatched.length) return null;
+  return (
+    "有 " + mismatched.length +
+    " 組座標跟地名／國家對不起來，沒有硬配：" +
+    mismatched.map((co) => co.lat.toFixed(5) + "," + co.lon.toFixed(5)).join("；")
+  );
 }
 
-async function replyToLine(replyToken, messages) {
+// 每批最多 5 則（LINE reply/push 上限）：第一批用 reply，之後用 push 補送，
+// 貼再多隻都全部送出，不再只回前 5 隻
+function buildMessageBatches(texts, mismatched) {
+  if (!texts.length) return [[{ type: "text", text: USAGE }]];
+  const batches = [];
+  for (let i = 0; i < texts.length; i += MAX_MESSAGES_PER_REPLY) {
+    batches.push(
+      texts.slice(i, i + MAX_MESSAGES_PER_REPLY).map((text) => ({ type: "text", text }))
+    );
+  }
+  const note = mismatchNote(mismatched);
+  if (note) {
+    const last = batches[batches.length - 1];
+    if (last.length < MAX_MESSAGES_PER_REPLY) last.push({ type: "text", text: note });
+    else last[last.length - 1].text += "\n\n" + note;
+  }
+  return batches;
+}
+
+function buildReplyMessages(texts, mismatched) {
+  return buildMessageBatches(texts, mismatched)[0];
+}
+
+async function lineApi(url, body) {
   const token = process.env.LINE_CHANNEL_ACCESS_TOKEN;
   if (!token) throw new Error("LINE_CHANNEL_ACCESS_TOKEN not set");
-  const res = await fetch(LINE_REPLY_URL, {
+  const res = await fetchWithTimeout(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Authorization: "Bearer " + token,
     },
-    body: JSON.stringify({ replyToken, messages }),
-  });
+    body: JSON.stringify(body),
+  }, 10000);
   if (!res.ok) {
     const detail = await res.text().catch(() => "");
-    throw new Error("LINE reply API " + res.status + ": " + detail);
+    throw new Error("LINE API " + res.status + ": " + detail);
+  }
+}
+
+async function replyToLine(replyToken, messages) {
+  await lineApi(LINE_REPLY_URL, { replyToken, messages });
+}
+
+async function pushToLine(userId, messages) {
+  await lineApi(LINE_PUSH_URL, { to: userId, messages });
+}
+
+// reply token 失效（處理太久）就改 push，確保一定有回覆，不再靜默沒回
+async function replyOrPush(event, messages) {
+  try {
+    await replyToLine(event.replyToken, messages);
+  } catch (e) {
+    const userId = event.source && event.source.userId;
+    if (!userId) throw e;
+    console.error("reply failed, falling back to push:", e);
+    await pushToLine(userId, messages);
+  }
+}
+
+async function sendSpawnMessages(event, texts, mismatched) {
+  const batches = buildMessageBatches(texts, mismatched);
+  const userId = event.source && event.source.userId;
+  if (!userId && batches.length > 1) {
+    // 拿不到 userId 就無法 push 補送，至少回前 5 隻並註明
+    const first = batches[0];
+    const rest = texts.length - MAX_MESSAGES_PER_REPLY;
+    first[first.length - 1].text +=
+      "\n\n還有 " + rest + " 筆未顯示，請分批貼上。";
+    await replyOrPush(event, first);
+    return;
+  }
+  let startBatch = 0;
+  try {
+    await replyOrPush(event, batches[0]);
+    startBatch = 1;
+  } catch (e) {
+    console.error("reply failed (token expired?), pushing all:", e);
+  }
+  for (let i = startBatch; i < batches.length; i++) {
+    try {
+      await pushToLine(userId, batches[i]);
+    } catch (e) {
+      console.error("push batch " + i + " failed:", e);
+    }
   }
 }
 
@@ -228,7 +387,7 @@ function textReply(text) {
 async function handleEvent(event) {
   if (!event || !event.replyToken) return;
   if (event.type === "follow") {
-    await replyToLine(event.replyToken, textReply(USAGE));
+    await replyOrPush(event, textReply(USAGE));
     return;
   }
   if (event.type !== "message" || !event.message || event.message.type !== "text") {
@@ -243,7 +402,7 @@ async function handleEvent(event) {
   // 署名指令（引導式登記：打「署名」→ 下一則訊息存為署名）
   if (raw === "署名") {
     if (!storageReady) {
-      await replyToLine(event.replyToken, textReply(STORAGE_UNAVAILABLE));
+      await replyOrPush(event, textReply(STORAGE_UNAVAILABLE));
       return;
     }
     await redisCmd([
@@ -261,7 +420,7 @@ async function handleEvent(event) {
   }
   if (raw === "我的署名") {
     if (!storageReady) {
-      await replyToLine(event.replyToken, textReply(STORAGE_UNAVAILABLE));
+      await replyOrPush(event, textReply(STORAGE_UNAVAILABLE));
       return;
     }
     const saved = await getSavedSignature(userId);
@@ -277,7 +436,7 @@ async function handleEvent(event) {
   }
   if (raw === "清除署名") {
     if (!storageReady) {
-      await replyToLine(event.replyToken, textReply(STORAGE_UNAVAILABLE));
+      await replyOrPush(event, textReply(STORAGE_UNAVAILABLE));
       return;
     }
     await redisCmd(["DEL", sigKey(userId), pendingKey(userId)]);
@@ -288,7 +447,7 @@ async function handleEvent(event) {
     return;
   }
   if (raw === "說明" || raw.toLowerCase() === "help") {
-    await replyToLine(event.replyToken, textReply(USAGE));
+    await replyOrPush(event, textReply(USAGE));
     return;
   }
 
@@ -303,7 +462,7 @@ async function handleEvent(event) {
     if (pending) {
       if (raw === "取消") {
         await redisCmd(["DEL", pendingKey(userId)]);
-        await replyToLine(event.replyToken, textReply("已取消登記署名。"));
+        await replyOrPush(event, textReply("已取消登記署名。"));
         return;
       }
       const signature = normalizeSignature(rawText);
@@ -331,7 +490,6 @@ async function handleEvent(event) {
     }
   }
 
-  let messages;
   try {
     const signature = storageReady
       ? await getSavedSignature(userId)
@@ -341,12 +499,11 @@ async function handleEvent(event) {
       event.timestamp || Date.now(),
       signature || DEFAULT_SIGNATURE
     );
-    messages = buildReplyMessages(texts, mismatched);
+    await sendSpawnMessages(event, texts, mismatched);
   } catch (e) {
-    console.error("parse failed:", e);
-    messages = textReply(USAGE);
+    console.error("parse/send failed:", e);
+    await replyOrPush(event, textReply(USAGE));
   }
-  await replyToLine(event.replyToken, messages);
 }
 
 async function handler(req, res) {
@@ -410,6 +567,11 @@ module.exports._test = {
   verifySignature,
   parseSpawnText,
   buildReplyMessages,
+  buildMessageBatches,
+  needsGeocode,
+  geocodeCoords,
+  sendSpawnMessages,
+  geoMemoryCache,
   handleEvent,
   normalizeSignature,
   redisConfig,
