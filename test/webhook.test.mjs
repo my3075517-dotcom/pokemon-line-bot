@@ -875,6 +875,7 @@ async function postEvent(text, replyToken, userId) {
       "<:moveset:1> " + mv + "\n🇯🇵 Tokyo, Japan\n35.67620,139.65030").spawns[0], "");
     assert.ok(mk("Flamethrower / Water Gun").includes("🔥噴射火焰 / 💧水槍"), "move type icons");
     assert.ok(mk("細雪 / Weather Ball Ice").includes("❄️細雪 / ❄️氣象球（冰）"), "mixed move icons");
+    assert.ok(mk("Strange Steam / Charm").includes("🧚神奇蒸汽 / 🧚撒嬌"), "strange steam zh");
     assert.ok(mk("Mud Shot / Unknown Move Xyz").includes("🌍泥巴射擊 / Unknown Move Xyz"), "unknown move no icon");
     console.log("move type icons ✓");
   }
