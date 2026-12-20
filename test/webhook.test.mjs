@@ -1733,6 +1733,235 @@ async function postEvent(text, replyToken, userId) {
     console.log("Ekans Nice/Gers rejected through webhook ✓");
   }
 
+  // 29) 每個國家地名寫法核對（2026-12-20）：當地名／舊名／縮寫
+  //     對上座標反查英文名，逐區代表例；別名表完整性（無重複、
+  //     無別名鏈、key 都查得到）也一併驗。
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    const alias = parser.placeSegAlias;
+    assert.ok(Object.keys(alias).length >= 1300,
+      "alias table expanded, got " + Object.keys(alias).length);
+    for (const [k, v] of Object.entries(alias)) {
+      assert.strictEqual(parser.placeSegNorm(k), v,
+        "alias key reachable " + k + " -> " + v);
+      assert.ok(!alias[v] || alias[v] === v,
+        "no alias chain " + k + " -> " + v + " -> " + alias[v]);
+    }
+    const cases = [
+      // 歐洲
+      ["🇷🇸 Beograd, Serbia", "RS", [["Belgrade", "city"]]],
+      ["🇸🇰 Pressburg, Slovakia", "SK", [["Bratislava", "city"]]],
+      ["🇸🇮 Laibach, Slovenia", "SI", [["Ljubljana", "city"]]],
+      ["🇧🇾 Homyel, Belarus", "BY", [["Gomel", "city"]]],
+      ["🇧🇪 Oostende, Belgium", "BE", [["Ostend", "city"]]],
+      ["🇧🇬 Bourgas, Bulgaria", "BG", [["Burgas", "city"]]],
+      ["🇭🇷 Fiume, Croatia", "HR", [["Rijeka", "city"]]],
+      ["🇨🇾 Lefkosia, Cyprus", "CY", [["Nicosia", "city"]]],
+      ["🇨🇿 Brünn, Czech Republic", "CZ", [["Brno", "city"]]],
+      ["🇩🇰 Elsinore, Denmark", "DK", [["Helsingør", "city"]]],
+      ["🇪🇪 Reval, Estonia", "EE", [["Tallinn", "city"]]],
+      ["🇫🇮 Esbo, Finland", "FI", [["Espoo", "city"]]],
+      ["🇫🇷 Strassburg, France", "FR", [["Strasbourg", "city"]]],
+      ["🇩🇪 Brunswick, Germany", "DE", [["Braunschweig", "city"]]],
+      ["🇬🇷 Patras, Greece", "GR", [["Patra", "city"]]],
+      ["🇭🇺 Fünfkirchen, Hungary", "HU", [["Pécs", "city"]]],
+      ["🇮🇪 Corcaigh, Ireland", "IE", [["Cork", "city"]]],
+      ["🇽🇰 Prishtina, Kosovo", "XK", [["Pristina", "city"]]],
+      ["🇱🇻 Libau, Latvia", "LV", [["Liepāja", "city"]]],
+      ["🇱🇹 Wilno, Lithuania", "LT", [["Vilnius", "city"]]],
+      ["🇲🇩 Kishinev, Moldova", "MD", [["Chisinau", "city"]]],
+      ["🇲🇪 Titograd, Montenegro", "ME", [["Podgorica", "city"]]],
+      ["🇲🇰 Monastir, North Macedonia", "MK", [["Bitola", "city"]]],
+      ["🇳🇴 Christiania, Norway", "NO", [["Oslo", "city"]]],
+      ["🇵🇱 Bromberg, Poland", "PL", [["Bydgoszcz", "city"]]],
+      ["🇷🇴 Kronstadt, Romania", "RO", [["Brașov", "city"]]],
+      ["🇷🇺 Königsberg, Russia", "RU", [["Kaliningrad", "city"]]],
+      ["🇪🇸 Bilbo, Spain", "ES", [["Bilbao", "city"]]],
+      ["🇸🇪 Scania, Sweden", "SE", [["Skåne", "state"]]],
+      ["🇨🇭 Bâle, Switzerland", "CH", [["Basel", "city"]]],
+      ["🇺🇦 Krivoy Rog, Ukraine", "UA", [["Kryvyi Rih", "city"]]],
+      ["🇦🇲 Erevan, Armenia", "AM", [["Yerevan", "city"]]],
+      ["🇦🇿 Baki, Azerbaijan", "AZ", [["Baku", "city"]]],
+      ["🇦🇱 Durazzo, Albania", "AL", [["Durrës", "city"]]],
+      // 亞洲
+      ["🇧🇩 Dacca, Bangladesh", "BD", [["Dhaka", "city"]]],
+      ["🇹🇭 Korat, Thailand", "TH", [["Nakhon Ratchasima", "city"]]],
+      ["🇮🇩 Semarang, Jawa Tengah, Indonesia", "ID",
+        [["Semarang", "city"], ["Central Java", "state"]]],
+      ["🇨🇳 Amoy, Fujian, China", "CN",
+        [["Xiamen", "city"], ["Fujian", "state"]]],
+      ["🇮🇳 Vizag, India", "IN", [["Visakhapatnam", "city"]]],
+      ["🇰🇿 Alma-Ata, Kazakhstan", "KZ", [["Almaty", "city"]]],
+      ["🇰🇬 Frunze, Kyrgyzstan", "KG", [["Bishkek", "city"]]],
+      ["🇲🇾 Melaka, Malaysia", "MY", [["Malacca", "city"]]],
+      ["🇲🇲 Moulmein, Myanmar", "MM", [["Mawlamyine", "city"]]],
+      ["🇰🇷 Inchon, South Korea", "KR", [["Incheon", "city"]]],
+      ["🇹🇼 Quemoy, Taiwan", "TW", [["Kinmen", "city"]]],
+      ["🇹🇯 Stalinabad, Tajikistan", "TJ", [["Dushanbe", "city"]]],
+      ["🇹🇲 Ashkhabad, Turkmenistan", "TM", [["Ashgabat", "city"]]],
+      ["🇺🇿 Karshi, Uzbekistan", "UZ", [["Qarshi", "city"]]],
+      ["🇵🇰 Lyallpur, Pakistan", "PK", [["Faisalabad", "city"]]],
+      ["🇰🇭 Kampong Som, Cambodia", "KH", [["Sihanoukville", "city"]]],
+      // 中東
+      ["🇪🇬 Al Qahira, Egypt", "EG", [["Cairo", "city"]]],
+      ["🇮🇷 Esfahan, Iran", "IR", [["Isfahan", "city"]]],
+      ["🇮🇶 Arbil, Iraq", "IQ", [["Erbil", "city"]]],
+      ["🇮🇱 Akko, Israel", "IL", [["Acre", "city"]]],
+      ["🇱🇧 Beyrouth, Lebanon", "LB", [["Beirut", "city"]]],
+      ["🇸🇦 Makkah, Saudi Arabia", "SA", [["Mecca", "city"]]],
+      ["🇸🇾 Dimashq, Syria", "SY", [["Damascus", "city"]]],
+      ["🇹🇷 Antioch, Turkey", "TR", [["Antakya", "city"]]],
+      ["🇾🇪 Al Hudaydah, Yemen", "YE", [["Hodeidah", "city"]]],
+      // 非洲
+      ["🇩🇿 Wahran, Algeria", "DZ", [["Oran", "city"]]],
+      ["🇦🇴 Nova Lisboa, Angola", "AO", [["Huambo", "city"]]],
+      ["🇨🇩 Leopoldville, DR Congo", "CD", [["Kinshasa", "city"]]],
+      ["🇪🇹 Nazret, Ethiopia", "ET", [["Adama", "city"]]],
+      ["🇨🇮 Abidjan, Côte d'Ivoire", "CI", [["Abidjan", "city"]]],
+      ["🇱🇾 Tarablus, Libya", "LY", [["Tripoli", "city"]]],
+      ["🇲🇬 Tamatave, Madagascar", "MG", [["Toamasina", "city"]]],
+      ["🇲🇱 Tombouctou, Mali", "ML", [["Timbuktu", "city"]]],
+      ["🇲🇦 Dar el Beida, Morocco", "MA", [["Casablanca", "city"]]],
+      ["🇲🇿 Lourenço Marques, Mozambique", "MZ", [["Maputo", "city"]]],
+      ["🇿🇦 Kaapstad, South Africa", "ZA", [["Cape Town", "city"]]],
+      ["🇿🇼 Salisbury, Zimbabwe", "ZW", [["Harare", "city"]]],
+      ["🇬🇲 Bathurst, Gambia", "GM", [["Banjul", "city"]]],
+      ["🇸🇴 Xamar, Somalia", "SO", [["Mogadishu", "city"]]],
+      // 美洲
+      ["🇲🇽 Toluca, Estado de México, Mexico", "MX",
+        [["Toluca", "city"], ["State of Mexico", "state"]]],
+      ["🇨🇺 La Habana, Cuba", "CU", [["Havana", "city"]]],
+      ["🇬🇹 Xela, Guatemala", "GT", [["Quetzaltenango", "city"]]],
+      ["🇵🇪 Cuzco, Peru", "PE", [["Cusco", "city"]]],
+      ["🇨🇦 Terre-Neuve-et-Labrador, Canada", "CA",
+        [["Newfoundland and Labrador", "state"]]],
+    ];
+    for (const [place, cc, names] of cases) {
+      const text =
+        "### Aggron <:femalesign:1>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 32 · <:power:5> 2657\n" +
+        place + "\n" +
+        "### Crobat <:malesign:7>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 7 · <:power:5> 516\n" +
+        "🇫🇷 Bonneville, Haute-Savoie, France\n" +
+        "10.00000,20.00000";
+      const parsed = parser.parseAll(text);
+      parsed.coords[0].geo = {
+        countryCode: cc, country: "", state: "", stateCode: "",
+        city: names[0][0], road: "",
+        names: names.map(([name, kind]) => ({
+          name, kind, weight: kind === "city" ? 20000 : 5000,
+        })),
+      };
+      const mismatched = parser.assignCoords(parsed.spawns, parsed.coords);
+      assert.strictEqual(mismatched.length, 0, place + " coord not mismatched");
+      assert.ok(parsed.spawns[0].coord, place + " paired via alias");
+      assert.ok(!parsed.spawns[1].coord, place + " other not force-paired");
+    }
+    console.log("Place alias pairing every country (Europe/Asia/Middle East/Africa/Americas) ✓");
+  }
+
+  // 30) 形態括號不是城市＋座標位置任意：
+  //     Geodude Sugar Grove IL／Smoliv Chesapeake VA／
+  //     Shellos (East Sea) Buzō Saitama，座標在最後集中逆序、
+  //     最前面集中、交錯在每隻下面、自帶但配錯、混合位置，
+  //     都依地理段配對，城市不被 East Sea 蓋掉。
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    const GEO3 = {
+      "41.76900,-88.45200": ["US", [["Sugar Grove", "city"],
+        ["Kane County", "county"], ["Illinois", "state"]]],
+      "36.76800,-76.28700": ["US", [["Chesapeake", "city"],
+        ["Virginia", "state"]]],
+      "35.90000,139.60000": ["JP", [["Buzō", "city"], ["Saitama", "state"]]],
+    };
+    const spawnsText = [
+      "### Geodude <:malesign:1>\n" +
+      "<:IV:3> 100% (15/15/15) · <:level:4> 35 · <:power:5> 1000\n" +
+      "<:moveset:6> Rock Throw / Stone Edge\n" +
+      "🇺🇸 Sugar Grove, Illinois, United States",
+      "### Smoliv <:femalesign:1>\n" +
+      "<:IV:3> 100% (15/15/15) · <:level:4> 35 · <:power:5> 900\n" +
+      "<:moveset:6> Tackle / Energy Ball\n" +
+      "🇺🇸 Chesapeake, Virginia, United States",
+      "### Shellos (East Sea) <:femalesign:1>\n" +
+      "<:IV:3> 100% (15/15/15) · <:level:4> 35 · <:power:5> 800\n" +
+      "<:moveset:6> Mud Slap / Water Pulse\n" +
+      "🇯🇵 Buzō, Saitama, Japan",
+    ];
+    const C = ["41.76900,-88.45200", "36.76800,-76.28700", "35.90000,139.60000"];
+    const variants = {
+      // 座標集中在最後、逆序
+      end: spawnsText.join("\n") + "\n\n" + [C[2], C[1], C[0]].join("\n"),
+      // 座標集中在最前面、逆序（不可變成假的一筆）
+      front: [C[2], C[1], C[0]].join("\n") + "\n" + spawnsText.join("\n"),
+      // 交錯：每隻下面自己的座標
+      interleaved: spawnsText.map((s, i) => s + "\n" + C[i]).join("\n"),
+      // 自帶但配錯：Geodude 下面放 Chesapeake、Smoliv 下面放
+      // Sugar Grove，位置不可信任，依地理段換回來
+      swapped: spawnsText[0] + "\n" + C[1] + "\n" +
+               spawnsText[1] + "\n" + C[0] + "\n" +
+               spawnsText[2] + "\n" + C[2],
+      // 混合：一組在最前、一組在怪之間、一組在最後
+      mixed: C[2] + "\n" + spawnsText[0] + "\n" + C[0] + "\n" +
+             spawnsText[1] + "\n" + spawnsText[2] + "\n" + C[1],
+      // 座標集中在中間（第一隻之後）
+      middle: spawnsText[0] + "\n\n" + [C[1], C[2], C[0]].join("\n") +
+              "\n" + spawnsText[1] + "\n" + spawnsText[2],
+    };
+    for (const [name, text] of Object.entries(variants)) {
+      const parsed = parser.parseAll(text);
+      assert.strictEqual(parsed.spawns.length, 3,
+        name + " three spawns, no phantom");
+      assert.deepStrictEqual(parsed.spawns.map((s) => s.city),
+        ["Sugar Grove, Illinois", "Chesapeake, Virginia", "Buzō, Saitama"],
+        name + " cities (East Sea is form, not city)");
+      assert.strictEqual(parsed.coords.length, 3, name + " three coords");
+      for (const co of parsed.coords) {
+        const key = co.lat.toFixed(5) + "," + co.lon.toFixed(5);
+        const [cc, names] = GEO3[key];
+        co.geo = {
+          countryCode: cc, country: "", state: "", stateCode: "",
+          city: names[0][0], road: "",
+          names: names.map(([n, kind]) => ({
+            name: n, kind, weight: kind === "city" ? 20000 : 5000,
+          })),
+        };
+      }
+      const mismatched = parser.assignCoords(parsed.spawns, parsed.coords);
+      assert.strictEqual(mismatched.length, 0, name + " none mismatched");
+      assert.strictEqual(parsed.spawns[0].coord.lat, 41.769,
+        name + " Geodude gets Sugar Grove coord");
+      assert.strictEqual(parsed.spawns[1].coord.lat, 36.768,
+        name + " Smoliv gets Chesapeake coord");
+      assert.strictEqual(parsed.spawns[2].coord.lat, 35.9,
+        name + " Shellos gets Buzo coord");
+      const out = parser.formatSpawn(parsed.spawns[2], "sig");
+      assert.ok(out.includes("無殼海兔（東海）"), name + " Shellos form kept: " + out);
+      assert.ok(out.includes("Buzō, Saitama"), name + " Shellos place: " + out);
+    }
+    // 其他括號形態也不當城市
+    for (const [heading, place] of [
+      ["### Burmy (Plant Cloak) <:femalesign:1>", "🇯🇵 Toyonaka, Osaka, Japan"],
+      ["### Giratina (Origin Forme) <:malesign:1>", "🇺🇸 Bedford, Texas, United States"],
+      ["### Rotom (Heat) ⚲", "🇬🇧 London, United Kingdom"],
+      ["### Vivillon (Continental) <:femalesign:1>", "🇫🇷 Versailles, France"],
+      ["### Pumpkaboo (Super) <:femalesign:1>", "🇺🇸 Midland, Texas, United States"],
+      ["### Shellos (West Sea) <:malesign:1>", "🇯🇵 Toyonaka, Osaka, Japan"],
+      ["### Gastrodon (East Sea) <:femalesign:1>", "🇯🇵 Buzō, Saitama, Japan"],
+    ]) {
+      const parsed = parser.parseAll(
+        heading + "\n<:IV:3> 100% (15/15/15) · <:level:4> 35 · " +
+        "<:power:5> 1000\n" + place + "\n10.00000,20.00000");
+      assert.ok(parsed.spawns[0].city &&
+        !/cloak|forme|heat|continental|super|sea/i.test(parsed.spawns[0].city),
+        heading + " form not city, got " + parsed.spawns[0].city);
+    }
+    console.log("Form parentheses not city + coords front/middle/end/interleaved/swapped/mixed ✓");
+  }
+
   console.log("\nALL TESTS PASSED");
 })().catch((e) => {
   console.error(e);
