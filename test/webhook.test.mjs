@@ -1055,6 +1055,42 @@ async function postEvent(text, replyToken, userId) {
     console.log("Multilingual street alias pairing ✓");
   }
 
+  // 23. 捷克 kraj 別名 + 行政後綴剝除：Středočeský = Central Bohemian Region
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    const text =
+      "### Crobat <:femalesign:1> <:windy:2>\n" +
+      "<:IV:3> 100% (15/15/15) · <:level:4> 10 · <:power:5> 756\n" +
+      "<:moveset:6> Air Slash / Shadow Ball\n" +
+      "🇬🇧 Elgin, Moray, United Kingdom\n" +
+      "### Blaziken <:malesign:7> <:cloudy:8>\n" +
+      "<:IV:3> 100% (15/15/15) · <:level:4> 35 · <:power:5> 2644\n" +
+      "<:moveset:6> Fire Spin / Brave Bird\n" +
+      "🇨🇿 Unhošť, Středočeský, Czech Republic\n" +
+      "50.07687,14.17625";
+    const parsed = parser.parseAll(text);
+    parsed.coords[0].geo = {
+      countryCode: "CZ", country: "Czechia", state: "Central Bohemian Region",
+      stateCode: "", city: "Červený Újezd", road: "10134",
+      names: [
+        { name: "10134", kind: "road", weight: 9000 },
+        { name: "Červený Újezd", kind: "sub", weight: 8000 },
+        { name: "okres Praha-západ", kind: "county", weight: 5000 },
+        { name: "Central Bohemian Region", kind: "state", weight: 4000 },
+      ],
+    };
+    const mismatched = parser.assignCoords(parsed.spawns, parsed.coords);
+    assert.strictEqual(mismatched.length, 0, "Unhost coord not mismatched");
+    assert.ok(parsed.spawns[1].coord, "Blaziken paired via Stredocesky alias");
+    assert.ok(!parsed.spawns[0].coord, "Crobat not force-paired");
+    const out = parser.formatSpawn(parsed.spawns[1], "sig");
+    assert.ok(out.includes("50.07687,14.17625"), "Blaziken output has coord");
+    assert.ok(parser.formatSpawn(parsed.spawns[0], "sig").includes("座標未提供"),
+      "Crobat output coord missing");
+    console.log("Czech kraj alias pairing (Unhošť/Středočeský) ✓");
+  }
+
   console.log("\nALL TESTS PASSED");
 })().catch((e) => {
   console.error(e);
