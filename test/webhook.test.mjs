@@ -213,6 +213,16 @@ global.fetch = async (url, opts) => {
     } else if (cmd === "SET") {
       redisStore.set(args[1], args[2]);
       result = "OK";
+    } else if (cmd === "LPUSH") {
+      const list = redisStore.get(args[1]) || [];
+      list.unshift(args[2]);
+      redisStore.set(args[1], list);
+      result = list.length;
+    } else if (cmd === "LTRIM") {
+      const list = (redisStore.get(args[1]) || [])
+        .slice(Number(args[2]), Number(args[3]) + 1);
+      redisStore.set(args[1], list);
+      result = "OK";
     } else if (cmd === "DEL") {
       result = 0;
       for (const key of args.slice(1)) {
@@ -1740,7 +1750,7 @@ async function postEvent(text, replyToken, userId) {
     const { createRequire } = await import("node:module");
     const parser = createRequire(import.meta.url)("../lib/parser.cjs");
     const alias = parser.placeSegAlias;
-    assert.ok(Object.keys(alias).length >= 1300,
+    assert.ok(Object.keys(alias).length >= 2200,
       "alias table expanded, got " + Object.keys(alias).length);
     for (const [k, v] of Object.entries(alias)) {
       assert.strictEqual(parser.placeSegNorm(k), v,
@@ -1988,6 +1998,121 @@ async function postEvent(text, replyToken, userId) {
     assert.ok(out.endsWith("51.56097,0.04064"),
       "Poochyena coord half-up 5dp: " + out);
     console.log("Coordinate half-up rounding 5dp (decimal string) ✓");
+  }
+
+  // 解析紀錄：怪訊解析有 log＋Redis parse-log，署名登記不記
+  {
+    const logs = [];
+    const origLog = console.log;
+    console.log = (...a) => logs.push(a.join(" "));
+    try {
+      await postEvent(
+        "Pokemon: Poochyena (261:1367:0:2)\nIV: 15/15/15\nLevel: 30\n" +
+        "CP: 581\nSize: XXL\n\nLocation: 48.804369,2.116533\n" +
+        "Timestamp: 20:37:34\nNo cooldown",
+        "tok-parselog", "Uparseloguser");
+      await new Promise((r) => setTimeout(r, 50)); // Redis 非阻塞寫入
+      const parseLogs = logs.filter((l) => l.startsWith("[parse-log] "));
+      assert.strictEqual(parseLogs.length, 1, "one parse-log emitted");
+      const entry = JSON.parse(parseLogs[0].slice("[parse-log] ".length));
+      assert.ok(entry.input.includes("Poochyena"), "parse-log input kept");
+      assert.ok(Array.isArray(entry.output) &&
+        entry.output[0].includes("土狼犬"), "parse-log output kept");
+      assert.ok(!entry.user.includes("parseloguser"), "user masked");
+      const stored = redisStore.get("parse-log") || [];
+      assert.ok(stored.length >= 1 &&
+        stored[0].includes("Poochyena"), "redis parse-log stored");
+      assert.ok(redisCalls.some((a) => a[0] === "LTRIM" &&
+        a[1] === "parse-log"), "redis parse-log trimmed to 100");
+      // 署名登記不進 parse-log
+      logs.length = 0;
+      await postEvent("署名", "tok-siglog1", "Usigloguser");
+      await postEvent("🦀秘密署名🦀", "tok-siglog2", "Usigloguser");
+      await new Promise((r) => setTimeout(r, 50));
+      assert.ok(!logs.some((l) => l.startsWith("[parse-log]") &&
+        l.includes("秘密署名")), "signature not in parse-log");
+      assert.ok(!(redisStore.get("parse-log") || [])
+        .some((s) => s.includes("秘密署名")), "signature not in redis log");
+    } finally {
+      console.log = origLog;
+    }
+    console.log("parse-log emitted + redis stored, signature not logged ✓");
+  }
+
+
+  // 31) 地理表達深查補齊：行政區當地名／外語城市名／島嶼／
+  //     主要語言國名／縮寫暱稱，代表例逐類驗配對。
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    const cases = [
+      // 行政區當地名
+      ["🇫🇷 Annecy, Haute-Savoie, France", "FR", [["Annecy", "city"], ["Upper Savoy", "state"]]],
+      ["🇺🇦 Lviv, Lvivska, Ukraine", "UA", [["Lviv", "city"]]],
+      ["🇷🇺 Yakutsk, Yakutiya, Russia", "RU", [["Yakutsk", "city"], ["Sakha", "state"]]],
+      ["🇰🇿 Karaganda, Qaraghandy, Kazakhstan", "KZ", [["Karaganda", "city"]]],
+      ["🇺🇿 Tashkent, Toshkent, Uzbekistan", "UZ", [["Tashkent", "city"]]],
+      ["🇪🇬 Giza, Al Jizah, Egypt", "EG", [["Giza", "city"]]],
+      ["🇿🇦 Bloemfontein, Vrystaat, South Africa", "ZA", [["Bloemfontein", "city"], ["Free State", "state"]]],
+      ["🇮🇳 Guwahati, Asom, India", "IN", [["Guwahati", "city"], ["Assam", "state"]]],
+      ["🇯🇵 Chiba, Tiba, Japan", "JP", [["Chiba", "city"]]],
+      ["🇮🇩 Makassar, Celebes, Indonesia", "ID", [["Makassar", "city"], ["Sulawesi", "state"]]],
+      ["🇲🇲 Pathein, Irrawaddy, Myanmar", "MM", [["Pathein", "city"], ["Ayeyarwady", "state"]]],
+      ["🇨🇱 Temuco, La Araucanía, Chile", "CL", [["Temuco", "city"], ["Araucania", "state"]]],
+      ["🇨🇦 Vancouver, BC, Canada", "CA", [["Vancouver", "city"], ["British Columbia", "state"]]],
+      // 外語城市名
+      ["🇮🇹 Mailand, Italien", "IT", [["Milan", "city"]]],
+      ["🇵🇹 Lissabon, Portugal", "PT", [["Lisbon", "city"]]],
+      ["🇵🇱 Warschau, Polen", "PL", [["Warsaw", "city"]]],
+      ["🇫🇷 Nizza, Frankreich", "FR", [["Nice", "city"]]],
+      ["🇬🇧 Londres, Royaume Uni", "GB", [["London", "city"]]],
+      ["🇬🇧 Londres, Reino Unido", "GB", [["London", "city"]]],
+      ["🇬🇧 Londra, Regno Unito", "GB", [["London", "city"]]],
+      ["🇬🇧 Londen, Verenigd Koninkrijk", "GB", [["London", "city"]]],
+      ["🇷🇺 Moscou, Russie", "RU", [["Moscow", "city"]]],
+      ["🇨🇳 Pékin, Chine", "CN", [["Beijing", "city"]]],
+      ["🇯🇵 Tokio, Japan", "JP", [["Tokyo", "city"]]],
+      ["🇹🇷 Konstantinopel, Türkei", "TR", [["Istanbul", "city"]]],
+      ["🇪🇬 Kairo, Ägypten", "EG", [["Cairo", "city"]]],
+      ["🇲🇽 Mexiko Stadt, Mexiko", "MX", [["Mexico City", "city"]]],
+      // 島嶼／群島
+      ["🇪🇸 Palma, Mallorca, España", "ES", [["Palma", "city"], ["Majorca", "state"]]],
+      ["🇬🇷 Heraklion, Kriti, Greece", "GR", [["Heraklion", "city"], ["Crete", "state"]]],
+      ["🇨🇻 Praia, Cabo Verde", "CV", [["Praia", "city"], ["Cape Verde", "state"]]],
+      ["🇫🇰 Stanley, Malvinas", "FK", [["Stanley", "city"], ["Falkland Islands", "state"]]],
+      ["🇲🇻 Malé, Dhivehi Raajje", "MV", [["Male", "city"], ["Maldives", "state"]]],
+      ["🇹🇿 Zanzibar, Unguja, Tanzania", "TZ", [["Zanzibar", "city"]]],
+      ["🇵🇷 San Juan, Borinquen", "PR", [["San Juan", "city"], ["Puerto Rico", "state"]]],
+      ["🇮🇸 Reykjavík, Islandia", "IS", [["Reykjavik", "city"], ["Iceland", "state"]]],
+      // 縮寫暱稱
+      ["🇺🇸 NOLA, USA", "US", [["New Orleans", "city"]]],
+      ["🇿🇦 Joburg, South Africa", "ZA", [["Johannesburg", "city"]]],
+      ["🇭🇰 HK, Hong Kong", "HK", [["Hong Kong", "city"]]],
+      ["🇳🇿 AKL, New Zealand", "NZ", [["Auckland", "city"]]],
+    ];
+    for (const [place, cc, names] of cases) {
+      const text =
+        "### Aggron <:femalesign:1>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 32 · <:power:5> 2657\n" +
+        place + "\n" +
+        "### Crobat <:malesign:7>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 7 · <:power:5> 516\n" +
+        "🇫🇷 Bonneville, Haute-Savoie, France\n" +
+        "10.00000,20.00000";
+      const parsed = parser.parseAll(text);
+      parsed.coords[0].geo = {
+        countryCode: cc, country: "", state: "", stateCode: "",
+        city: names[0][0], road: "",
+        names: names.map(([name, kind]) => ({
+          name, kind, weight: kind === "city" ? 20000 : 5000,
+        })),
+      };
+      const mismatched = parser.assignCoords(parsed.spawns, parsed.coords);
+      assert.strictEqual(mismatched.length, 0, place + " coord not mismatched");
+      assert.ok(parsed.spawns[0].coord, place + " paired via deep alias");
+      assert.ok(!parsed.spawns[1].coord, place + " other not force-paired");
+    }
+    console.log("Deep geographic alias pairing (admin/exonym/island/country/abbr) ✓");
   }
 
   console.log("\nALL TESTS PASSED");
