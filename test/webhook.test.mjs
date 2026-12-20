@@ -1750,7 +1750,7 @@ async function postEvent(text, replyToken, userId) {
     const { createRequire } = await import("node:module");
     const parser = createRequire(import.meta.url)("../lib/parser.cjs");
     const alias = parser.placeSegAlias;
-    assert.ok(Object.keys(alias).length >= 4200,
+    assert.ok(Object.keys(alias).length >= 6300,
       "alias table expanded, got " + Object.keys(alias).length);
     for (const [k, v] of Object.entries(alias)) {
       assert.strictEqual(parser.placeSegNorm(k), v,
@@ -2120,7 +2120,7 @@ async function postEvent(text, replyToken, userId) {
   {
     const { createRequire } = await import("node:module");
     const parser = createRequire(import.meta.url)("../lib/parser.cjs");
-    assert.ok(Object.keys(parser.placeSegAlias).length >= 4200,
+    assert.ok(Object.keys(parser.placeSegAlias).length >= 6300,
       "round3 alias table, got " + Object.keys(parser.placeSegAlias).length);
     const cases = [
       // +14/+13/+12:45/+12/+11/+10:30/+10/+9:30/+9
@@ -2225,6 +2225,94 @@ async function postEvent(text, replyToken, userId) {
       assert.ok(out.includes(label), place + " tz " + label + ": " + out);
     }
     console.log("Round3 timezone-by-zone alias pairing + fractional tz labels ✓");
+  }
+
+  // 33) 第4輪：更多版本地名（UTC+14→-12 逐時區帶，各語言外語名／
+  //     二三級行政區／都會區／歷史名／羅馬字變體／島嶼村落／
+  //     機場碼與城市+州限定形）代表例配對，另一隻不硬配。
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    assert.ok(Object.keys(parser.placeSegAlias).length >= 6300,
+      "round4 alias table, got " + Object.keys(parser.placeSegAlias).length);
+    const cases = [
+      // +14~+8 太平洋／東亞／東南亞東部
+      ["🇵🇼 Babelthuap, Palau", "PW", [["Babeldaob", "city"]]],
+      ["🇵🇬 Herbertshohe, Papua New Guinea", "PG", [["Kokopo", "city"]]],
+      ["🇦🇺 Mulubinba, Australia", "AU", [["Newcastle", "city"]]],
+      ["🇯🇵 Sinzyuku, Japan", "JP", [["Shinjuku", "city"]]],
+      ["🇰🇷 Kangnam, South Korea", "KR", [["Gangnam", "city"]]],
+      ["🇨🇳 Shamchun, China", "CN", [["Shenzhen", "city"]]],
+      ["🇹🇼 Taihoku, Taiwan", "TW", [["Taipei", "city"]]],
+      ["🇵🇭 Maynilad, Philippines", "PH", [["Manila", "city"]]],
+      ["🇸🇬 Xinjiapo, Singapore", "SG", [["Singapore", "city"]]],
+      ["🇲🇳 Urga, Mongolia", "MN", [["Ulaanbaatar", "city"]]],
+      ["🇷🇺 Haishenwai, Russia", "RU", [["Vladivostok", "city"]]],
+      // +7~+3 東南亞西部／南亞／中亞／中東／東非
+      ["🇻🇳 Sai Gon, Vietnam", "VN", [["Ho Chi Minh", "city"]]],
+      ["🇮🇩 Soerabaja, Indonesia", "ID", [["Surabaya", "city"]]],
+      ["🇮🇳 Trivandrum, India", "IN", [["Thiruvananthapuram", "city"]]],
+      ["🇰🇿 Almaty, Qazaqstan", "KZ", [["Almaty", "city"], ["Kazakhstan", "state"]]],
+      ["🇺🇿 Boukhara, Uzbekistan", "UZ", [["Bukhara", "city"]]],
+      ["🇬🇪 Tbilisi, Sakartvelo", "GE", [["Tbilisi", "city"], ["Georgia", "state"]]],
+      ["🇹🇷 Constantinople, Turkey", "TR", [["Istanbul", "city"]]],
+      ["🇱🇧 Bayrut, Lebanon", "LB", [["Beirut", "city"]]],
+      ["🇪🇹 Addis Ababa, Abyssinia", "ET", [["Addis Ababa", "city"], ["Ethiopia", "state"]]],
+      ["🇹🇭 Bangkok, Siam", "TH", [["Bangkok", "city"], ["Thailand", "state"]]],
+      // +2~0 歐洲／北非／西非
+      ["🇬🇧 Londyn, United Kingdom", "GB", [["London", "city"]]],
+      ["🇫🇷 Pariz, France", "FR", [["Paris", "city"]]],
+      ["🇬🇷 Atena, Greece", "GR", [["Athens", "city"]]],
+      ["🇵🇹 Lisabon, Portugal", "PT", [["Lisbon", "city"]]],
+      ["🇭🇺 Budapeszt, Hungary", "HU", [["Budapest", "city"]]],
+      ["🇩🇰 Kopenhaga, Denmark", "DK", [["Copenhagen", "city"]]],
+      ["🇪🇬 Kahire, Egypt", "EG", [["Cairo", "city"]]],
+      ["🇲🇰 Uskup, North Macedonia", "MK", [["Skopje", "city"]]],
+      ["🇬🇷 Selanik, Greece", "GR", [["Thessaloniki", "city"]]],
+      ["🇬🇧 Eryri, United Kingdom", "GB", [["Snowdonia", "city"]]],
+      ["🇫🇷 Miarritze, France", "FR", [["Biarritz", "city"]]],
+      // -1~-5 大西洋／南美／加勒比／北美東部
+      ["🇬🇱 Godthab, Greenland", "GL", [["Nuuk", "city"]]],
+      ["🇫🇰 Stanley, Iles Malouines", "FK", [["Stanley", "city"], ["Falkland Islands", "state"]]],
+      ["🇧🇷 Curityba, Brazil", "BR", [["Curitiba", "city"]]],
+      ["🇧🇷 Nictheroy, Brazil", "BR", [["Niteroi", "city"]]],
+      ["🇨🇼 Willemstad, Curazao", "CW", [["Willemstad", "city"], ["Curacao", "state"]]],
+      ["🇺🇸 The Bronx, USA", "US", [["Bronx", "city"]]],
+      ["🇺🇸 Naptown, USA", "US", [["Indianapolis", "city"]]],
+      // -6~-12 北美中西部／墨西哥／太平洋東部
+      ["🇺🇸 ABQ, USA", "US", [["Albuquerque", "city"]]],
+      ["🇲🇽 Ah Kim Pech, Mexico", "MX", [["Campeche", "city"]]],
+      ["🇨🇦 Cape Dorset, Canada", "CA", [["Kinngait", "city"]]],
+      ["🇺🇸 Dgheyaytnu, USA", "US", [["Anchorage", "city"]]],
+      ["🇺🇸 Kamuela, Hawaii, USA", "US", [["Waimea", "city"], ["Hawaii", "state"]]],
+      ["🇺🇸 Mamterilleq, USA", "US", [["Bethel", "city"]]],
+      ["🇵🇫 Taiohae, Te Henua Enana", "PF", [["Taiohae", "city"], ["Marquesas", "state"]]],
+      ["🇨🇦 YVR, Canada", "CA", [["Vancouver", "city"]]],
+      ["🇺🇸 HNL, USA", "US", [["Honolulu", "city"]]],
+    ];
+    for (const [place, cc, names] of cases) {
+      const text =
+        "### Aggron <:femalesign:1>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 32 · <:power:5> 2657\n" +
+        place + "\n" +
+        "### Crobat <:malesign:7>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 7 · <:power:5> 516\n" +
+        "🇫🇷 Bonneville, Haute-Savoie, France\n" +
+        "10.00000,20.00000";
+      const parsed = parser.parseAll(text);
+      parsed.coords[0].geo = {
+        countryCode: cc, country: "", state: "", stateCode: "",
+        city: names[0][0], road: "",
+        names: names.map(([name, kind]) => ({
+          name, kind, weight: kind === "city" ? 20000 : 5000,
+        })),
+      };
+      const mismatched = parser.assignCoords(parsed.spawns, parsed.coords);
+      assert.strictEqual(mismatched.length, 0, place + " coord not mismatched");
+      assert.ok(parsed.spawns[0].coord, place + " paired via round4 alias");
+      assert.ok(!parsed.spawns[1].coord, place + " other not force-paired");
+    }
+    console.log("Round4 more-version place alias pairing (UTC+14 to -12) ✓");
   }
 
   console.log("\nALL TESTS PASSED");
