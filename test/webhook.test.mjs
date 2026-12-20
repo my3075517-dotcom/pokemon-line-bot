@@ -998,6 +998,63 @@ async function postEvent(text, replyToken, userId) {
     console.log("Place alias pairing all countries (Wien/München/Praha/Warszawa/Lisboa/Roma) ✓");
   }
 
+  // 22. 多語言小街道對照：縮寫/複合字/各語言街道類型都能配對
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    const cases = [
+      // [原文地名行, 國家碼, 反查 names（街道故意用另一種寫法）]
+      ["🇩🇪 Weinberg Str., Linz am Rhein, Germany", "DE",
+        [["Weinbergstraße", "road"], ["Remagen", "city"]]],
+      ["🇩🇪 Hauptstrasse, Berlin, Germany", "DE",
+        [["Hauptstraße", "road"], ["Potsdam", "city"]]],
+      ["🇫🇷 R. de la Paix, Paris, France", "FR",
+        [["Rue de la Paix", "road"], ["Boulogne", "city"]]],
+      ["🇪🇸 Calle Mayor, Madrid, Spain", "ES",
+        [["C. Mayor", "road"], ["Getafe", "city"]]],
+      ["🇮🇹 Via Roma, Milano, Italy", "IT",
+        [["V. Roma", "road"], ["Monza", "city"]]],
+      ["🇳🇱 Kerk Straat, Amsterdam, Netherlands", "NL",
+        [["Kerkstraat", "road"], ["Haarlem", "city"]]],
+      ["🇦🇹 Sankt Peter, Graz, Austria", "AT",
+        [["Saint Peter", "sub"], ["Linz", "city"]]],
+      ["🇩🇰 København, Denmark", "DK",
+        [["Copenhagen", "city"], ["Zealand", "state"]]],
+      ["🇵🇱 Łódź, Poland", "PL",
+        [["Lodz", "city"], ["Lodz Voivodeship", "state"]]],
+      ["🇩🇪 Nürnberg, Bayern, Germany", "DE",
+        [["Nuremberg", "city"], ["Bavaria", "state"]]],
+    ];
+    for (const [place, cc, names] of cases) {
+      const other = cc === "FR"
+        ? "🇩🇪 Linz am Rhein, Rheinland-Pfalz, Germany"
+        : "🇫🇷 Bonneville, Haute-Savoie, France";
+      const text =
+        "### Aggron <:femalesign:1>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 32 · <:power:5> 2657\n" +
+        "<:moveset:6> Dragon Tail / Brick Break\n" +
+        place + "\n" +
+        "### Crobat <:malesign:7>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 7 · <:power:5> 516\n" +
+        "<:moveset:6> Gust / Cross Poison\n" +
+        other + "\n" +
+        "50.55746,7.26856";
+      const parsed = parser.parseAll(text);
+      parsed.coords[0].geo = {
+        countryCode: cc, country: "", state: "", stateCode: "",
+        city: names[names.length - 1][0], road: "",
+        names: names.map(([name, kind]) => ({
+          name, kind, weight: kind === "road" ? 9000 : 7000,
+        })),
+      };
+      const mismatched = parser.assignCoords(parsed.spawns, parsed.coords);
+      assert.strictEqual(mismatched.length, 0, place + " coord not mismatched");
+      assert.ok(parsed.spawns[0].coord, place + " paired via street alias");
+      assert.ok(!parsed.spawns[1].coord, place + " other not force-paired");
+    }
+    console.log("Multilingual street alias pairing ✓");
+  }
+
   console.log("\nALL TESTS PASSED");
 })().catch((e) => {
   console.error(e);
