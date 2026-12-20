@@ -1962,6 +1962,34 @@ async function postEvent(text, replyToken, userId) {
     console.log("Form parentheses not city + coords front/middle/end/interleaved/swapped/mixed ✓");
   }
 
+  // 座標四捨五入五位：十進位字串進位，不受浮點誤差
+  // （0.040635 的 toFixed(5) 誤給 0.04063，正確 0.04064）
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    assert.strictEqual(parser.roundCoord5("0.040635"), "0.04064");
+    assert.strictEqual(parser.roundCoord5("51.560969"), "51.56097");
+    assert.strictEqual(parser.roundCoord5("-0.040635"), "-0.04064");
+    assert.strictEqual(parser.roundCoord5("-88.443305"), "-88.44331");
+    assert.strictEqual(parser.roundCoord5("36.12"), "36.12000");
+    assert.strictEqual(parser.roundCoord5("36"), "36.00000");
+    assert.strictEqual(parser.roundCoord5("-88"), "-88.00000");
+    assert.strictEqual(parser.roundCoord5("41.80768"), "41.80768");
+    assert.strictEqual(parser.roundCoord5("89.999995"), "90.00000");
+    assert.strictEqual(parser.roundCoord5("-0.000001"), "0.00000");
+    // 暴力攻X 原例整筆輸出
+    const parsed = parser.parseAll(
+      "Pokemon: Poochyena (261:1367:0:2)\nIV: 15/15/15\nLevel: 30\n" +
+      "CP: 581\nSize: XXL\n\nLocation: 51.560969,0.040635\n" +
+      "Timestamp: 20:37:34\nNo cooldown");
+    assert.strictEqual(parsed.coords.length, 1, "Poochyena coord parsed");
+    parser.assignCoords(parsed.spawns, parsed.coords);
+    const out = parser.formatSpawn(parsed.spawns[0], "sig");
+    assert.ok(out.endsWith("51.56097,0.04064"),
+      "Poochyena coord half-up 5dp: " + out);
+    console.log("Coordinate half-up rounding 5dp (decimal string) ✓");
+  }
+
   console.log("\nALL TESTS PASSED");
 })().catch((e) => {
   console.error(e);
