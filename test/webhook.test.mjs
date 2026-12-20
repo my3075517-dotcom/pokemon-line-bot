@@ -1750,7 +1750,7 @@ async function postEvent(text, replyToken, userId) {
     const { createRequire } = await import("node:module");
     const parser = createRequire(import.meta.url)("../lib/parser.cjs");
     const alias = parser.placeSegAlias;
-    assert.ok(Object.keys(alias).length >= 2200,
+    assert.ok(Object.keys(alias).length >= 4200,
       "alias table expanded, got " + Object.keys(alias).length);
     for (const [k, v] of Object.entries(alias)) {
       assert.strictEqual(parser.placeSegNorm(k), v,
@@ -2113,6 +2113,118 @@ async function postEvent(text, replyToken, userId) {
       assert.ok(!parsed.spawns[1].coord, place + " other not force-paired");
     }
     console.log("Deep geographic alias pairing (admin/exonym/island/country/abbr) ✓");
+  }
+
+  // 32) 第3輪：依時區 UTC+14→UTC-12 逐區（含分數時區與小區塊）
+  //     代表例配對＋時區標籤不傳錯（座標→IANA→offset 含 DST）。
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    assert.ok(Object.keys(parser.placeSegAlias).length >= 4200,
+      "round3 alias table, got " + Object.keys(parser.placeSegAlias).length);
+    const cases = [
+      // +14/+13/+12:45/+12/+11/+10:30/+10/+9:30/+9
+      ["🇰🇮 Kiritimati, Kiribati", "KI", [["Christmas Island", "city"]]],
+      ["🇹🇴 Nuku'alofa, Friendly Islands", "TO", [["Nuku'alofa", "city"], ["Tonga", "state"]]],
+      ["🇳🇿 Waitangi, Chatham Inseln", "NZ", [["Waitangi", "city"], ["Chatham", "state"]]],
+      ["🇳🇿 Akirana, New Zealand", "NZ", [["Auckland", "city"]]],
+      ["🇻🇺 Port Vila, New Hebrides", "VU", [["Port Vila", "city"], ["Vanuatu", "state"]]],
+      ["🇦🇺 Lord Howe Insel, Australia", "AU", [["Lord Howe", "city"]]],
+      ["🇦🇺 Wagga, Australia", "AU", [["Wagga Wagga", "city"]]],
+      ["🇦🇺 Adelaide, Sudaustralien", "AU", [["Adelaide", "city"], ["South Australia", "state"]]],
+      ["🇯🇵 Matsue, Simane, Japan", "JP", [["Matsue", "city"], ["Shimane", "state"]]],
+      ["🇰🇷 Songnam, South Korea", "KR", [["Seongnam", "city"]]],
+      // +8:45/+8/+7/+6:30/+6/+5:45/+5:30/+5/+4:30/+4/+3:30/+3
+      ["🇦🇺 Eucla WA, Australia", "AU", [["Eucla", "city"]]],
+      ["🇨🇳 Chengtu, China", "CN", [["Chengdu", "city"]]],
+      ["🇹🇼 Takao, Taiwan", "TW", [["Kaohsiung", "city"]]],
+      ["🇮🇩 Bandoeng, Indonesia", "ID", [["Bandung", "city"]]],
+      ["🇻🇳 Tourane, Vietnam", "VN", [["Da Nang", "city"]]],
+      ["🇲🇲 Yangon, Burma", "MM", [["Yangon", "city"], ["Myanmar", "state"]]],
+      ["🇰🇿 Tselinograd, Kazakhstan", "KZ", [["Astana", "city"]]],
+      ["🇳🇵 Kantipur, Nepal", "NP", [["Kathmandu", "city"]]],
+      ["🇮🇳 Calicut, India", "IN", [["Kozhikode", "city"]]],
+      ["🇵🇰 Pindi, Pakistan", "PK", [["Rawalpindi", "city"]]],
+      ["🇦🇫 Mazar i Sharif, Afghanistan", "AF", [["Mazar-e Sharif", "city"]]],
+      ["🇴🇲 Masqat, Oman", "OM", [["Muscat", "city"]]],
+      ["🇮🇷 Meshed, Iran", "IR", [["Mashhad", "city"]]],
+      ["🇮🇶 Basrah, Iraq", "IQ", [["Basra", "city"]]],
+      // +2/+1/+0/-1 小區塊與歐洲二級
+      ["🇪🇸 Sebta, España", "ES", [["Ceuta", "city"]]],
+      ["🇪🇸 Las Palmas de Gran Canaria, España", "ES", [["Las Palmas", "city"]]],
+      ["🇷🇺 Tilsit, Russia", "RU", [["Sovetsk", "city"]]],
+      ["🇬🇧 Llundain, United Kingdom", "GB", [["London", "city"]]],
+      ["🇬🇧 Rhydychen, United Kingdom", "GB", [["Oxford", "city"]]],
+      ["🇮🇪 Doire, Ireland", "IE", [["Derry", "city"]]],
+      ["🇩🇪 München, Oberbayern, Germany", "DE", [["Munich", "city"], ["Upper Bavaria", "state"]]],
+      ["🇫🇷 Pau, Upper Pyrenees, France", "FR", [["Pau", "city"], ["Pyrénées-Atlantiques", "state"]]],
+      ["🇬🇪 Tiflis, Georgia", "GE", [["Tbilisi", "city"]]],
+      // -2/-3/-3:30/-4/-5/-6/-8/-9/-9:30/-10/-11
+      ["🇫🇰 Puerto Argentino, Malvinas", "FK", [["Stanley", "city"]]],
+      ["🇵🇪 Cuzco, Peru", "PE", [["Cusco", "city"]]],
+      ["🇨🇦 St. John's, Terre-Neuve, Canada", "CA", [["St. John's", "city"], ["Newfoundland", "state"]]],
+      ["🇬🇱 Godthaab, Greenland", "GL", [["Nuuk", "city"]]],
+      ["🇨🇺 La Habana, Cuba", "CU", [["Havana", "city"]]],
+      ["🇬🇹 Xela, Guatemala", "GT", [["Quetzaltenango", "city"]]],
+      ["🇺🇸 Big Apple, USA", "US", [["New York", "city"]]],
+      ["🇺🇸 Atlanta, Peach State, USA", "US", [["Atlanta", "city"], ["Georgia", "state"]]],
+      ["🇺🇸 Anchorage, Last Frontier, USA", "US", [["Anchorage", "city"], ["Alaska", "state"]]],
+      ["🇵🇫 Taiohae, Marquesas", "PF", [["Taiohae", "city"]]],
+      ["🇺🇸 Honolulu, Aloha State, USA", "US", [["Honolulu", "city"], ["Hawaii", "state"]]],
+      ["🇼🇸 Apia, Samoa", "WS", [["Apia", "city"]]],
+    ];
+    for (const [place, cc, names] of cases) {
+      const text =
+        "### Aggron <:femalesign:1>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 32 · <:power:5> 2657\n" +
+        place + "\n" +
+        "### Crobat <:malesign:7>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 7 · <:power:5> 516\n" +
+        "🇫🇷 Bonneville, Haute-Savoie, France\n" +
+        "10.00000,20.00000";
+      const parsed = parser.parseAll(text);
+      parsed.coords[0].geo = {
+        countryCode: cc, country: "", state: "", stateCode: "",
+        city: names[0][0], road: "",
+        names: names.map(([name, kind]) => ({
+          name, kind, weight: kind === "city" ? 20000 : 5000,
+        })),
+      };
+      const mismatched = parser.assignCoords(parsed.spawns, parsed.coords);
+      assert.strictEqual(mismatched.length, 0, place + " coord not mismatched");
+      assert.ok(parsed.spawns[0].coord, place + " paired via round3 alias");
+      assert.ok(!parsed.spawns[1].coord, place + " other not force-paired");
+    }
+    // 時區標籤：分數時區與邊界小區塊，座標判 IANA 不傳錯
+    // （2026-12-20 北半球冬／南半球夏，含 DST 實際 offset）
+    const tzCases = [
+      ["Kiritimati", "🇰🇮", 1.87210, -157.42780, "𝑼𝑻𝑪+14"],
+      ["Waitangi", "🇳🇿", -43.95000, -176.56000, "𝑼𝑻𝑪+13:45"],
+      ["Auckland", "🇳🇿", -36.84850, 174.76330, "𝑼𝑻𝑪+13"],
+      ["Lord Howe", "🇦🇺", -31.55480, 159.08490, "𝑼𝑻𝑪+11"],
+      ["Adelaide", "🇦🇺", -34.92850, 138.60070, "𝑼𝑻𝑪+10:30"],
+      ["Broken Hill", "🇦🇺", -31.95390, 141.45390, "𝑼𝑻𝑪+10:30"],
+      ["Eucla", "🇦🇺", -31.67750, 128.88250, "𝑼𝑻𝑪+8:45"],
+      ["Yangon", "🇲🇲", 16.84090, 96.17350, "𝑼𝑻𝑪+6:30"],
+      ["Kathmandu", "🇳🇵", 27.71720, 85.32400, "𝑼𝑻𝑪+5:45"],
+      ["Kolkata", "🇮🇳", 22.57260, 88.36390, "𝑼𝑻𝑪+5:30"],
+      ["Kabul", "🇦🇫", 34.52890, 69.17140, "𝑼𝑻𝑪+4:30"],
+      ["Tehran", "🇮🇷", 35.68920, 51.38900, "𝑼𝑻𝑪+3:30"],
+      ["St. John's", "🇨🇦", 47.56150, -52.71260, "𝑼𝑻𝑪-3:30"],
+      ["Taiohae", "🇵🇫", "-8.91000", "-140.10000", "𝑼𝑻𝑪-9:30"],
+      ["Honolulu", "🇺🇸", 21.30990, -157.85810, "𝑼𝑻𝑪-10"],
+      ["Baker Island", "🇺🇸", 0.19360, -176.47690, "𝑼𝑻𝑪-12"],
+    ];
+    for (const [place, flag, lat, lon, label] of tzCases) {
+      const parsed = parser.parseAll(
+        "### Pikachu <:femalesign:1>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 20 · <:power:5> 600\n" +
+        flag + " " + place + "\n" + lat + "," + lon);
+      parsed.spawns[0].coord = parsed.coords[0];
+      const out = parser.formatSpawn(parsed.spawns[0], "");
+      assert.ok(out.includes(label), place + " tz " + label + ": " + out);
+    }
+    console.log("Round3 timezone-by-zone alias pairing + fractional tz labels ✓");
   }
 
   console.log("\nALL TESTS PASSED");
