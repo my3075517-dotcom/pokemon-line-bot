@@ -15,6 +15,10 @@ const replies = [];
 const pushes = [];
 let nominatimCalls = 0;
 let nominatimDelayMs = 0;
+let nominatimFail = false;
+let searchCalls = 0;
+let searchDelayMs = 0;
+let searchFail = false;
 let replyShouldFail = false;
 let redisGetPendingShouldFail = false;
 const GEO = {
@@ -78,7 +82,75 @@ const GEO = {
       country: "France", country_code: "fr",
     },
   },
+  // Gers, France（Ekans 原文 Borriglione, Nice，座標卻在土魯斯西邊）
+  "43.63084,1.03885": {
+    display_name: "Campblanc, L'Isle-Jourdain, Auch, Gers, Occitania, France",
+    address: {
+      hamlet: "Campblanc", village: "L'Isle-Jourdain",
+      municipality: "Auch", county: "Gers", state: "Occitania",
+      country: "France", country_code: "fr",
+    },
+  },
+  // Sasaguri, Fukuoka, Japan（Avalugg）
+  "33.59700,130.54303": {
+    display_name: "Sasaguri, Fukuoka, Japan",
+    address: {
+      town: "Sasaguri", state: "Fukuoka",
+      country: "Japan", country_code: "jp",
+    },
+  },
+  "34.75509,135.43665": {
+    display_name: "Toyonaka, Osaka, Japan",
+    address: { city: "Toyonaka", state: "Osaka", country: "Japan", country_code: "jp" },
+  },
+  "34.69370,135.50230": {
+    display_name: "Osaka, Japan",
+    address: { city: "Osaka", state: "Osaka", country: "Japan", country_code: "jp" },
+  },
+  "43.63090,1.03890": {
+    display_name: "Campblanc, L'Isle-Jourdain, Auch, Gers, Occitania, France",
+    address: {
+      hamlet: "Campblanc", village: "L'Isle-Jourdain",
+      municipality: "Auch", county: "Gers", state: "Occitania",
+      country: "France", country_code: "fr",
+    },
+  },
+  // Saint-Cyr-l'École, France（Versailles 鄰鎮，約 5 公里）
+  "48.81000,2.05000": {
+    display_name: "Saint-Cyr-l'École, Yvelines, France",
+    address: {
+      city: "Saint-Cyr-l'École", county: "Yvelines",
+      country: "France", country_code: "fr",
+    },
+  },
 };
+// Nominatim search（原文地點正查）mock：query 關鍵字 → 結果
+const SEARCH = [
+  ["Nice", [{
+    lat: "43.69500", lon: "7.27100",
+    display_name: "Borriglione, Nice, Alpes-Maritimes, France",
+    boundingbox: ["43.68000", "43.71000", "7.25000", "7.29000"],
+    name: "Borriglione",
+    address: { suburb: "Borriglione", city: "Nice",
+      county: "Alpes-Maritimes", country: "France", country_code: "fr" },
+  }]],
+  ["Versailles", [{
+    lat: "48.80437", lon: "2.11653",
+    display_name: "Versailles, Yvelines, France",
+    boundingbox: ["48.78000", "48.83000", "2.09000", "2.15000"],
+    name: "Versailles",
+    address: { city: "Versailles", county: "Yvelines",
+      country: "France", country_code: "fr" },
+  }]],
+  ["San Marcos", [{
+    lat: "33.14340", lon: "-117.16610",
+    display_name: "San Marcos, San Diego County, California, United States",
+    boundingbox: ["33.10000", "33.19000", "-117.22000", "-117.11000"],
+    name: "San Marcos",
+    address: { city: "San Marcos", county: "San Diego County",
+      state: "California", country: "United States", country_code: "us" },
+  }]],
+];
 
 global.fetch = async (url, opts) => {
   const u = String(url);
@@ -125,11 +197,30 @@ global.fetch = async (url, opts) => {
     if (nominatimDelayMs) {
       await new Promise((r) => setTimeout(r, nominatimDelayMs));
     }
+    if (nominatimFail) {
+      return { ok: false, status: 503, json: async () => ({}) };
+    }
     const m = u.match(/lat=([\d.-]+)&lon=([\d.-]+)/);
     const key = Number(m[1]).toFixed(5) + "," + Number(m[2]).toFixed(5);
-    const geo = GEO[key] || GEO["32.93311,-96.74969"];
+    // San Marcos 一帶座標反查回 San Marcos（多隻平行驗證測試）
+    const nearSanMarcos = Number(m[1]) > 33 && Number(m[1]) < 34 &&
+      Number(m[2]) > -118 && Number(m[2]) < -117;
+    const geo = GEO[key] || (nearSanMarcos
+      ? GEO["33.14340,-117.16610"] : GEO["32.93311,-96.74969"]);
     assert.ok(geo, "unexpected geocode coord " + key);
     return { ok: true, status: 200, json: async () => geo };
+  }
+  if (u.startsWith("https://nominatim.openstreetmap.org/search")) {
+    searchCalls++;
+    if (searchDelayMs) {
+      await new Promise((r) => setTimeout(r, searchDelayMs));
+    }
+    if (searchFail) {
+      return { ok: false, status: 503, json: async () => [] };
+    }
+    const q = decodeURIComponent((u.match(/[?&]q=([^&]*)/) || [])[1] || "");
+    const hit = SEARCH.find(([kw]) => q.includes(kw));
+    return { ok: true, status: 200, json: async () => (hit ? hit[1] : []) };
   }
   throw new Error("unexpected fetch " + u);
 };
@@ -341,7 +432,9 @@ async function postEvent(text, replyToken, userId) {
   assert.ok(!text.includes("進化：巨沼怪"), "evolution merged into pvp line");
   assert.ok(text.includes("成本：星星沙子 8800、糖果 8、糖果XL 0"), "cost zh: " + text);
   assert.ok(text.includes("⏰ 26 मिनट में गायब होगा"));
-  assert.ok(text.includes("🇺🇸 Richardson, Texas  𝑼𝑻𝑪-6"));
+  // webhook 已接 assignCoordsVerified 反查驗證 → 顯示 Richardson, Texas
+  assert.ok(text.includes("🇺🇸 Richardson, Texas  𝑼𝑻𝑪-6"),
+    "Richardson place line: " + text);
   assert.ok(text.endsWith("32.93311,-96.74969"));
 
   // 3) 暴力攻格式（無剩餘時間、性別代碼 01=♂、反查補地名）
@@ -502,7 +595,7 @@ async function postEvent(text, replyToken, userId) {
   process.env.UPSTASH_REDIS_REST_TOKEN = "test-redis-token";
   console.log("storage missing graceful ✓");
 
-  // 7) 一次貼 10 隻（每隻自己區塊帶座標）→ 不反查、reply 5 + push 5、快速回覆
+  // 7) 一次貼 10 隻（每隻自己區塊帶座標）→ 平行反查驗證、reply 5 + push 5
   const epoch2 = Math.floor(Date.now() / 1000) + 20 * 60;
   const oneSpawn = (i) =>
     "### Lucario <:malesign:1516318602201141329>\n" +
@@ -513,7 +606,7 @@ async function postEvent(text, replyToken, userId) {
     (33.1 + i * 0.01).toFixed(5) + ",-117.16610";
   const tenSpawns = Array.from({ length: 10 }, (_, i) => oneSpawn(i)).join("\n\n");
   nominatimCalls = 0;
-  nominatimDelayMs = 3000; // 反查再慢也不該影響：結構配對免反查
+  nominatimDelayMs = 1000; // 每筆反查 1 秒、平行 4 路驗證不拖爆
   pushes.length = 0;
   let t0 = Date.now();
   reply = await postEvent(tenSpawns, "token-many-1", "Umany");
@@ -524,8 +617,12 @@ async function postEvent(text, replyToken, userId) {
   assert.strictEqual(pushes[0].messages.length, 5, "push remaining 5");
   assert.ok(reply.messages[0].text.includes("𝑪𝑷 2400"));
   assert.ok(pushes[0].messages[4].text.includes("𝑪𝑷 2409"), "10th spawn delivered");
-  assert.strictEqual(nominatimCalls, 0, "structural pairing skips geocode");
-  assert.ok(elapsed < 3000, "fast reply, took " + elapsed + "ms");
+  assert.strictEqual(nominatimCalls, 10,
+    "structural pairing now reverse-verifies each coord");
+  assert.ok(elapsed < 10000, "parallel verify reply, took " + elapsed + "ms");
+  assert.ok(reply.messages.concat(pushes[0].messages)
+    .every((m) => !m.text.includes("座標未提供") && m.text.includes("San Marcos")),
+    "10 structural all paired after verification");
   console.log("10 spawns structural, reply+push, " + elapsed + "ms ✓");
 
   // 8) 座標集中在最後（要反查配對）+ 反查很慢 → 平行+預算，不拖爆
@@ -1354,6 +1451,188 @@ async function postEvent(text, replyToken, userId) {
       assert.ok(!parsed.spawns[1].coord, place + " other not force-paired");
     }
     console.log("NZ/AU alias pairing (Māori/indigenous dual names, AU state abbr, islands) ✓");
+  }
+
+  // 27. 同國遠地座標不硬配：原文 Borriglione, Nice、座標在 Gers
+  //     （反查段一段對不上＋正查 Nice 距離約 470 公里 > 50）
+  //     → 座標未提供、不給 UTC/local、座標列 mismatched。
+  //     鄰鎮（Versailles 原文、座標鄰鎮 5 公里）照配；
+  //     州段對上（Unhošť/Linz）不查正查照配；查不到照舊配；
+  //     多隻結構配對平行驗證不拖爆；暴力攻無地名不驗證。
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    const ekans =
+      ":flag_fr: ***Ekans*** <a:23:396694664734048256>" +
+      "<a:shiny:622469442395439135> IV100 (A15/D15/S15) **CP795** **L30** " +
+      "♀ (DSP in 23m30s) - *Borriglione, Nice*\n43.630838,1.038845";
+    {
+      const parsed = parser.parseAll(ekans);
+      searchCalls = 0;
+      const mismatched = await parser.assignCoordsVerified(
+        parsed.spawns, parsed.coords);
+      assert.strictEqual(searchCalls, 1, "forward geocode Nice once");
+      assert.ok(!parsed.spawns[0].coord, "Ekans far coord not paired");
+      assert.strictEqual(mismatched.length, 1, "Ekans coord mismatched");
+      assert.strictEqual(mismatched[0].lat, 43.630838);
+      const out = parser.formatSpawn(parsed.spawns[0], "sig");
+      assert.ok(out.includes("座標未提供"), "Ekans output coord missing");
+      assert.ok(!out.includes("𝑼𝑻𝑪"), "Ekans no UTC for far coord");
+      assert.ok(!out.includes("𝑳𝒐𝒄𝒂𝒍"), "Ekans no local time for far coord");
+      assert.ok(!out.includes("43.63084"), "Ekans output no far coord");
+    }
+    // ### 格式同例也擋
+    {
+      const parsed = parser.parseAll(
+        "### Ekans <:femalesign:1>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 30 · <:power:5> 795\n" +
+        "🇫🇷 Borriglione, Nice, France\n43.630838,1.038845");
+      const mismatched = await parser.assignCoordsVerified(
+        parsed.spawns, parsed.coords);
+      assert.ok(!parsed.spawns[0].coord, "### Ekans far coord not paired");
+      assert.strictEqual(mismatched.length, 1, "### Ekans mismatched");
+    }
+    // 鄰鎮照配：Versailles 原文、座標在 Saint-Cyr-l'École（約 5 公里）
+    {
+      const parsed = parser.parseAll(
+        "### Ekans <:femalesign:1>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 30 · <:power:5> 795\n" +
+        "🇫🇷 Versailles, France\n48.81000,2.05000");
+      const mismatched = await parser.assignCoordsVerified(
+        parsed.spawns, parsed.coords);
+      assert.strictEqual(mismatched.length, 0, "Versailles neighbor not mismatched");
+      assert.ok(parsed.spawns[0].coord, "Versailles neighbor coord paired");
+    }
+    // 州段對上不打正查：Unhošť（Středočeský）／Linz（Rheinland-Pfalz）
+    for (const [place, cc, names] of [
+      ["🇨🇿 Unhošť, Středočeský, Czech Republic", "CZ",
+        [["Červený Újezd", "sub"], ["Central Bohemian Region", "state"]]],
+      ["🇩🇪 Linz am Rhein, Rheinland-Pfalz, Germany", "DE",
+        [["Remagen", "city"], ["Rhineland-Palatinate", "state"]]],
+    ]) {
+      const parsed = parser.parseAll(
+        "### Blaziken <:malesign:1>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 35 · <:power:5> 2644\n" +
+        place + "\n50.07687,14.17625");
+      parsed.coords[0].geo = {
+        countryCode: cc, country: "", state: names[1][0], stateCode: "",
+        city: names[0][0], road: "",
+        names: names.map(([name, kind]) => ({ name, kind, weight: 5000 })),
+      };
+      searchCalls = 0;
+      const mismatched = await parser.assignCoordsVerified(
+        parsed.spawns, parsed.coords);
+      assert.strictEqual(searchCalls, 0, place + " state match skips forward");
+      assert.strictEqual(mismatched.length, 0, place + " not mismatched");
+      assert.ok(parsed.spawns[0].coord, place + " paired via state segment");
+    }
+    // 只寫州名：Texas 原文、州內遠地座標州段對上照配
+    {
+      const parsed = parser.parseAll(
+        ":flag_us: ***Ekans*** <a:23:1> IV100 (A15/D15/S15) **CP795** " +
+        "**L30** ♀ (DSP in 23m) - *Texas*\n31.76190,-106.48500");
+      parsed.coords[0].geo = {
+        countryCode: "US", country: "United States", state: "Texas",
+        stateCode: "TX", city: "El Paso", road: "",
+        names: [{ name: "El Paso", kind: "city", weight: 7000 },
+                { name: "Texas", kind: "state", weight: 5000 }],
+      };
+      const mismatched = await parser.assignCoordsVerified(
+        parsed.spawns, parsed.coords);
+      assert.strictEqual(mismatched.length, 0, "Texas-only not mismatched");
+      assert.ok(parsed.spawns[0].coord, "Texas-only far in-state paired");
+    }
+    // 查不到照舊配：反查失敗、正查失敗都不誤殺
+    {
+      nominatimFail = true;
+      const parsed = parser.parseAll(ekans);
+      // 座標改一組沒快取的，避免 reverseGeoCache 命中
+      parsed.coords[0].lat = 43.640838;
+      const mismatched = await parser.assignCoordsVerified(
+        parsed.spawns, parsed.coords);
+      nominatimFail = false;
+      assert.strictEqual(mismatched.length, 0, "reverse fail not mismatched");
+      assert.ok(parsed.spawns[0].coord, "reverse fail keeps pairing");
+    }
+    {
+      searchFail = true;
+      // 換未快取的地名（Nice 正查結果已進 forwardGeoCache）
+      const parsed = parser.parseAll(ekans.replace("Nice", "Cannes"));
+      const mismatched = await parser.assignCoordsVerified(
+        parsed.spawns, parsed.coords);
+      searchFail = false;
+      assert.strictEqual(mismatched.length, 0, "forward fail not mismatched");
+      assert.ok(parsed.spawns[0].coord, "forward fail keeps structural pairing");
+    }
+    // 多隻結構配對平行驗證：10 隻反查各 300ms、平行 4 路不拖爆，
+    // 同地名正查去重只打一次（反查段對不上、正查距離內照配）
+    {
+      const epoch3 = Math.floor(Date.now() / 1000) + 20 * 60;
+      const ten = Array.from({ length: 10 }, (_, i) =>
+        "### Lucario <:malesign:1>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 35 · <:power:5> " + (2400 + i) + "\n" +
+        "Despawns <t:" + epoch3 + ":R> (<t:" + epoch3 + ":t>)\n" +
+        "🇺🇸 San Marcos, California, United States\n\n" +
+        (33.20 + i * 0.01).toFixed(5) + ",-117.16610").join("\n\n");
+      const parsed = parser.parseAll(ten);
+      nominatimDelayMs = 300;
+      searchCalls = 0;
+      const t1 = Date.now();
+      const mismatched = await parser.assignCoordsVerified(
+        parsed.spawns, parsed.coords, { budgetMs: 20000 });
+      const took = Date.now() - t1;
+      nominatimDelayMs = 0;
+      assert.strictEqual(mismatched.length, 0, "10 structural none mismatched");
+      assert.ok(parsed.spawns.every((s) => s.coord), "10 structural all paired");
+      assert.ok(searchCalls <= 1, "same place forward deduped, got " + searchCalls);
+      assert.ok(took < 3000, "10 structural verify fast, took " + took + "ms");
+    }
+    // 暴力攻無原文地名：不驗證、不打正查，座標照配補地名
+    {
+      const parsed = parser.parseAll(
+        "Pokemon: Flamigo (973:3285:0:1)\nIV: 15/15/15\nLevel: 31\n" +
+        "CP: 2402\nSize: XXL\n\nLocation: 48.804369,2.116533\n" +
+        "Timestamp: 17:29:37\nNo cooldown");
+      searchCalls = 0;
+      const mismatched = await parser.assignCoordsVerified(
+        parsed.spawns, parsed.coords);
+      assert.strictEqual(searchCalls, 0, "no-place spawn skips forward");
+      assert.strictEqual(mismatched.length, 0, "no-place not mismatched");
+      assert.ok(parsed.spawns[0].coord, "no-place coord paired");
+    }
+    console.log("Same-country far coord rejected (Ekans Nice/Gers), neighbor/state/offline kept ✓");
+  }
+
+
+  // 28) Ekans 同國遠地座標經 webhook handler：不硬配、座標未提供、無 UTC
+  {
+    _test.geoMemoryCache.delete("43.63090,1.03890");
+    _test.forwardMemoryCache.clear();
+    redisStore.delete("geo:43.63090,1.03890");
+    for (const k of [...redisStore.keys()]) {
+      if (k.startsWith("fwd:")) redisStore.delete(k);
+    }
+    nominatimCalls = 0;
+    searchCalls = 0;
+    const reply = await postEvent(
+      ":flag_fr: ***Ekans*** <a:23:396694664734048256>" +
+      "<a:shiny:622469442395439135> IV100 (A15/D15/S15) **CP795** " +
+      "**L30** ♀ (DSP in 23m30s) - *Nice*\n43.630900,1.038900",
+      "token-ekans-webhook", "Uekans");
+    const all = reply.messages.map((m) => m.text).join("\n");
+    assert.ok(all.includes("#0023 阿柏蛇"), "Ekans parsed: " + all);
+    assert.ok(all.includes("座標未提供"), "Ekans webhook coord missing: " + all);
+    assert.ok(!all.includes("43.63090,1.03890\n") || all.includes("沒有硬配"),
+      "Ekans coord only in mismatch note");
+    assert.ok(!reply.messages[0].text.includes("𝑼𝑻𝑪"),
+      "Ekans webhook no UTC: " + reply.messages[0].text);
+    assert.ok(!reply.messages[0].text.includes("𝑳𝒐𝒄𝒂𝒍"),
+      "Ekans webhook no local time");
+    assert.ok(reply.messages[0].text.endsWith("座標未提供"),
+      "Ekans webhook last line missing coord");
+    assert.strictEqual(nominatimCalls, 1, "Ekans reverse once");
+    assert.strictEqual(searchCalls, 1, "Ekans forward Nice once");
+    console.log("Ekans Nice/Gers rejected through webhook ✓");
   }
 
   console.log("\nALL TESTS PASSED");
