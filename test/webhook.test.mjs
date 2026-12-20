@@ -1091,6 +1091,71 @@ async function postEvent(text, replyToken, userId) {
     console.log("Czech kraj alias pairing (Unhošť/Středočeský) ✓");
   }
 
+  // 24. 美國地名對照：St 位置判斷、Ft/Mt/Pt、城市別名、行政後綴、夏威夷
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    const cases = [
+      ["🇺🇸 St. Louis, Missouri, United States", "US",
+        [["Saint Louis", "city"], ["Missouri", "state"]]],
+      ["🇺🇸 Saint Paul, Minnesota, United States", "US",
+        [["St. Paul", "city"], ["Minnesota", "state"]]],
+      ["🇺🇸 Ft. Worth, Texas, United States", "US",
+        [["Fort Worth", "city"], ["Texas", "state"]]],
+      ["🇺🇸 Mt. Vernon, New York, United States", "US",
+        [["Mount Vernon", "city"], ["New York", "state"]]],
+      ["🇺🇸 St. Pete, Florida, United States", "US",
+        [["Saint Petersburg", "city"], ["Florida", "state"]]],
+      ["🇺🇸 NYC, New York, United States", "US",
+        [["New York", "city"], ["New York", "state"]]],
+      ["🇺🇸 Washington DC, United States", "US",
+        [["District of Columbia", "state"], ["Capitol Hill", "sub"]]],
+      ["🇺🇸 Kansas City, Missouri, United States", "US",
+        [["Kansas", "city"], ["Missouri", "state"]]],
+      ["🇺🇸 Main St, Springfield, Illinois, United States", "US",
+        [["Main Street", "road"], ["Decatur", "city"]]],
+      ["🇺🇸 St. Mary St, Boston, Massachusetts, United States", "US",
+        [["Saint Mary Street", "road"], ["Cambridge", "city"]]],
+      ["🇺🇸 Honolulu, Hawaiʻi, United States", "US",
+        [["Honolulu", "city"], ["Hawaii", "state"]]],
+      ["🇺🇸 Kailua, Oʻahu, United States", "US",
+        [["Kailua", "city"], ["Oahu", "state"]]],
+      ["🇺🇸 Sault Ste. Marie, Michigan, United States", "US",
+        [["Sault Saint Marie", "city"], ["Michigan", "state"]]],
+      ["🇺🇸 Pt. Arthur, Texas, United States", "US",
+        [["Port Arthur", "city"], ["Texas", "state"]]],
+      ["🇺🇸 San José, California, United States", "US",
+        [["San Jose", "city"], ["California", "state"]]],
+      ["🇺🇸 Agana, Guam", "GU",
+        [["Hagatna", "city"], ["Guam", "state"]]],
+    ];
+    for (const [place, cc, names] of cases) {
+      const text =
+        "### Aggron <:femalesign:1>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 32 · <:power:5> 2657\n" +
+        "<:moveset:6> Dragon Tail / Brick Break\n" +
+        place + "\n" +
+        "### Crobat <:malesign:7>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 7 · <:power:5> 516\n" +
+        "<:moveset:6> Gust / Cross Poison\n" +
+        "🇫🇷 Bonneville, Haute-Savoie, France\n" +
+        "50.55746,7.26856";
+      const parsed = parser.parseAll(text);
+      parsed.coords[0].geo = {
+        countryCode: cc, country: "", state: "", stateCode: "",
+        city: names[0][0], road: "",
+        names: names.map(([name, kind]) => ({
+          name, kind, weight: kind === "road" ? 9000 : 7000,
+        })),
+      };
+      const mismatched = parser.assignCoords(parsed.spawns, parsed.coords);
+      assert.strictEqual(mismatched.length, 0, place + " coord not mismatched");
+      assert.ok(parsed.spawns[0].coord, place + " paired via US alias");
+      assert.ok(!parsed.spawns[1].coord, place + " other not force-paired");
+    }
+    console.log("US place alias pairing (St/Ft/Mt/Pt/NYC/DC/Hawaii) ✓");
+  }
+
   console.log("\nALL TESTS PASSED");
 })().catch((e) => {
   console.error(e);
