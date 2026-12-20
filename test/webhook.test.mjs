@@ -147,6 +147,25 @@ const GEO = {
       country: "France", country_code: "fr",
     },
   },
+  // Herzogenrath, Germany 國界邊座標：zoom18 反查跳到荷蘭 Kerkrade
+  "50.90165,6.08151": {
+    display_name: "56D-I, Rimburgerweg, Broekveld, Eygelshoven, Kerkrade, Limburg, Netherlands, 6471 XX, Netherlands",
+    address: {
+      house_number: "56D-I", road: "Rimburgerweg", hamlet: "Broekveld",
+      village: "Eygelshoven", municipality: "Kerkrade", state: "Limburg",
+      "ISO3166-2-lvl4": "NL-LI", region: "Netherlands",
+      postcode: "6471 XX", country: "Netherlands", country_code: "nl",
+    },
+  },
+  // Tuzla, Istanbul, Turkey（原文 Sultanbeyli, Kocaeli 段對不上）
+  "40.87946,29.31737": {
+    display_name: "Aydınlı Mahallesi, Tuzla, Istanbul, Marmara Region, 34953, Turkey",
+    address: {
+      suburb: "Aydınlı Mahallesi", town: "Tuzla", province: "Istanbul",
+      region: "Marmara Region", postcode: "34953",
+      country: "Turkey", country_code: "tr",
+    },
+  },
 };
 // Nominatim search（原文地點正查）mock：query 關鍵字 → 結果
 const SEARCH = [
@@ -180,6 +199,16 @@ const SEARCH = [
     name: "San Marcos",
     address: { city: "San Marcos", county: "San Diego County",
       state: "California", country: "United States", country_code: "us" },
+  }]],
+  // Herzogenrath 正查範圍框包含國界邊座標 50.90165,6.08151
+  ["Herzogenrath", [{
+    lat: "50.8684545", lon: "6.0950514",
+    display_name: "Herzogenrath, Aachen (district), North Rhine-Westphalia, 52134, Germany",
+    boundingbox: ["50.8077152", "50.9134609", "6.0573603", "6.1455064"],
+    name: "Herzogenrath", addresstype: "town",
+    address: { town: "Herzogenrath", county: "Aachen (district)",
+      state: "North Rhine-Westphalia", "ISO3166-2-lvl4": "DE-NW",
+      postcode: "52134", country: "Germany", country_code: "de" },
   }]],
 ];
 
@@ -1566,6 +1595,53 @@ async function postEvent(text, replyToken, userId) {
         parsed.spawns, parsed.coords);
       assert.strictEqual(mismatched.length, 0, "inside bbox not mismatched");
       assert.ok(parsed.spawns[0].coord, "inside bbox coord paired");
+    }
+    // 國界邊反查跳鄰國照配：Herzogenrath, Nordrhein-Westfalen 原文、
+    // 座標反查成 Kerkrade, Limburg, Netherlands（國家矛盾＋段全對不上），
+    // 但座標在 Herzogenrath 正查範圍框內 → 配，國旗照原文 🇩🇪 不變 🇳🇱
+    {
+      const parsed = parser.parseAll(
+        "### Lucario <:femalesign:1516319198350020819> <:cloudy:1516326933728723075>\n" +
+        "<:IV:1516296225471729727> 100% (15/15/15) · <:level:1516295705927487548> 35 · <:power:1516295294944280777> 2510\n" +
+        "<:moveset:1516296788250988604> Bullet Punch / Shadow Ball\n" +
+        "Despawns <t:1797780143:R> (<t:1797780143:t>)\n" +
+        "🇩🇪 Herzogenrath, Nordrhein-Westfalen, Germany\n" +
+        "50.90165,6.08151");
+      const mismatched = await parser.assignCoordsVerified(
+        parsed.spawns, parsed.coords);
+      assert.strictEqual(mismatched.length, 0, "Herzogenrath border not mismatched");
+      assert.ok(parsed.spawns[0].coord, "Herzogenrath border coord paired");
+      assert.strictEqual(parsed.coords[0].geo.countryCode, "NL",
+        "Herzogenrath reverse snapped to NL");
+      parser.reconcileSpawnGeo(parsed.spawns[0]);
+      const out = parser.formatSpawn(parsed.spawns[0], "sig");
+      assert.ok(out.includes("🇩🇪 Herzogenrath, Nordrhein-Westfalen"),
+        "Herzogenrath flag stays DE: " + out);
+      assert.ok(!out.includes("🇳🇱"), "Herzogenrath no NL flag");
+      assert.ok(out.includes("50.90165,6.08151"), "Herzogenrath coord shown");
+      assert.ok(!out.includes("座標未提供"), "Herzogenrath coord not missing");
+    }
+    // 國家/省份寫錯照拒：Sultanbeyli, Kocaeli＋Gloucester 兩隻、
+    // 座標在 Tuzla, Istanbul，正查 Sultanbeyli, Kocaeli 無結果、
+    // 段對不上 → 兩隻都不配、座標列 mismatched（不因邊界救回亂配）
+    {
+      const parsed = parser.parseAll(
+        "### Incineroar <:malesign:1516318602201141329> <:sunny:1516326870264844358>\n" +
+        "<:IV:1516296225471729727> 100% (15/15/15) · <:level:1516295705927487548> 23 · <:power:1516295294944280777> 1969\n" +
+        "<:moveset:1516296788250988604> Fire Fang / Darkest Lariat\n" +
+        "Despawns <t:1797780616:R> (<t:1797780616:t>)\n" +
+        "🇹🇷 Sultanbeyli, Kocaeli, Turkey\n" +
+        "### Crobat <:femalesign:1516319198350020819> <:windy:1516327107171455146>\n" +
+        "<:IV:1516296225471729727> 100% (15/15/15) · <:level:1516295705927487548> 8 · <:power:1516295294944280777> 596\n" +
+        "<:moveset:1516296788250988604> Gust / Shadow Ball\n" +
+        "Despawns <t:1797778357:R> (<t:1797778357:t>)\n" +
+        "🇬🇧 Gloucester, Gloucestershire, United Kingdom\n" +
+        "40.87946,29.31737");
+      const mismatched = await parser.assignCoordsVerified(
+        parsed.spawns, parsed.coords);
+      assert.strictEqual(mismatched.length, 1, "Sultanbeyli/Tuzla mismatched");
+      assert.ok(!parsed.spawns[0].coord, "Sultanbeyli coord not paired");
+      assert.ok(!parsed.spawns[1].coord, "Gloucester coord not paired");
     }
     // 跨城不配：Taoyuan 原文、座標在 Taipei（地理段對不上、
     // 在 Taoyuan 範圍框外；鄰近城市不用距離門檻判斷）
