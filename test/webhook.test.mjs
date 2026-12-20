@@ -115,7 +115,7 @@ const GEO = {
       country: "France", country_code: "fr",
     },
   },
-  // Taipei, Taiwan（原文 Taoyuan，座標在台北，跨城約 30 公里）
+  // Taipei, Taiwan（原文 Taoyuan，座標在台北，地理段對不上）
   "25.03300,121.56500": {
     display_name: "Xinyi District, Taipei, Taiwan",
     address: {
@@ -123,7 +123,15 @@ const GEO = {
       country: "Taiwan", country_code: "tw",
     },
   },
-  // Cergy, France（離 Versailles 範圍框約 15 公里，地名一段對不上）
+  // Taoyuan, Taiwan（兩隻逆序集中座標各配各的）
+  "24.99300,121.30100": {
+    display_name: "Taoyuan District, Taoyuan, Taiwan",
+    address: {
+      suburb: "Taoyuan District", city: "Taoyuan",
+      country: "Taiwan", country_code: "tw",
+    },
+  },
+  // Cergy, France（在 Versailles 範圍框外，地名一段對不上）
   "48.95000,2.00000": {
     display_name: "Cergy, Val-d'Oise, France",
     address: {
@@ -131,7 +139,7 @@ const GEO = {
       country: "France", country_code: "fr",
     },
   },
-  // Saint-Cyr-l'École, France（Versailles 鄰鎮，約 5 公里）
+  // Saint-Cyr-l'École, France（Versailles 鄰鎮，框外、地名對不上）
   "48.81000,2.05000": {
     display_name: "Saint-Cyr-l'École, Yvelines, France",
     address: {
@@ -1476,11 +1484,12 @@ async function postEvent(text, replyToken, userId) {
     console.log("NZ/AU alias pairing (Māori/indigenous dual names, AU state abbr, islands) ✓");
   }
 
-  // 27. 同國遠地座標不硬配：原文 Borriglione, Nice、座標在 Gers
-  //     （反查段一段對不上＋正查 Nice 距離約 470 公里 > 10）
-  //     → 座標未提供、不給 UTC/local、座標列 mismatched。
-  //     鄰鎮（Versailles 原文、座標鄰鎮 5 公里）照配；
+  // 27. 地理段對不上不硬配（不看距離）：原文 Borriglione, Nice、
+  //     座標在 Gers → 座標未提供、不給 UTC/local、座標列 mismatched。
+  //     鄰鎮（Versailles 原文、座標鄰鎮）段對不上又在範圍框外一樣不配；
+  //     座標落在原文地點範圍框內（地理包含）照配；
   //     州段對上（Unhošť/Linz）不查正查照配；查不到照舊配；
+  //     兩隻鄰近城市逆序集中座標各依城市段配各的；
   //     多隻結構配對平行驗證不拖爆；暴力攻無地名不驗證。
   {
     const { createRequire } = await import("node:module");
@@ -1515,7 +1524,9 @@ async function postEvent(text, replyToken, userId) {
       assert.ok(!parsed.spawns[0].coord, "### Ekans far coord not paired");
       assert.strictEqual(mismatched.length, 1, "### Ekans mismatched");
     }
-    // 鄰鎮照配：Versailles 原文、座標在 Saint-Cyr-l'École（約 5 公里）
+    // 鄰鎮不配：Versailles 原文、座標在鄰鎮 Saint-Cyr-l'École，
+    // 地理段一段對不上又在 Versailles 範圍框外（鄰近也一樣，
+    // 地理訊息錯了就是錯了，不用距離門檻放行）
     {
       const parsed = parser.parseAll(
         "### Ekans <:femalesign:1>\n" +
@@ -1523,11 +1534,31 @@ async function postEvent(text, replyToken, userId) {
         "🇫🇷 Versailles, France\n48.81000,2.05000");
       const mismatched = await parser.assignCoordsVerified(
         parsed.spawns, parsed.coords);
-      assert.strictEqual(mismatched.length, 0, "Versailles neighbor not mismatched");
-      assert.ok(parsed.spawns[0].coord, "Versailles neighbor coord paired");
+      assert.strictEqual(mismatched.length, 1, "Versailles neighbor mismatched");
+      assert.ok(!parsed.spawns[0].coord, "Versailles neighbor coord not paired");
+      const out = parser.formatSpawn(parsed.spawns[0], "sig");
+      assert.ok(out.includes("座標未提供"), "Versailles neighbor coord missing");
     }
-    // 跨城不配：Taoyuan 原文、座標在 Taipei（約 30 公里，地名對不上）
-    // 50 公里門檻會把桃園配到台北，10 公里門檻擋下
+    // 範圍框包含照配：座標在 Versailles 範圍框內、反查段雖對不上
+    // （小地名寫法不同），地理包含就是證據
+    {
+      const parsed = parser.parseAll(
+        "### Ekans <:femalesign:1>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 30 · <:power:5> 795\n" +
+        "🇫🇷 Versailles, France\n48.82000,2.12000");
+      parsed.coords[0].geo = {
+        countryCode: "FR", country: "France", state: "", stateCode: "",
+        city: "Saint-Cyr-l'École", road: "",
+        names: [{ name: "Saint-Cyr-l'École", kind: "city", weight: 7000 },
+                { name: "Yvelines", kind: "county", weight: 4000 }],
+      };
+      const mismatched = await parser.assignCoordsVerified(
+        parsed.spawns, parsed.coords);
+      assert.strictEqual(mismatched.length, 0, "inside bbox not mismatched");
+      assert.ok(parsed.spawns[0].coord, "inside bbox coord paired");
+    }
+    // 跨城不配：Taoyuan 原文、座標在 Taipei（地理段對不上、
+    // 在 Taoyuan 範圍框外；鄰近城市不用距離門檻判斷）
     {
       const parsed = parser.parseAll(
         "### Ekans <:femalesign:1>\n" +
@@ -1541,7 +1572,7 @@ async function postEvent(text, replyToken, userId) {
       assert.ok(out.includes("座標未提供"), "Taoyuan/Taipei coord missing");
       assert.ok(!out.includes("𝑼𝑻𝑪"), "Taoyuan/Taipei no UTC");
     }
-    // 15 公里、地名一段對不上也不配（舊 50 公里門檻會誤配）
+    // 地名一段對不上、範圍框外也不配（Cergy）
     {
       const parsed = parser.parseAll(
         "### Ekans <:femalesign:1>\n" +
@@ -1549,8 +1580,26 @@ async function postEvent(text, replyToken, userId) {
         "🇫🇷 Versailles, France\n48.95000,2.00000");
       const mismatched = await parser.assignCoordsVerified(
         parsed.spawns, parsed.coords);
-      assert.strictEqual(mismatched.length, 1, "15km no-match mismatched");
-      assert.ok(!parsed.spawns[0].coord, "15km no-match coord not paired");
+      assert.strictEqual(mismatched.length, 1, "Cergy no-match mismatched");
+      assert.ok(!parsed.spawns[0].coord, "Cergy no-match coord not paired");
+    }
+    // 兩隻鄰近城市、座標集中逆序：Taoyuan／Taipei 各依城市段
+    // 配各的座標，不因鄰近就串配
+    {
+      const parsed = parser.parseAll(
+        "### Ekans <:femalesign:1>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 30 · <:power:5> 795\n" +
+        "🇹🇼 Taoyuan, Taiwan\n" +
+        "### Ekans <:malesign:1>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 31 · <:power:5> 820\n" +
+        "🇹🇼 Taipei, Taiwan\n\n25.03300,121.56500\n24.99300,121.30100");
+      const mismatched = await parser.assignCoordsVerified(
+        parsed.spawns, parsed.coords);
+      assert.strictEqual(mismatched.length, 0, "Taoyuan/Taipei pair none mismatched");
+      assert.strictEqual(parsed.spawns[0].coord.lat, 24.993,
+        "Taoyuan spawn gets Taoyuan coord");
+      assert.strictEqual(parsed.spawns[1].coord.lat, 25.033,
+        "Taipei spawn gets Taipei coord");
     }
     // 州段對上不打正查：Unhošť（Středočeský）／Linz（Rheinland-Pfalz）
     for (const [place, cc, names] of [
@@ -1614,7 +1663,7 @@ async function postEvent(text, replyToken, userId) {
       assert.ok(parsed.spawns[0].coord, "forward fail keeps structural pairing");
     }
     // 多隻結構配對平行驗證：10 隻反查各 300ms、平行 4 路不拖爆，
-    // 同地名正查去重只打一次（反查段對不上、正查距離內照配）
+    // 同地名正查去重只打一次（城市段對上照配）
     {
       const epoch3 = Math.floor(Date.now() / 1000) + 20 * 60;
       const ten = Array.from({ length: 10 }, (_, i) =>
@@ -1649,7 +1698,7 @@ async function postEvent(text, replyToken, userId) {
       assert.strictEqual(mismatched.length, 0, "no-place not mismatched");
       assert.ok(parsed.spawns[0].coord, "no-place coord paired");
     }
-    console.log("Same-country far coord rejected (Ekans Nice/Gers), neighbor/state/offline kept ✓");
+    console.log("Geo segment mismatch rejected (Ekans/Versailles/Taoyuan), bbox/state/offline kept ✓");
   }
 
 
