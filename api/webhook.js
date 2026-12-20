@@ -324,118 +324,106 @@ function formatSignature(signature) {
   return m[1] + SIGNATURE_PREFIX + m[2] + m[3];
 }
 
-// 是否需要座標反查：反查只用於多筆配對驗證與無地名時補地名。
-// 每隻怪自己區塊裡剛好一組座標、且原文都有地名時，配對是結構性的、
-// 顯示地名照原文、時區用座標本地 tz-lookup 算 → 完全不用反查（貼很多隻最常見）。
-const US_STATE_NAMES = new Set(
-  ("Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|" +
-   "Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|" +
-   "Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|" +
-   "Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York|North Carolina|" +
-   "North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|" +
-   "South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|" +
-   "Wisconsin|Wyoming|District of Columbia").split("|")
-);
-function hasDisplayPlace(spawn) {
-  const city = String(spawn.city || "").trim();
-  if (!city) return false; // 暴力攻無地名，要反查補
-  if (/[\u4e00-\u9fff]/.test(city)) return false; // 中文地名靠反查補英文
-  const segs = city.split(",").map((x) => x.trim()).filter(Boolean);
-  if (segs.length === 1 && US_STATE_NAMES.has(segs[0])) return false; // 只寫州名
-  return true;
-}
+// 座標驗證：有座標一律反查核對（結構配對也不跳過），
+// 同國遠地座標（如原文 Nice、座標在 Gers）不可硬配。
+// assignCoordsVerified 平行反查＋必要時正查原文地點算距離，
+// 總預算 20 秒、單筆 3 秒、平行 4，reply token 60 秒內回得完；
+// 查不到/逾時沒證據就照舊配，不擋回覆。
 function needsGeocode(spawns, coords) {
-  if (!coords.length) return false;
-  const structural =
-    coords.length === spawns.length &&
-    coords.every((co, i) => co.block === i);
-  if (structural && spawns.every(hasDisplayPlace)) {
-    // 結構配對免反查（多隻快速回覆），但座標明顯不在原文國家附近時
-    // 仍要反查核對，避免國家矛盾的座標被硬配（與網頁版一致不硬配）；
-    // 大國/海外領地距離較遠，門檻放寬，超過只是多打一次反查、不影響正確性
-    const suspicious = spawns.some((sp, i) => {
-      const c =
-        sp.countryCode && parser.countryCentroid[sp.countryCode];
-      return c && parser.distKm(coords[i].lat, coords[i].lon, c[0], c[1]) > 3000;
-    });
-    if (!suspicious) return false;
-  }
-  return true;
+  return Boolean(coords && coords.length);
 }
 
 const geoKey = (co) => co.lat.toFixed(5) + "," + co.lon.toFixed(5);
+const forwardMemoryCache = new Map(); // key=country|query
+
+function raceTimeout(promise, timeoutMs) {
+  if (!(timeoutMs > 0)) return Promise.resolve(null);
+  let timer = null;
+  return Promise.race([
+    Promise.resolve(promise).catch(() => null),
+    new Promise((resolve) => { timer = setTimeout(() => resolve(null), timeoutMs); }),
+  ]).then((v) => { if (timer) clearTimeout(timer); return v; });
+}
+
+async function cachedJson(redisKey) {
+  if (!redisConfig()) return null;
+  try {
+    const cached = await redisCmd(["GET", redisKey]);
+    return cached ? JSON.parse(cached) : null;
+  } catch (e) {
+    return null; // 快取讀不到就照常查
+  }
+}
+function storeJson(redisKey, value) {
+  if (!redisConfig() || !value) return;
+  // 寫快取不擋回覆
+  redisCmd(["SET", redisKey, JSON.stringify(value),
+            "EX", String(GEO_CACHE_TTL_SECONDS)]).catch(() => {});
+}
+
+// 反查 fetcher（注入 assignCoordsVerified）：記憶體 → Redis geo:lat,lon
+// → Nominatim；命中快取不打 Nominatim
+async function cachedReverseGeocode(co, timeoutMs) {
+  const key = geoKey(co);
+  if (geoMemoryCache.has(key)) {
+    return JSON.parse(JSON.stringify(geoMemoryCache.get(key)));
+  }
+  const cached = await cachedJson("geo:" + key);
+  if (cached) {
+    geoMemoryCache.set(key, cached);
+    return cached;
+  }
+  const geo = await raceTimeout(parser.reverseGeocode(co),
+    timeoutMs != null ? timeoutMs : GEO_PER_REQUEST_MS);
+  if (geo) {
+    geoMemoryCache.set(key, geo);
+    storeJson("geo:" + key, geo);
+  }
+  return geo || null;
+}
+
+// 正查 fetcher（原文地點距離驗證）：記憶體 → Redis fwd:CC|query
+// → Nominatim search
+async function cachedForwardGeocode(query, countryCode, timeoutMs) {
+  const key = (countryCode || "") + "|" + query;
+  if (forwardMemoryCache.has(key)) return forwardMemoryCache.get(key);
+  const cached = await cachedJson("fwd:" + key);
+  if (cached) {
+    forwardMemoryCache.set(key, cached);
+    return cached;
+  }
+  const point = await raceTimeout(parser.forwardGeocode(query, countryCode),
+    timeoutMs != null ? timeoutMs : GEO_PER_REQUEST_MS);
+  if (point) {
+    forwardMemoryCache.set(key, point);
+    storeJson("fwd:" + key, point);
+  }
+  return point || null;
+}
 
 async function geocodeCoords(uniq, opts) {
+  opts = opts || {};
   const budgetMs = opts.budgetMs != null ? opts.budgetMs : GEO_BUDGET_MS;
   const perRequestMs =
     opts.perRequestMs != null ? opts.perRequestMs : GEO_PER_REQUEST_MS;
   const concurrency = opts.concurrency || GEO_CONCURRENCY;
   const deadline = Date.now() + budgetMs;
-
-  // 快取：先記憶體，再 Redis（geo:lat,lon）；命中就不用打 Nominatim
-  const pending = [];
-  await Promise.all(
-    uniq.map(async (co) => {
-      const key = geoKey(co);
-      if (geoMemoryCache.has(key)) {
-        co.geo = JSON.parse(JSON.stringify(geoMemoryCache.get(key)));
-        return;
-      }
-      if (redisConfig()) {
-        try {
-          const cached = await redisCmd(["GET", "geo:" + key]);
-          if (cached) {
-            co.geo = JSON.parse(cached);
-            geoMemoryCache.set(key, co.geo);
-            return;
-          }
-        } catch (e) {
-          /* 快取讀不到就照常反查 */
-        }
-      }
-      pending.push(co);
-    })
-  );
-
-  // 平行反查（取代逐筆＋1.1 秒間隔）；總預算到就停，沒查到的 geo=null，
-  // assignCoords 對無 geo 座標照結構/順序配對，不會擋住回覆
   let next = 0;
   async function worker() {
-    while (next < pending.length) {
-      const co = pending[next++];
+    while (next < uniq.length) {
+      const co = uniq[next++];
       const remain = deadline - Date.now();
-      if (remain <= 0) {
-        co.geo = null;
-        continue;
-      }
-      const timeoutMs = Math.min(perRequestMs, remain);
-      try {
-        co.geo = await Promise.race([
-          parser.reverseGeocode(co),
-          new Promise((resolve) => setTimeout(() => resolve(null), timeoutMs)),
-        ]);
-      } catch (e) {
-        co.geo = null;
-      }
-      if (co.geo) {
-        geoMemoryCache.set(geoKey(co), co.geo);
-        if (redisConfig()) {
-          // 寫快取不擋回覆
-          redisCmd([
-            "SET", "geo:" + geoKey(co), JSON.stringify(co.geo),
-            "EX", String(GEO_CACHE_TTL_SECONDS),
-          ]).catch(() => {});
-        }
-      }
+      co.geo = remain <= 0 ? null
+        : await cachedReverseGeocode(co, Math.min(perRequestMs, remain));
     }
   }
   await Promise.all(
-    Array.from({ length: Math.min(concurrency, pending.length) }, worker)
+    Array.from({ length: Math.min(concurrency, uniq.length) }, worker)
   );
 }
 
-// 與網頁解析器 doParse 相同流程：解析 → 座標反查（只配對/驗證國旗時區）
-// → assignCoords（對不上不硬配）→ reconcileSpawnGeo → formatSpawn
+// 與網頁解析器相同流程：解析 → 座標驗證配對（反查段比對＋正查距離，
+// 對不上不硬配）→ reconcileSpawnGeo → formatSpawn
 async function parseSpawnText(raw, now, signature, opts) {
   opts = opts || {};
   const parsed = parser.parseAll(raw, now || Date.now());
@@ -444,28 +432,25 @@ async function parseSpawnText(raw, now, signature, opts) {
   const coords = parsed.coords;
   if (!spawns.length) return { texts: [], mismatched: [] };
 
+  let mismatched;
   if (typeof fetch !== "undefined" && needsGeocode(spawns, coords)) {
-    const uniq = [];
-    const seen = {};
-    coords.forEach((co) => {
-      const key = geoKey(co);
-      if (!seen[key]) {
-        seen[key] = co;
-        uniq.push(co);
-      }
-    });
     try {
-      await geocodeCoords(uniq, opts);
+      mismatched = await parser.assignCoordsVerified(spawns, coords, {
+        budgetMs: opts.budgetMs != null ? opts.budgetMs : GEO_BUDGET_MS,
+        perRequestMs:
+          opts.perRequestMs != null ? opts.perRequestMs : GEO_PER_REQUEST_MS,
+        concurrency: opts.concurrency || GEO_CONCURRENCY,
+        reverseGeocode: cachedReverseGeocode,
+        forwardGeocode: cachedForwardGeocode,
+      }) || [];
     } catch (e) {
-      console.error("geocode failed, reply without geo:", e);
-      uniq.forEach((co) => { if (co.geo === undefined) co.geo = null; });
+      console.error("coord verification failed, pairing without geo:", e);
+      mismatched = parser.assignCoords(spawns, coords) || [];
     }
-    coords.forEach((co) => {
-      co.geo = seen[geoKey(co)].geo || null;
-    });
+  } else {
+    mismatched = parser.assignCoords(spawns, coords) || [];
   }
 
-  const mismatched = parser.assignCoords(spawns, coords) || [];
   spawns.forEach((s) => parser.reconcileSpawnGeo(s));
   const texts = spawns.map((s) =>
     parser.formatSpawn(s, formatSignature(signature || DEFAULT_SIGNATURE))
@@ -888,6 +873,9 @@ export const _test = {
   geocodeCoords,
   sendSpawnMessages,
   geoMemoryCache,
+  forwardMemoryCache,
+  cachedReverseGeocode,
+  cachedForwardGeocode,
   pendingMemory,
   signatureMemory,
   handleEvent,
