@@ -920,6 +920,83 @@ async function postEvent(text, replyToken, userId) {
     console.log("German state alias pairing (Linz am Rhein) ✓");
   }
 
+  // 21) 各國地名別名：原文當地名（Wien／München／Praha／Warszawa／
+  //     Lisboa／Roma）、反查英文名（Vienna／Munich／Prague／Warsaw／
+  //     Lisbon／Rome），小地名段故意對不上、只剩城市別名可核對
+  //     → 座標配給該國那隻，法國叉字蝠標「座標未提供」，不硬配；
+  //     國家對不上的座標仍拒絕配對
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    const cases = [
+      // [原文地名行, 座標, geo countryCode, geo names]
+      ["🇦🇹 Kagran, Wien, Austria", "48.24000,16.43000", "AT",
+        [["Floridsdorf", "sub"], ["Vienna", "city"]]],
+      ["🇩🇪 Schwabing, München, Germany", "48.16000,11.58000", "DE",
+        [["Maxvorstadt", "sub"], ["Munich", "city"]]],
+      ["🇨🇿 Žižkov, Praha, Czechia", "50.08000,14.45000", "CZ",
+        [["Vinohrady", "sub"], ["Prague", "city"]]],
+      ["🇵🇱 Praga, Warszawa, Poland", "52.26000,21.03000", "PL",
+        [["Mokotów", "sub"], ["Warsaw", "city"]]],
+      ["🇵🇹 Alfama, Lisboa, Portugal", "38.71000,-9.12000", "PT",
+        [["Belem", "sub"], ["Lisbon", "city"]]],
+      ["🇮🇹 Trastevere, Roma, Italy", "41.88000,12.47000", "IT",
+        [["Testaccio", "sub"], ["Rome", "city"]]],
+    ];
+    for (const [place, coord, cc, names] of cases) {
+      const text =
+        "### Aggron <:femalesign:1>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 32 · <:power:5> 2657\n" +
+        "<:moveset:6> Dragon Tail / Brick Break\n" +
+        place + "\n" +
+        "### Crobat <:malesign:7>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 7 · <:power:5> 516\n" +
+        "<:moveset:6> Gust / Cross Poison\n" +
+        "🇫🇷 Bonneville, Haute-Savoie, France\n" +
+        coord;
+      const parsed = parser.parseAll(text);
+      parsed.coords[0].geo = {
+        countryCode: cc, country: "", state: "", stateCode: "",
+        city: names[1][0], road: "",
+        names: names.map(([name, kind]) => ({
+          name, kind, weight: kind === "city" ? 7000 : 8000,
+        })),
+      };
+      const mismatched = parser.assignCoords(parsed.spawns, parsed.coords);
+      assert.strictEqual(mismatched.length, 0, place + " coord not mismatched");
+      assert.ok(parsed.spawns[0].coord, place + " paired via alias");
+      assert.ok(!parsed.spawns[1].coord, place + " Crobat not force-paired");
+    }
+    // 國家對不上仍拒絕：Wien 原文 + 德國 Munich 座標 → 不配、列 mismatched
+    {
+      const text =
+        "### Aggron <:femalesign:1>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 32 · <:power:5> 2657\n" +
+        "<:moveset:6> Dragon Tail / Brick Break\n" +
+        "🇦🇹 Kagran, Wien, Austria\n" +
+        "### Crobat <:malesign:7>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 7 · <:power:5> 516\n" +
+        "<:moveset:6> Gust / Cross Poison\n" +
+        "🇫🇷 Bonneville, Haute-Savoie, France\n" +
+        "48.16000,11.58000";
+      const parsed = parser.parseAll(text);
+      parsed.coords[0].geo = {
+        countryCode: "DE", country: "Germany", state: "Bavaria",
+        stateCode: "BY", city: "Munich", road: "",
+        names: [
+          { name: "Maxvorstadt", kind: "sub", weight: 8000 },
+          { name: "Munich", kind: "city", weight: 7000 },
+          { name: "Bavaria", kind: "state", weight: 4000 },
+        ],
+      };
+      const mismatched = parser.assignCoords(parsed.spawns, parsed.coords);
+      assert.strictEqual(mismatched.length, 1, "country-mismatch coord rejected");
+      assert.ok(!parsed.spawns[0].coord && !parsed.spawns[1].coord,
+        "country-mismatch coord not force-paired");
+    }
+    console.log("Place alias pairing all countries (Wien/München/Praha/Warszawa/Lisboa/Roma) ✓");
+  }
+
   console.log("\nALL TESTS PASSED");
 })().catch((e) => {
   console.error(e);
