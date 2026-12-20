@@ -333,7 +333,7 @@ function needsGeocode(spawns, coords) {
   return Boolean(coords && coords.length);
 }
 
-const geoKey = (co) => co.lat.toFixed(5) + "," + co.lon.toFixed(5);
+const geoKey = (co) => parser.formatCoord(co);
 const forwardMemoryCache = new Map(); // key=country|query
 
 function raceTimeout(promise, timeoutMs) {
@@ -463,7 +463,7 @@ function mismatchNote(mismatched) {
   return (
     "有 " + mismatched.length +
     " 組座標跟地名／國家對不起來，沒有硬配：" +
-    mismatched.map((co) => co.lat.toFixed(5) + "," + co.lon.toFixed(5)).join("；")
+    mismatched.map((co) => parser.formatCoord(co)).join("；")
   );
 }
 
