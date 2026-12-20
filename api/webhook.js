@@ -206,6 +206,27 @@ function logSig(stage, userId, extra) {
   );
 }
 
+// 解析紀錄（使用者要求都存，方便判斷地理寫法）：怪訊原文＋解析結果，
+// console log 可在 Vercel logs 查，Redis list 'parse-log' 存最近 100 筆。
+// 只記報怪解析，不記署名登記內容。非阻塞、失敗忽略，不擋回覆。
+function logParse(userId, input, output) {
+  try {
+    const entry = {
+      t: Date.now(),
+      user: maskUserId(userId),
+      input: String(input || "").slice(0, 4000),
+      output,
+    };
+    const line = JSON.stringify(entry);
+    console.log("[parse-log] " + line);
+    if (redisConfig()) {
+      redisCmd(["LPUSH", "parse-log", line])
+        .then(() => redisCmd(["LTRIM", "parse-log", "0", "99"]))
+        .catch(() => {});
+    }
+  } catch (e) { /* 紀錄失敗不影響解析回覆 */ }
+}
+
 async function setPending(userId) {
   pendingMemory.set(userId, Date.now() + PENDING_TTL_SECONDS * 1000);
   try {
@@ -789,6 +810,7 @@ async function handleEvent(event, opts) {
       signature || DEFAULT_SIGNATURE
     );
     await sendSpawnMessages(event, texts, mismatched, prefixNote, opts);
+    if (texts.length) logParse(userId, rawText, texts);
     if (clearPendingAfterSend) await clearPending(userId);
   } catch (e) {
     console.error("parse/send failed:", e);
@@ -879,6 +901,8 @@ export const _test = {
   pendingMemory,
   signatureMemory,
   handleEvent,
+  logParse,
+  maskUserId,
   normalizeSignature,
   formatSignature,
   looksLikeSpawnReport,
