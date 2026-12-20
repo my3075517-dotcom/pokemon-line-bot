@@ -1128,6 +1128,18 @@ async function postEvent(text, replyToken, userId) {
         [["San Jose", "city"], ["California", "state"]]],
       ["🇺🇸 Agana, Guam", "GU",
         [["Hagatna", "city"], ["Guam", "state"]]],
+      // SF 別名 value 須為正規化後 saint francisco（San->saint）
+      ["🇺🇸 SF, California, United States", "US",
+        [["San Francisco", "city"], ["California", "state"]]],
+      ["🇺🇸 San Francisco, California, United States", "US",
+        [["SF", "city"], ["California", "state"]]],
+      // City of 前綴剝掉後 st 回段首判斷為 saint，兩邊互配
+      ["🇺🇸 City of St. Louis, Missouri, United States", "US",
+        [["Saint Louis", "city"], ["Missouri", "state"]]],
+      ["🇺🇸 St. Louis, Missouri, United States", "US",
+        [["City of St. Louis", "city"], ["Missouri", "state"]]],
+      ["🇺🇸 Town of St. Mary, Montana, United States", "US",
+        [["Saint Mary", "city"], ["Montana", "state"]]],
     ];
     for (const [place, cc, names] of cases) {
       const text =
