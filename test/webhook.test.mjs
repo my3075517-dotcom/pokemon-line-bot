@@ -1168,6 +1168,194 @@ async function postEvent(text, replyToken, userId) {
     console.log("US place alias pairing (St/Ft/Mt/Pt/NYC/DC/Hawaii) ✓");
   }
 
+  // 25. 太平洋島國／領地對照（Pokedex100 頻道寫法）
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    const cases = [
+      ["🇫🇯 Suva, Rewa, Fiji", "FJ",
+        [["Suva", "city"], ["Central Division", "state"]]],
+      ["🇻🇺 Vila, Efate, Vanuatu", "VU",
+        [["Port Vila", "city"], ["Shefa", "state"]]],
+      ["🇻🇺 Luganville, Santo, Vanuatu", "VU",
+        [["Luganville", "city"], ["Espiritu Santo", "state"]]],
+      ["🇸🇧 Honiara, Guadalcanal, Solomon Islands", "SB",
+        [["Honiara", "city"], ["Guadalcanal", "state"]]],
+      ["🇵🇬 Moresby, NCD, Papua New Guinea", "PG",
+        [["Port Moresby", "city"], ["National Capital District", "state"]]],
+      ["🇵🇬 Hagen, Western Highlands, Papua New Guinea", "PG",
+        [["Mount Hagen", "city"], ["Western Highlands", "state"]]],
+      ["🇼🇸 Apia, Tuamasaga, Samoa", "WS",
+        [["Apia", "city"], ["Tuamasaga", "state"]]],
+      ["🇼🇸 Salelologa, Savai'i, Samoa", "WS",
+        [["Salelologa", "city"], ["Savaii", "state"]]],
+      ["🇦🇸 Pago Pago, Tutuila, American Samoa", "AS",
+        [["Pago Pago", "city"], ["Tutuila", "state"]]],
+      ["🇹🇴 Nukualofa, Tongatapu, Tonga", "TO",
+        [["Nuku'alofa", "city"], ["Tongatapu", "state"]]],
+      ["🇰🇮 London, Kiritimati, Kiribati", "KI",
+        [["London", "city"], ["Christmas Island", "state"]]],
+      ["🇰🇮 Tabuaeran, Kiribati", "KI",
+        [["Fanning Island", "city"]]],
+      ["🇹🇻 Funafuti, Tuvalu", "TV",
+        [["Fongafale", "sub"], ["Funafuti Atoll", "state"]]],
+      ["🇳🇷 Yaren, Nauru", "NR",
+        [["Yaren", "city"], ["Yaren District", "state"]]],
+      ["🇵🇼 Koror, Palau", "PW",
+        [["Koror", "city"], ["Koror", "state"]]],
+      ["🇲🇭 DUD, Majuro, Marshall Islands", "MH",
+        [["Delap-Uliga-Djarrit", "city"], ["Majuro", "state"]]],
+      ["🇫🇲 Palikir, Pohnpei, Micronesia", "FM",
+        [["Palikir", "city"], ["Ponape", "state"]]],
+      ["🇫🇲 Weno, Truk, Micronesia", "FM",
+        [["Weno", "city"], ["Chuuk", "state"]]],
+      ["🇳🇨 Noumea, Province Sud, New Caledonia", "NC",
+        [["Nouméa", "city"], ["South Province", "state"]]],
+      ["🇵🇫 Papeete, Tahiti, French Polynesia", "PF",
+        [["Papeete", "city"], ["Tahiti", "state"]]],
+      ["🇵🇫 Maharepa, Mo'orea, French Polynesia", "PF",
+        [["Maharepa", "city"], ["Moorea", "state"]]],
+      ["🇬🇺 Hågat, Guam", "GU",
+        [["Agat", "city"], ["Guam", "state"]]],
+      ["🇲🇵 Garapan, Saipan, Northern Mariana Islands", "MP",
+        [["Garapan", "city"], ["Saipan", "state"]]],
+      ["🇨🇰 Avarua, Rarotonga, Cook Islands", "CK",
+        [["Avarua", "city"], ["Rarotonga", "state"]]],
+      ["🇨🇽 Flying Fish Cove, Christmas Island", "CX",
+        [["Flying Fish Cove", "city"], ["Christmas Island", "state"]]],
+    ];
+    for (const [place, cc, names] of cases) {
+      const text =
+        "### Aggron <:femalesign:1>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 32 · <:power:5> 2657\n" +
+        "<:moveset:6> Dragon Tail / Brick Break\n" +
+        place + "\n" +
+        "### Crobat <:malesign:7>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 7 · <:power:5> 516\n" +
+        "<:moveset:6> Gust / Cross Poison\n" +
+        "🇫🇷 Bonneville, Haute-Savoie, France\n" +
+        "-18.14161,178.44149";
+      const parsed = parser.parseAll(text);
+      parsed.coords[0].geo = {
+        countryCode: cc, country: "", state: "", stateCode: "",
+        city: names[0][0], road: "",
+        names: names.map(([name, kind]) => ({
+          name, kind, weight: kind === "road" ? 9000 : 7000,
+        })),
+      };
+      const mismatched = parser.assignCoords(parsed.spawns, parsed.coords);
+      assert.strictEqual(mismatched.length, 0, place + " coord not mismatched");
+      assert.ok(parsed.spawns[0].coord, place + " paired via Pacific alias");
+      assert.ok(!parsed.spawns[1].coord, place + " other not force-paired");
+    }
+    // 同名歧義靠國家把關：Kiritimati 的 London 不可配英國座標、
+    // Christmas Island (KI) 不可配 Christmas Island (CX) 座標
+    for (const [place, cc, names] of [
+      ["🇰🇮 London, Kiritimati, Kiribati", "GB",
+        [["London", "city"], ["England", "state"]]],
+      ["🇰🇮 London, Christmas Island, Kiribati", "CX",
+        [["Flying Fish Cove", "city"], ["Christmas Island", "state"]]],
+    ]) {
+      const text =
+        "### Aggron <:femalesign:1>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 32 · <:power:5> 2657\n" +
+        "<:moveset:6> Dragon Tail / Brick Break\n" +
+        place + "\n" +
+        "### Crobat <:malesign:7>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 7 · <:power:5> 516\n" +
+        "<:moveset:6> Gust / Cross Poison\n" +
+        "🇫🇷 Bonneville, Haute-Savoie, France\n" +
+        "1.98710,-157.47710";
+      const parsed = parser.parseAll(text);
+      parsed.coords[0].geo = {
+        countryCode: cc, country: "", state: "", stateCode: "",
+        city: names[0][0], road: "",
+        names: names.map(([name, kind]) => ({
+          name, kind, weight: 7000,
+        })),
+      };
+      const mismatched = parser.assignCoords(parsed.spawns, parsed.coords);
+      assert.strictEqual(mismatched.length, 1, place + " mismatched coord reported");
+      assert.ok(!parsed.spawns[0].coord, place + " not force-paired across countries");
+      assert.ok(!parsed.spawns[1].coord, place + " other not force-paired");
+    }
+    console.log("Pacific island alias pairing (FJ/VU/SB/PG/WS/TO/KI/TV/NR/PW/MH/FM/NC/PF/GU/MP/CK/CX) ✓");
+  }
+
+  // 26. 紐西蘭＋澳洲對照（毛利語／原住民雙名、州縮寫、島嶼）
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    const cases = [
+      ["🇳🇿 Tāmaki Makaurau, New Zealand", "NZ",
+        [["Auckland", "city"], ["Auckland Region", "state"]]],
+      ["🇳🇿 Kirikiriroa, Waikato, New Zealand", "NZ",
+        [["Hamilton", "city"], ["Waikato", "state"]]],
+      ["🇳🇿 Ōtautahi, Waitaha, New Zealand", "NZ",
+        [["Christchurch", "city"], ["Canterbury", "state"]]],
+      ["🇳🇿 Pōneke, Te Whanganui-a-Tara, New Zealand", "NZ",
+        [["Wellington", "city"], ["Wellington Region", "state"]]],
+      ["🇳🇿 Whangarei, Te Tai Tokerau, New Zealand", "NZ",
+        [["Whangārei", "city"], ["Northland", "state"]]],
+      ["🇳🇿 Wanganui, Manawatu-Wanganui, New Zealand", "NZ",
+        [["Whanganui", "city"], ["Manawatū-Whanganui", "state"]]],
+      ["🇳🇿 Rakiura, Southland, New Zealand", "NZ",
+        [["Stewart Island", "city"], ["Southland", "state"]]],
+      ["🇳🇿 Te Waipounamu, New Zealand", "NZ",
+        [["South Island", "state"]]],
+      ["🇳🇿 Whakaari, Bay of Plenty, New Zealand", "NZ",
+        [["White Island", "city"], ["Bay of Plenty", "state"]]],
+      ["🇦🇺 Naarm, VIC, Australia", "AU",
+        [["Melbourne", "city"], ["Victoria", "state"]]],
+      ["🇦🇺 Meanjin, QLD, Australia", "AU",
+        [["Brisbane", "city"], ["Queensland", "state"]]],
+      ["🇦🇺 Boorloo, WA, Australia", "AU",
+        [["Perth", "city"], ["Western Australia", "state"]]],
+      ["🇦🇺 Tarndanya, SA, Australia", "AU",
+        [["Adelaide", "city"], ["South Australia", "state"]]],
+      ["🇦🇺 Nipaluna, TAS, Australia", "AU",
+        [["Hobart", "city"], ["Tasmania", "state"]]],
+      ["🇦🇺 Garramilla, NT, Australia", "AU",
+        [["Darwin", "city"], ["Northern Territory", "state"]]],
+      ["🇦🇺 Canberra, ACT, Australia", "AU",
+        [["Canberra", "city"], ["Australian Capital Territory", "state"]]],
+      ["🇦🇺 Sydney, NSW, Australia", "AU",
+        [["Sydney", "city"], ["New South Wales", "state"]]],
+      ["🇦🇺 Wadjemup, Western Australia, Australia", "AU",
+        [["Rottnest Island", "city"], ["Western Australia", "state"]]],
+      ["🇦🇺 Lutruwita, Australia", "AU",
+        [["Tasmania", "state"]]],
+      // WA 撞名不破壞美國：Seattle, WA 仍配華盛頓州座標
+      ["🇺🇸 Seattle, WA, United States", "US",
+        [["Seattle", "city"], ["Washington", "state"]]],
+    ];
+    for (const [place, cc, names] of cases) {
+      const text =
+        "### Aggron <:femalesign:1>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 32 · <:power:5> 2657\n" +
+        "<:moveset:6> Dragon Tail / Brick Break\n" +
+        place + "\n" +
+        "### Crobat <:malesign:7>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 7 · <:power:5> 516\n" +
+        "<:moveset:6> Gust / Cross Poison\n" +
+        "🇫🇷 Bonneville, Haute-Savoie, France\n" +
+        "-33.86880,151.20930";
+      const parsed = parser.parseAll(text);
+      parsed.coords[0].geo = {
+        countryCode: cc, country: "", state: "", stateCode: "",
+        city: names[0][0], road: "",
+        names: names.map(([name, kind]) => ({
+          name, kind, weight: kind === "road" ? 9000 : 7000,
+        })),
+      };
+      const mismatched = parser.assignCoords(parsed.spawns, parsed.coords);
+      assert.strictEqual(mismatched.length, 0, place + " coord not mismatched");
+      assert.ok(parsed.spawns[0].coord, place + " paired via NZ/AU alias");
+      assert.ok(!parsed.spawns[1].coord, place + " other not force-paired");
+    }
+    console.log("NZ/AU alias pairing (Māori/indigenous dual names, AU state abbr, islands) ✓");
+  }
+
   console.log("\nALL TESTS PASSED");
 })().catch((e) => {
   console.error(e);
