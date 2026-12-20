@@ -1,0 +1,927 @@
+// 本機測試：mock LINE reply API 與 Nominatim 反查，不打真實服務
+import assert from "node:assert";
+import crypto from "node:crypto";
+
+process.env.LINE_CHANNEL_SECRET = "test-secret";
+process.env.LINE_CHANNEL_ACCESS_TOKEN = "test-token";
+process.env.UPSTASH_REDIS_REST_URL = "https://redis.test";
+process.env.UPSTASH_REDIS_REST_TOKEN = "test-redis-token";
+
+// mock Upstash Redis REST（記憶體版）
+const redisStore = new Map();
+const redisCalls = [];
+
+const replies = [];
+const pushes = [];
+let nominatimCalls = 0;
+let nominatimDelayMs = 0;
+let replyShouldFail = false;
+let redisGetPendingShouldFail = false;
+const GEO = {
+  // San Marcos, California
+  "33.14340,-117.16610": {
+    display_name: "San Marcos, San Diego County, California, United States",
+    address: {
+      city: "San Marcos", county: "San Diego County", state: "California",
+      country: "United States", country_code: "us", "ISO3166-2-lvl4": "US-CA",
+    },
+  },
+  // Richardson, Texas
+  "32.93311,-96.74969": {
+    display_name: "Richardson, Dallas County, Texas, United States",
+    address: {
+      city: "Richardson", county: "Dallas County", state: "Texas",
+      country: "United States", country_code: "us", "ISO3166-2-lvl4": "US-TX",
+    },
+  },
+  "32.06700,-102.09839": {
+    display_name: "Midland, Texas, United States",
+    address: { city: "Midland", state: "Texas", country: "United States",
+      country_code: "us", "ISO3166-2-lvl4": "US-TX" },
+  },
+  "51.76302,4.59465": {
+    display_name: "s-Gravendeel, Zuid-Holland, Netherlands",
+    address: { city: "s-Gravendeel", state: "Zuid-Holland",
+      country: "Netherlands", country_code: "nl" },
+  },
+  "51.50740,-0.12780": {
+    display_name: "London, United Kingdom",
+    address: { city: "London", country: "United Kingdom", country_code: "gb" },
+  },
+  "27.71720,85.32400": {
+    display_name: "Kathmandu, Nepal",
+    address: { city: "Kathmandu", country: "Nepal", country_code: "np" },
+  },
+  "35.67620,139.65030": {
+    display_name: "Tokyo, Japan",
+    address: { city: "Tokyo", country: "Japan", country_code: "jp" },
+  },
+  "47.30260,-1.65504": {
+    display_name: "Sautron, Nantes, France",
+    address: { suburb: "Sautron", city: "Nantes", country: "France",
+      country_code: "fr" },
+  },
+  // Forest Hills, Tennessee（緯度只有 2 位小數 36.12，尾零被截掉）
+  "36.12000,-86.83956": {
+    display_name: "Forest Hills, Nashville, Davidson County, Tennessee, United States",
+    address: {
+      suburb: "Forest Hills", city: "Nashville", county: "Davidson County",
+      state: "Tennessee", country: "United States", country_code: "us",
+      "ISO3166-2-lvl4": "US-TN",
+    },
+  },
+  // Versailles, France（暴力攻無地名，反查補 Notre-Dame, Versailles）
+  "48.80437,2.11653": {
+    display_name: "Notre-Dame, Versailles, Yvelines, France",
+    address: {
+      suburb: "Notre-Dame", city: "Versailles", county: "Yvelines",
+      country: "France", country_code: "fr",
+    },
+  },
+};
+
+global.fetch = async (url, opts) => {
+  const u = String(url);
+  if (u.startsWith("https://api.line.me/v2/bot/message/reply")) {
+    assert.strictEqual(opts.headers.Authorization, "Bearer test-token");
+    if (replyShouldFail) {
+      return { ok: false, status: 400, text: async () => "Invalid reply token" };
+    }
+    replies.push(JSON.parse(opts.body));
+    return { ok: true, status: 200, text: async () => "{}" };
+  }
+  if (u.startsWith("https://api.line.me/v2/bot/message/push")) {
+    pushes.push(JSON.parse(opts.body));
+    assert.strictEqual(opts.headers.Authorization, "Bearer test-token");
+    return { ok: true, status: 200, text: async () => "{}" };
+  }
+  if (u.startsWith("https://redis.test")) {
+    assert.strictEqual(opts.headers.Authorization, "Bearer test-redis-token");
+    const args = JSON.parse(opts.body);
+    redisCalls.push(args);
+    const cmd = String(args[0]).toUpperCase();
+    if (redisGetPendingShouldFail && cmd === "GET" &&
+        String(args[1]).startsWith("pending:")) {
+      return { ok: false, status: 500, text: async () => "redis down" };
+    }
+    let result = null;
+    if (cmd === "GET") {
+      result = redisStore.has(args[1]) ? redisStore.get(args[1]) : null;
+    } else if (cmd === "SET") {
+      redisStore.set(args[1], args[2]);
+      result = "OK";
+    } else if (cmd === "DEL") {
+      result = 0;
+      for (const key of args.slice(1)) {
+        if (redisStore.delete(key)) result++;
+      }
+    } else {
+      throw new Error("unexpected redis cmd " + cmd);
+    }
+    return { ok: true, status: 200, json: async () => ({ result }) };
+  }
+  if (u.startsWith("https://nominatim.openstreetmap.org/reverse")) {
+    nominatimCalls++;
+    if (nominatimDelayMs) {
+      await new Promise((r) => setTimeout(r, nominatimDelayMs));
+    }
+    const m = u.match(/lat=([\d.-]+)&lon=([\d.-]+)/);
+    const key = Number(m[1]).toFixed(5) + "," + Number(m[2]).toFixed(5);
+    const geo = GEO[key] || GEO["32.93311,-96.74969"];
+    assert.ok(geo, "unexpected geocode coord " + key);
+    return { ok: true, status: 200, json: async () => geo };
+  }
+  throw new Error("unexpected fetch " + u);
+};
+
+const handlerModule = await import("../api/webhook.js");
+const handler = handlerModule.default;
+const _test = handlerModule._test;
+assert.strictEqual(handlerModule.config, undefined, "node runtime, no edge config");
+
+// 模擬 Vercel Node：req.body 已被預解析成 object，原始 bytes 遺失
+function mockRes() {
+  return {
+    statusCode: null, headers: {}, body: null,
+    setHeader(k, v) { this.headers[k] = v; },
+    end(b) { this.body = b; },
+  };
+}
+async function callHandler(req) {
+  const res = mockRes();
+  await handler(req, res);
+  return res;
+}
+function postRequest(body, sig) {
+  return {
+    method: "POST",
+    headers: { "x-line-signature": sig, "Content-Type": "application/json" },
+    body,
+  };
+}
+// body 為已解析 object、sig 以某種原始序列化計算（候選驗證）
+async function postParsed(obj, sig) {
+  const res = await callHandler(postRequest(obj, sig));
+  assert.strictEqual(res.statusCode, 200);
+  return res;
+}
+// 簽名以候選清單外的序列化（pretty JSON）計算 → 候選全不中，
+// 但 payload 有 destination → reply-only 模式處理
+async function postUnmatched(text, replyToken, userId) {
+  const obj = {
+    destination: "Utest",
+    events: [{
+      type: "message", replyToken, timestamp: Date.now(),
+      source: { type: "user", userId },
+      message: { type: "text", id: "1", text },
+    }],
+  };
+  const sig = crypto.createHmac("sha256", "test-secret")
+    .update(JSON.stringify(obj, null, 4)).digest("base64");
+  const res = await callHandler(postRequest(obj, sig));
+  assert.strictEqual(res.statusCode, 200, "reply-only processed");
+  return replies[replies.length - 1];
+}
+
+async function postEvent(text, replyToken, userId) {
+  const obj = {
+    destination: "Utest",
+    events: [{
+      type: "message", replyToken, timestamp: Date.now(),
+      source: { type: "user", userId: userId || "Utest" },
+      message: { type: "text", id: "1", text },
+    }],
+  };
+  const sig = crypto.createHmac("sha256", "test-secret")
+    .update(JSON.stringify(obj)).digest("base64");
+  await postParsed(obj, sig);
+  return replies[replies.length - 1];
+}
+
+(async () => {
+  // GET ok
+  let res = await callHandler({ method: "GET", headers: {} });
+  assert.strictEqual(res.statusCode, 200);
+  assert.strictEqual(res.body, "ok");
+  console.log("GET ok ✓");
+
+  // 簽名錯誤且無 destination → 401，不回覆
+  res = await callHandler(postRequest({ events: [] }, "bad"));
+  assert.strictEqual(res.statusCode, 401);
+  assert.strictEqual(replies.length, 0);
+  console.log("bad signature 401 ✓");
+
+  // Node 預解析 body：LINE 原始 JSON 把 emoji/中文 \u 跳脫，
+  // 序列化候選（unicode 跳脫）驗證對上 → 200
+  {
+    const obj = {
+      destination: "Utest",
+      events: [{
+        type: "message", replyToken: "token-emoji-sig", timestamp: Date.now(),
+        source: { type: "user", userId: "Uemoji" },
+        message: { type: "text", id: "1", text: "說明" },
+      }],
+    };
+    const rawEscaped = JSON.stringify(obj).replace(/[\u0080-\uffff]/g,
+      (ch) => "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0"));
+    assert.ok(rawEscaped.includes("\\u8aaa"), "raw has \\u escapes");
+    const sig = crypto.createHmac("sha256", "test-secret")
+      .update(rawEscaped).digest("base64");
+    const before = replies.length;
+    res = await callHandler(postRequest(obj, sig));
+    assert.strictEqual(res.statusCode, 200, "candidate emoji sig accepted");
+    assert.strictEqual(replies.length, before + 1);
+    assert.strictEqual(replies[replies.length - 1].replyToken, "token-emoji-sig");
+    console.log("node candidate unicode-escaped signature ✓");
+
+    // 署名 emoji 本體（🦀 surrogate pair 跳脫）同樣要過
+    const obj2 = JSON.parse(JSON.stringify(obj));
+    obj2.events[0].replyToken = "token-crab-sig";
+    obj2.events[0].message.text = "🦀彩虹艾美術🦀";
+    const raw2 = JSON.stringify(obj2).replace(/[\u0080-\uffff]/g,
+      (ch) => "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0"));
+    const sig2 = crypto.createHmac("sha256", "test-secret")
+      .update(raw2).digest("base64");
+    res = await callHandler(postRequest(obj2, sig2));
+    assert.strictEqual(res.statusCode, 200, "crab signature accepted");
+    console.log("node candidate crab emoji signature ✓");
+
+    // Avalugg 回歸：國旗 emoji＋<:IV:…> 的 <>＋招式 / 同時出現，
+    // 原始 JSON 組合跳脫（unicode 大寫 hex＋html 大寫＋slash）也要驗過並解析；
+    // 緯度只有 3 位小數（33.597）照常配對、輸出補到 5 位
+    const avaluggEpoch = Math.floor(Date.now() / 1000) + 27 * 60;
+    const avaluggText =
+      "### Avalugg <:femalesign:1516319198350020819>\n" +
+      "<:IV:1516296225471729727> 100% (15/15/15) · <:level:1516295705927487548> 27 · <:power:1516295294944280777> 2467\n" +
+      "<:moveset:1516296788250988604> Ice Fang / Crunch\n" +
+      "Despawns <t:" + avaluggEpoch + ":R> (<t:" + avaluggEpoch + ":t>)\n" +
+      "🇯🇵 Sasaguri, Fukuoka, Japan\n" +
+      "33.597,130.54303";
+    const obj3 = {
+      destination: "Utest",
+      events: [{
+        type: "message",
+        message: { type: "text", id: "1", text: avaluggText },
+        timestamp: Date.now(),
+        source: { type: "user", userId: "Uavalugg" },
+        replyToken: "token-avalugg", mode: "active",
+        webhookEventId: "01TEST", deliveryContext: { isRedelivery: false },
+      }],
+    };
+    const raw3 = JSON.stringify(obj3)
+      .replace(/[\u0080-\uffff]/g, (ch) =>
+        "\\u" + ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0"))
+      .replace(/</g, "\\u003C").replace(/>/g, "\\u003E")
+      .replace(/&/g, "\\u0026").replace(/\//g, "\\/");
+    const sig3 = crypto.createHmac("sha256", "test-secret")
+      .update(raw3).digest("base64");
+    const before3 = replies.length;
+    res = await callHandler(postRequest(obj3, sig3));
+    assert.strictEqual(res.statusCode, 200, "Avalugg combined-escape accepted");
+    assert.strictEqual(replies.length, before3 + 1, "Avalugg replied");
+    const avaluggReply = replies[replies.length - 1];
+    assert.strictEqual(avaluggReply.replyToken, "token-avalugg");
+    const avaluggOut = avaluggReply.messages[0].text;
+    console.log("--- Avalugg ---\n" + avaluggOut);
+    assert.ok(avaluggOut.includes("#0713 冰岩怪"), "Avalugg zh");
+    assert.ok(avaluggOut.includes("♀ ❄️"), "Avalugg gender+type");
+    assert.ok(avaluggOut.includes("𝑪𝑷 2467   𝑳𝑽 27"), "Avalugg cp/lv");
+    assert.ok(avaluggOut.includes("❄️冰凍牙 / 😈咬碎"), "Avalugg moves");
+    assert.ok(avaluggOut.includes("🇯🇵 Sasaguri, Fukuoka  𝑼𝑻𝑪+9"),
+      "Avalugg place+utc");
+    assert.ok(avaluggOut.includes("33.59700,130.54303"),
+      "Avalugg coord 3dp lat padded to 5dp");
+    console.log("node candidate Avalugg combined-escape signature ✓");
+  }
+
+  // 1) ### Discord 自訂表情格式
+  const epoch = Math.floor(Date.now() / 1000) + 19 * 60 + 40;
+  let reply = await postEvent(
+    "### Lucario <:malesign:1516318602201141329> <:cloudy:1516326933728723075>\n" +
+    "<:IV:1516296225471729727> 100% (15/15/15) · <:level:1516295705927487548> 35 · <:power:1516295294944280777> 2510\n" +
+    "<:moveset:1516296788250988604> Bullet Punch / Shadow Ball\n" +
+    "Despawns <t:" + epoch + ":R> (<t:" + epoch + ":t>)\n" +
+    "🇺🇸 San Marcos, California, United States\n\n33.1434,-117.1661",
+    "token-1"
+  );
+  assert.strictEqual(reply.replyToken, "token-1");
+  assert.strictEqual(reply.messages.length, 1);
+  let text = reply.messages[0].text;
+  console.log("--- ### format ---\n" + text);
+  assert.ok(text.includes("#0448 路卡利歐"), "species zh");
+  assert.ok(text.includes("♂ ☁️"), "gender+weather");
+  assert.ok(text.includes("🥊⚙️"), "type icons");
+  assert.ok(text.includes("𝑰𝑽 💯 (A15/D15/S15)"));
+  assert.ok(text.includes("𝑪𝑷 2510   𝑳𝑽 35🈵"));
+  assert.ok(text.includes("⚙️子彈拳 / 👻暗影球"));
+  assert.ok(/⏰ 19 मिनट में गायब होगा/.test(text), "remaining");
+  assert.ok(text.includes("🇺🇸 San Marcos, California  𝑼𝑻𝑪-8"), "place+utc");
+  assert.ok(/𝑳𝒐𝒄𝒂𝒍 𝒕𝒊𝒎𝒆: \d{2}:\d{2}/.test(text));
+  assert.ok(text.includes("फ़्रॉम：🌈彩虹巨星阿仁的經紀人🌈\n🐬鄭阿仁男神粉絲後援會🐬"));
+  assert.ok(text.endsWith("33.14340,-117.16610"), "coords 5dp");
+
+  // 2) :flag_xx: 緊湊格式 + PvP
+  reply = await postEvent(
+    ":flag_us: ***Mudkip*** <a:258:123><a:shiny:456> IV62 (A0/D14/S14) **CP485** **L17** ♂ HXL/WXXL (DSP in 26m) - *Richardson, Dallas County*\n" +
+    "**Great League Rank 1**\n" +
+    "Evolution: **Swampert L19.0 CP1498**\n" +
+    "Cost: Stardust 8800, Candy 8, Candy XL 0\n\n32.933107,-96.749693",
+    "token-2"
+  );
+  assert.strictEqual(reply.messages.length, 1);
+  text = reply.messages[0].text;
+  console.log("--- :flag_: format ---\n" + text);
+  assert.ok(text.includes("#0258 水躍魚"));
+  assert.ok(text.includes("𝑰𝑽 62% (A0/D14/S14)"));
+  assert.ok(text.includes("𝑪𝑷 485   𝑳𝑽 17"));
+  assert.ok(text.includes("HXL/WXXL"));
+  // PvP 定版格式：排名＋進化併一行、Cost 翻譯、地名縮為城市+州
+  assert.ok(text.includes("GL#1 as 巨沼怪 स्वैम्पर्ट · 1498 @ L19"), "pvp format: " + text);
+  assert.ok(!/^GL#1$/m.test(text), "no bare GL#1 line");
+  assert.ok(!text.includes("進化：巨沼怪"), "evolution merged into pvp line");
+  assert.ok(text.includes("成本：星星沙子 8800、糖果 8、糖果XL 0"), "cost zh: " + text);
+  assert.ok(text.includes("⏰ 26 मिनट में गायब होगा"));
+  assert.ok(text.includes("🇺🇸 Richardson, Texas  𝑼𝑻𝑪-6"));
+  assert.ok(text.endsWith("32.93311,-96.74969"));
+
+  // 3) 暴力攻格式（無剩餘時間、性別代碼 01=♂、反查補地名）
+  reply = await postEvent(
+    "Pokemon: Flamigo (973:3285:0:1)\nIV: 15/15/15\nLevel: 31\nCP: 2402\nSize: XXL\n\n" +
+    "Location: 48.804369,2.116533\nTimestamp: 17:29:37\nNo cooldown",
+    "token-3"
+  );
+  assert.strictEqual(reply.messages.length, 1);
+  text = reply.messages[0].text;
+  console.log("--- 暴力攻 format ---\n" + text);
+  assert.ok(text.includes("#0973 纏紅鶴"), "flamigo zh: " + text);
+  assert.ok(text.includes("♂"));
+  assert.ok(text.includes("𝑰𝑽 💯 (A15/D15/S15)"));
+  assert.ok(text.includes("𝑪𝑷 2402   𝑳𝑽 31"));
+  assert.ok(text.includes("XXL"));
+  assert.ok(!text.includes("⏰"), "no remaining time");
+  assert.ok(text.includes("🇫🇷 Notre-Dame, Versailles  𝑼𝑻𝑪+1"), "geo place+utc");
+  assert.ok(text.endsWith("48.80437,2.11653"));
+
+  // 3b) 一次貼兩隻（座標集中在最後）→ 兩則訊息、座標依地理配對
+  GEO["49.35278,6.72337"] = {
+    display_name: "Dillingen, Saarland, Germany",
+    address: {
+      city: "Dillingen", state: "Saarland",
+      country: "Germany", country_code: "de",
+    },
+  };
+  reply = await postEvent(
+    "### Lucario <:malesign:1516318602201141329>\n" +
+    "<:IV:1516296225471729727> 100% (15/15/15) · <:level:1516295705927487548> 11 · <:power:1516295294944280777> 849\n" +
+    "<:moveset:1516296788250988604> Bullet Punch / Thunder Punch\n" +
+    "Despawns <t:" + epoch + ":R> (<t:" + epoch + ":t>)\n" +
+    "🇺🇸 San Marcos, California, United States\n" +
+    "### Lucario <:malesign:1516318602201141329> <:cloudy:1516326933728723075>\n" +
+    "<:IV:1516296225471729727> 100% (15/15/15) · <:level:1516295705927487548> 35 · <:power:1516295294944280777> 2510\n" +
+    "<:moveset:1516296788250988604> Bullet Punch / Shadow Ball\n" +
+    "Despawns <t:" + epoch + ":R> (<t:" + epoch + ":t>)\n" +
+    "🇩🇪 Dillingen, Saarland, Germany\n\n49.35278,6.72337\n33.1434,-117.1661",
+    "token-multi"
+  );
+  assert.strictEqual(reply.messages.length, 2);
+  assert.ok(reply.messages[0].text.includes("🇺🇸 San Marcos"));
+  assert.ok(reply.messages[0].text.endsWith("33.14340,-117.16610"));
+  assert.ok(reply.messages[1].text.includes("🇩🇪 Dillingen"));
+  assert.ok(reply.messages[1].text.endsWith("49.35278,6.72337"));
+  console.log("multi-spawn separate messages + geo pairing ✓");
+
+  // 4) 不是報怪 → 使用說明
+  reply = await postEvent("你好", "token-4");
+  assert.strictEqual(reply.messages.length, 1);
+  assert.ok(reply.messages[0].text.includes("把報怪文字貼給我"));
+  console.log("usage reply ✓");
+
+  // 5) 超過 5 筆 → 分批（reply 5 + push 補送），全部送出
+  const many = Array.from({ length: 7 }, (_, i) => "spawn" + i);
+  const batches = _test.buildMessageBatches(many, []);
+  assert.strictEqual(batches.length, 2);
+  assert.strictEqual(batches[0].length, 5);
+  assert.strictEqual(batches[1].length, 2);
+  console.log(">5 spawns batches ✓");
+
+  // 6) 署名引導登記：打「署名」→ 下一則存為署名（保留開頭空格）
+  const spawnText =
+    ":flag_us: ***Mudkip*** <a:258:123> IV62 (A0/D14/S14) **CP485** **L17** ♂ (DSP in 26m) - *Richardson, Dallas County*\n\n32.933107,-96.749693";
+  reply = await postEvent("署名", "token-sig-1", "Usig");
+  assert.ok(reply.messages[0].text.includes("請輸入你的署名"), "prompt");
+  assert.ok(
+    redisCalls.some(
+      (a) => a[0] === "SET" && a[1] === "pending:Usig" && a[3] === "EX"
+    ),
+    "pending set with expiry"
+  );
+  reply = await postEvent("  🌟小明的署名🌟\n   🐠第二行🐠", "token-sig-2", "Usig");
+  assert.ok(reply.messages[0].text.includes(
+    "署名登記成功\n  फ़्रॉम：🌟小明的署名🌟\n   🐠第二行🐠"));
+  assert.strictEqual(
+    redisStore.get("sig:Usig"),
+    "  🌟小明的署名🌟\n   🐠第二行🐠",
+    "leading spaces preserved"
+  );
+  assert.ok(!redisStore.has("pending:Usig"), "pending cleared");
+  console.log("signature guided registration ✓");
+
+  // फ़्रॉम：前綴（全形冒號）：空署名不加、已加不重複、
+  // 舊 फ़्रॉम 無冒號補冒號、半形冒號換全形、開頭空格保留在前綴之前
+  assert.strictEqual(_test.formatSignature(""), "");
+  assert.strictEqual(
+    _test.formatSignature("彩虹🌈鄭阿仁"), "फ़्रॉम：彩虹🌈鄭阿仁");
+  assert.strictEqual(_test.formatSignature("🌈鄭阿仁"), "फ़्रॉम：🌈鄭阿仁");
+  assert.strictEqual(
+    _test.formatSignature("फ़्रॉम🌈鄭阿仁"), "फ़्रॉम：🌈鄭阿仁");
+  assert.strictEqual(
+    _test.formatSignature("फ़्रॉम:🌈鄭阿仁"), "फ़्रॉम：🌈鄭阿仁");
+  assert.strictEqual(
+    _test.formatSignature("फ़्रॉम：🌈鄭阿仁"), "फ़्रॉम：🌈鄭阿仁");
+  assert.strictEqual(
+    _test.formatSignature("  फ़्रॉम🌈鄭阿仁"), "  फ़्रॉम：🌈鄭阿仁");
+  assert.strictEqual(
+    _test.formatSignature("  फ़्रॉम：🌈鄭阿仁"), "  फ़्रॉम：🌈鄭阿仁");
+  assert.strictEqual(
+    _test.formatSignature("\t🌈鄭阿仁\n第二行"),
+    "\tफ़्रॉम：🌈鄭阿仁\n第二行");
+  console.log("formatSignature फ़्रॉम prefix ✓");
+
+  // 解析套用自訂署名；其他使用者仍是預設
+  reply = await postEvent(spawnText, "token-sig-3", "Usig");
+  assert.ok(reply.messages[0].text.includes("  फ़्रॉम：🌟小明的署名🌟\n   🐠第二行🐠"));
+  assert.ok(!reply.messages[0].text.includes("彩虹巨星阿仁"));
+  reply = await postEvent(spawnText, "token-sig-4", "Uother");
+  assert.ok(reply.messages[0].text.includes("फ़्रॉम：🌈彩虹巨星阿仁的經紀人🌈"));
+  console.log("custom signature applied per user ✓");
+
+  // 我的署名 / 清除署名
+  reply = await postEvent("我的署名", "token-sig-5", "Usig");
+  assert.ok(reply.messages[0].text.includes("  फ़्रॉम：🌟小明的署名🌟"));
+  reply = await postEvent("清除署名", "token-sig-6", "Usig");
+  assert.ok(reply.messages[0].text.includes("已清除"));
+  assert.ok(!redisStore.has("sig:Usig"));
+  reply = await postEvent("我的署名", "token-sig-7", "Usig");
+  assert.ok(reply.messages[0].text.includes("還沒登記"));
+  assert.ok(reply.messages[0].text.includes("फ़्रॉम：🌈彩虹巨星阿仁的經紀人🌈"));
+  console.log("我的署名/清除署名 ✓");
+
+  // 取消登記
+  await postEvent("署名", "token-sig-8", "Ucancel");
+  reply = await postEvent("取消", "token-sig-9", "Ucancel");
+  assert.ok(reply.messages[0].text.includes("已取消"));
+  assert.ok(!redisStore.has("sig:Ucancel"));
+  console.log("cancel registration ✓");
+
+  // 不做第一種：「設定署名」開頭不登記
+  reply = await postEvent("設定署名\n🌟不該存🌟", "token-sig-10", "Unope");
+  assert.ok(!redisStore.has("sig:Unope"), "設定署名 not saved");
+  assert.ok(reply.messages[0].text.includes("把報怪文字貼給我"), "usage");
+  console.log("設定署名指令不支援 ✓");
+
+  // 說明 / help
+  reply = await postEvent("說明", "token-help-1", "Utest");
+  assert.ok(reply.messages[0].text.includes("署名指令"));
+  reply = await postEvent("help", "token-help-2", "Utest");
+  assert.ok(reply.messages[0].text.includes("署名指令"));
+  console.log("說明/help ✓");
+
+  // 儲存未設定：登記不可用、解析用預設署名
+  delete process.env.UPSTASH_REDIS_REST_URL;
+  delete process.env.UPSTASH_REDIS_REST_TOKEN;
+  reply = await postEvent("署名", "token-nostore-1", "Unostore");
+  assert.ok(reply.messages[0].text.includes("請輸入你的署名"),
+    "memory pending fallback prompts without redis");
+  reply = await postEvent("🦀彩虹艾美術🦀", "token-nostore-1b", "Unostore");
+  assert.ok(reply.messages[0].text.includes("署名登記成功"));
+  assert.ok(reply.messages[0].text.includes("🦀彩虹艾美術🦀"));
+  reply = await postEvent(spawnText, "token-nostore-2", "Unostore");
+  assert.ok(reply.messages[0].text.includes("🦀彩虹艾美術🦀"),
+    "memory signature applied");
+  process.env.UPSTASH_REDIS_REST_URL = "https://redis.test";
+  process.env.UPSTASH_REDIS_REST_TOKEN = "test-redis-token";
+  console.log("storage missing graceful ✓");
+
+  // 7) 一次貼 10 隻（每隻自己區塊帶座標）→ 不反查、reply 5 + push 5、快速回覆
+  const epoch2 = Math.floor(Date.now() / 1000) + 20 * 60;
+  const oneSpawn = (i) =>
+    "### Lucario <:malesign:1516318602201141329>\n" +
+    "<:IV:1516296225471729727> 100% (15/15/15) · <:level:1516295705927487548> 35 · <:power:1516295294944280777> " + (2400 + i) + "\n" +
+    "<:moveset:1516296788250988604> Bullet Punch / Shadow Ball\n" +
+    "Despawns <t:" + epoch2 + ":R> (<t:" + epoch2 + ":t>)\n" +
+    "🇺🇸 San Marcos, California, United States\n\n" +
+    (33.1 + i * 0.01).toFixed(5) + ",-117.16610";
+  const tenSpawns = Array.from({ length: 10 }, (_, i) => oneSpawn(i)).join("\n\n");
+  nominatimCalls = 0;
+  nominatimDelayMs = 3000; // 反查再慢也不該影響：結構配對免反查
+  pushes.length = 0;
+  let t0 = Date.now();
+  reply = await postEvent(tenSpawns, "token-many-1", "Umany");
+  let elapsed = Date.now() - t0;
+  assert.strictEqual(reply.messages.length, 5, "reply first 5");
+  assert.strictEqual(pushes.length, 1, "one push batch");
+  assert.strictEqual(pushes[0].to, "Umany");
+  assert.strictEqual(pushes[0].messages.length, 5, "push remaining 5");
+  assert.ok(reply.messages[0].text.includes("𝑪𝑷 2400"));
+  assert.ok(pushes[0].messages[4].text.includes("𝑪𝑷 2409"), "10th spawn delivered");
+  assert.strictEqual(nominatimCalls, 0, "structural pairing skips geocode");
+  assert.ok(elapsed < 3000, "fast reply, took " + elapsed + "ms");
+  console.log("10 spawns structural, reply+push, " + elapsed + "ms ✓");
+
+  // 8) 座標集中在最後（要反查配對）+ 反查很慢 → 平行+預算，不拖爆
+  const concentrated =
+    Array.from({ length: 10 }, (_, i) =>
+      ":flag_us: ***Mudkip*** <a:258:123> IV62 (A0/D14/S14) **CP" + (400 + i) +
+      "** **L17** ♂ (DSP in 26m) - *Richardson, Dallas County*"
+    ).join("\n\n") + "\n\n" +
+    Array.from({ length: 10 }, (_, i) =>
+      (32.91 + i * 0.01).toFixed(5) + ",-96.74969"
+    ).join("\n");
+  _test.geoMemoryCache.clear();
+  nominatimDelayMs = 1000; // 逐筆舊邏輯要 10*1s+9*1.1s≈20s
+  pushes.length = 0;
+  t0 = Date.now();
+  reply = await postEvent(concentrated, "token-many-2", "Umany");
+  elapsed = Date.now() - t0;
+  assert.strictEqual(reply.messages.length + pushes[0].messages.length, 10);
+  assert.ok(elapsed < 8000, "parallel geocode, took " + elapsed + "ms");
+  console.log("10 spawns concentrated coords parallel geocode, " + elapsed + "ms ✓");
+  nominatimDelayMs = 0;
+
+  // 9) reply token 失效 → 改 push，確保有回覆
+  replyShouldFail = true;
+  pushes.length = 0;
+  await postEvent(spawnText, "token-expired", "Uexpired");
+  assert.strictEqual(pushes.length, 1, "fallback push sent");
+  assert.strictEqual(pushes[0].to, "Uexpired");
+  assert.ok(pushes[0].messages[0].text.includes("#0258 水躍魚"));
+  replyShouldFail = false;
+  console.log("reply token expired -> push fallback ✓");
+
+  // 10) Redis GET pending 失敗 → 記憶體 pending 備援，署名照樣登記成功
+  await postEvent("署名", "token-crab-1", "Ucrab123456");
+  redisGetPendingShouldFail = true;
+  reply = await postEvent("🦀彩虹艾美術🦀", "token-crab-2", "Ucrab123456");
+  redisGetPendingShouldFail = false;
+  assert.ok(reply.messages[0].text.includes("署名登記成功"),
+    "saved despite redis GET pending failure");
+  assert.strictEqual(redisStore.get("sig:Ucrab123456"), "🦀彩虹艾美術🦀");
+  console.log("redis pending GET fail -> memory fallback ✓");
+
+  // 11) 署名登記時 reply token 失效 → 改 push 回覆成功訊息
+  await postEvent("署名", "token-crab-3", "Ucrabpush1");
+  replyShouldFail = true;
+  pushes.length = 0;
+  await postEvent("🦀彩虹艾美術🦀", "token-crab-4", "Ucrabpush1");
+  replyShouldFail = false;
+  assert.strictEqual(pushes.length, 1, "signature success pushed");
+  assert.strictEqual(pushes[0].to, "Ucrabpush1");
+  assert.ok(pushes[0].messages[0].text.includes("署名登記成功"));
+  assert.ok(pushes[0].messages[0].text.includes("🦀彩虹艾美術🦀"));
+  assert.strictEqual(redisStore.get("sig:Ucrabpush1"), "🦀彩虹艾美術🦀");
+  console.log("signature reply fail -> push ✓");
+
+  // 12) pending 署名時誤貼怪訊 → 不存署名、取消登記、照常解析
+  redisStore.set("sig:Uguard", "🦀彩虹艾美術🦀");
+  await postEvent("署名", "token-guard-1", "Uguard");
+  assert.ok(redisStore.has("pending:Uguard"), "pending set before guard");
+  reply = await postEvent(
+    ":flag_fr: ***Glameow*** <a:431:501708826958102539>" +
+      "<a:shiny:622469442395439135> IV100 (A15/D15/S15) **CP814** **L31** ♀ " +
+      "(DSP in 27m42s) - *Gennevilliers, Arrondissement Of Nanterre*\n" +
+      "45.907010,6.099614",
+    "token-guard-2", "Uguard"
+  );
+  assert.strictEqual(reply.messages[0].text, "署名登記已取消（偵測到怪訊）");
+  assert.ok(
+    reply.messages.some((m) => m.text.includes("#0431 魅力喵")),
+    "spawn parsed normally"
+  );
+  assert.ok(
+    reply.messages.some((m) => m.text.includes("🦀彩虹艾美術🦀")),
+    "existing signature applied to parsed spawn"
+  );
+  assert.ok(
+    !reply.messages.some((m) => m.text.includes("署名登記成功")),
+    "spawn not saved as signature"
+  );
+  assert.strictEqual(redisStore.get("sig:Uguard"), "🦀彩虹艾美術🦀",
+    "signature unchanged");
+  assert.ok(!redisStore.has("pending:Uguard"), "pending cleared by guard");
+  console.log("pending + spawn paste -> parsed, signature unchanged ✓");
+
+  // 13) pending + 一般署名（一行）→ 照常存
+  await postEvent("署名", "token-guard-3", "Uguard2");
+  reply = await postEvent("🦀彩虹艾美術🦀", "token-guard-4", "Uguard2");
+  assert.ok(reply.messages[0].text.includes("署名登記成功"));
+  assert.strictEqual(redisStore.get("sig:Uguard2"), "🦀彩虹艾美術🦀");
+  console.log("pending + crab signature -> saved ✓");
+
+  // 14) 全格式對照稽核（與網頁解析器/MEMORY 定版格式一致）
+  const auditEpoch = Math.floor(Date.now() / 1000) + 20 * 60;
+  const auditCases = [
+    ["plain-text :femalesign:/Despawns 分鐘後",
+      "Clefairy :femalesign: :IV~3: 100% (15/15/15) :level: 31 :power: 1007\n" +
+      "Despawns 15 分鐘後\n🇫🇷 Sautron, Nantes, France\n47.3026,-1.65504",
+      ["#0035 皮皮", "♀ 🧚", "𝑪𝑷 1007   𝑳𝑽 31", "🇫🇷 Sautron, Nantes  𝑼𝑻𝑪+1",
+       "47.30260,-1.65504"]],
+    ["short-label boosted",
+      "<a:sunny_boosted:662771816183627777> (Boosted)\n" +
+      "<a:shroomish_normal:1547441406476423228> <a:shiny:633733496212422691> **Shroomish** <:female:633404938633871445> (<t:" + auditEpoch + ":R>)\n" +
+      "<:Ms:666341610832920607> Bullet Seed / Grass Knot\n" +
+      "**<:Iv:633407396655529994> 💯** (15/15/15) **<:Cp:633407396718444574> 752** **<:Lv:633407396793942026> 35**\n" +
+      "🇺🇸 Midland, Texas, United States\n\n32.066997,-102.098387",
+      ["#0285 蘑蘑菇", "♀ ☀️ 🌿", "𝑪𝑷 752   𝑳𝑽 35🈵", "🌿種子機關槍 / 🌿打草結",
+       "🇺🇸 Midland, Texas  𝑼𝑻𝑪-6", "32.06700,-102.09839"]],
+    ["genderless lake trio ⚲",
+      "### Mesprit <:windy:111>\n<:IV:333> 100% (15/15/15) · <:level:444> 6 · <:power:555> 504\n" +
+      "<:moveset:666> Confusion / Blizzard\nDespawns <t:" + auditEpoch + ":R> (<t:" + auditEpoch + ":t>)\n" +
+      "🇳🇱 s-Gravendeel, Zuid-Holland, Netherlands\n-# use </setup:123> to update filter\n\n51.76302,4.59465",
+      ["#0481 艾姆利多 एम्स्प्रिट ⚲ 🌬️ 🔮", "🔮念力 / ❄️暴風雪",
+       "🇳🇱 s-Gravendeel, Zuid-Holland  𝑼𝑻𝑪+1"]],
+    ["暴力攻 genderless 03",
+      "Pokemon: Beldum (374:100:0:3)\nIV: 15/15/15\nLevel: 35\nCP: 700\n\n" +
+      "Location: 48.804369,2.116533\nTimestamp: 17:29:37",
+      ["#0374 鐵啞鈴", "⚲ ⚙️🔮", "𝑳𝑽 35🈵"]],
+    // 暴力攻名稱在句點／空格／連字號處被截斷：用括號圖鑑編號補齊
+    ["暴力攻 Mr. 截斷 (122)",
+      "Pokemon: Mr. (122:1080:0:2)\nIV: 15/15/15\nLevel: 33\nCP: 2005\nSize: XXL\n\n" +
+      "Location: 43.264761,5.370441\nTimestamp: 19:17:43\nNo cooldown",
+      ["#0122 魔牆人偶", "♀ 🔮🧚", "𝑰𝑽 💯 (A15/D15/S15)", "𝑪𝑷 2005   𝑳𝑽 33",
+       "XXL", "43.26476,5.37044"]],
+    ["暴力攻 Mr. Rime 完整＋截斷 (866)",
+      "Pokemon: Mr. Rime (866:1:0:1)\nIV: 15/15/15\nLevel: 33\nCP: 2005\n\n" +
+      "Location: 48.804369,2.116533\nTimestamp: 19:17:43\n" +
+      "Pokemon: Mr. (866:1:0:1)\nIV: 15/15/15\nLevel: 33\nCP: 2005\n\n" +
+      "Location: 48.804369,2.116533\nTimestamp: 19:17:43",
+      ["#0866 踏冰人偶", "♂ ❄️🔮"]],
+    ["暴力攻 Mime Jr. 完整＋截斷 (439)",
+      "Pokemon: Mime Jr. (439:1:0:2)\nIV: 15/15/15\nLevel: 33\nCP: 2005\n\n" +
+      "Location: 48.804369,2.116533\nTimestamp: 19:17:43\n" +
+      "Pokemon: Mime (439:1:0:2)\nIV: 15/15/15\nLevel: 33\nCP: 2005\n\n" +
+      "Location: 48.804369,2.116533\nTimestamp: 19:17:43",
+      ["#0439 魔尼尼", "♀ 🔮🧚"]],
+    ["暴力攻 Farfetch'd 撇號有無＋截斷 (83)",
+      "Pokemon: Farfetch'd (83:1:0:1)\nIV: 15/15/15\nLevel: 33\nCP: 2005\n\n" +
+      "Location: 48.804369,2.116533\nTimestamp: 19:17:43\n" +
+      "Pokemon: Farfetchd (83:1:0:1)\nIV: 15/15/15\nLevel: 33\nCP: 2005\n\n" +
+      "Location: 48.804369,2.116533\nTimestamp: 19:17:43\n" +
+      "Pokemon: Farfetch (83:1:0:1)\nIV: 15/15/15\nLevel: 33\nCP: 2005\n\n" +
+      "Location: 48.804369,2.116533\nTimestamp: 19:17:43",
+      ["#0083 大蔥鴨", "♂ ⚪🪽"]],
+    ["暴力攻 Sirfetch'd 撇號有無 (865)",
+      "Pokemon: Sirfetch'd (865:1:0:1)\nIV: 15/15/15\nLevel: 33\nCP: 2005\n\n" +
+      "Location: 48.804369,2.116533\nTimestamp: 19:17:43\n" +
+      "Pokemon: Sirfetchd (865:1:0:1)\nIV: 15/15/15\nLevel: 33\nCP: 2005\n\n" +
+      "Location: 48.804369,2.116533\nTimestamp: 19:17:43",
+      ["#0865 蔥遊兵", "♂ 🥊"]],
+    ["暴力攻 Ho-Oh 完整＋截斷 (250)",
+      "Pokemon: Ho-Oh (250:1:0:3)\nIV: 15/15/15\nLevel: 33\nCP: 2005\n\n" +
+      "Location: 48.804369,2.116533\nTimestamp: 19:17:43\n" +
+      "Pokemon: Ho (250:1:0:3)\nIV: 15/15/15\nLevel: 33\nCP: 2005\n\n" +
+      "Location: 48.804369,2.116533\nTimestamp: 19:17:43",
+      ["#0250 鳳王", "⚲ 🔥🪽"]],
+    ["暴力攻 Porygon-Z 完整＋截斷 (474)",
+      "Pokemon: Porygon-Z (474:1:0:3)\nIV: 15/15/15\nLevel: 33\nCP: 2005\n\n" +
+      "Location: 48.804369,2.116533\nTimestamp: 19:17:43\n" +
+      "Pokemon: Porygon (474:1:0:3)\nIV: 15/15/15\nLevel: 33\nCP: 2005\n\n" +
+      "Location: 48.804369,2.116533\nTimestamp: 19:17:43",
+      ["#0474 多邊獸Ｚ", "⚲ ⚪"]],
+    ["暴力攻 Type: Null 完整＋截斷 (772)",
+      "Pokemon: Type: Null (772:1:0:3)\nIV: 15/15/15\nLevel: 33\nCP: 2005\n\n" +
+      "Location: 48.804369,2.116533\nTimestamp: 19:17:43\n" +
+      "Pokemon: Type (772:1:0:3)\nIV: 15/15/15\nLevel: 33\nCP: 2005\n\n" +
+      "Location: 48.804369,2.116533\nTimestamp: 19:17:43",
+      ["#0772 屬性：空", "⚲ ⚪"]],
+    ["Galarian + PvP 無地區前綴進化",
+      ":flag_gb: ***Galarian Zigzagoon*** <a:263:123> IV100 (A15/D15/S15) **CP400** **L20** ♂ (DSP in 25m) - *London*\n" +
+      "**Great League Rank 1**\nEvolution: **Obstagoon L25.0 CP1500**\n\n51.5074,-0.1278",
+      ["#0263 伽勒爾蛇紋熊", "😈⚪", "GL#1 as 堵攔熊", "🇬🇧 London  𝑼𝑻𝑪\n"]],
+    ["Hisuian",
+      ":flag_jp: ***Hisuian Sneasel*** <a:215:123> IV100 (A15/D15/S15) **CP600** **L20** ♀ (DSP in 25m) - *Tokyo*\n" +
+      "**Great League Rank 1**\nEvolution: **Sneasler L25.0 CP1500**\n\n35.6762,139.6503",
+      ["#0215 洗翠狃拉", "🥊☠️", "GL#1 as 大狃拉", "🇯🇵 Tokyo  𝑼𝑻𝑪+9"]],
+    ["flower form",
+      "### Flabebe (Red Flower) <:femalesign:111>\n<:IV:333> 100% (15/15/15) · <:level:444> 20 · <:power:555> 600\n" +
+      "<:moveset:666> Vine Whip / Petal Blizzard\nDespawns <t:" + auditEpoch + ":R> (<t:" + auditEpoch + ":t>)\n" +
+      "🇫🇷 Sautron, Nantes, France\n\n47.3026,-1.65504",
+      ["#0669 花蓓蓓（紅花）", "🌿藤鞭 / 🌿落英繽紛"]],
+    ["costume form",
+      ":flag_us: ***Pikachu (Party Hat)*** <a:25:123> IV100 (A15/D15/S15) **CP600** **L20** ♂ (DSP in 25m) - *Richardson, Dallas County*\n\n32.933107,-96.749693",
+      ["#0025 皮卡丘（派對帽）", "⚡️"]],
+    ["Kathmandu UTC+5:45",
+      "### Pikachu <:femalesign:111>\n<:IV:333> 100% (15/15/15) · <:level:444> 20 · <:power:555> 600\n" +
+      "Despawns <t:" + auditEpoch + ":R> (<t:" + auditEpoch + ":t>)\n🇳🇵 Kathmandu, Nepal\n\n27.7172,85.324",
+      ["🇳🇵 Kathmandu  𝑼𝑻𝑪+5:45", "27.71720,85.32400"]],
+    ["no coord",
+      "### Pikachu <:malesign:111>\n<:IV:333> 100% (15/15/15) · <:level:444> 20 · <:power:555> 600\n" +
+      "Despawns <t:" + auditEpoch + ":R> (<t:" + auditEpoch + ":t>)\n🇬🇧 London, United Kingdom",
+      ["🇬🇧 London\n", "座標未提供"]],
+    ["LVL emoji + 💯 + __place__ + role mention",
+      "<a:206:1015931686896287785> **Dunsparce** <:Normal:700344260280451123> 💯 " +
+      "<:LVL:296349416900657153> **35** <:CP:294904781762330624> **1568** ♀ " +
+      "🇯🇵 __Toyonaka__ <:DSP:463725019311243284> <t:" + auditEpoch + ":R> ⛅️ " +
+      "<@&279325081962807296>\n`34.755085, 135.436647`",
+      ["✨ #0206 土龍弟弟", "♀ ⛅ ⚪", "𝑰𝑽 💯 (A15/D15/S15)",
+       "𝑪𝑷 1568   𝑳𝑽 35🈵", "🇯🇵 Toyonaka  𝑼𝑻𝑪+9", "34.75509,135.43665"]],
+    ["weather ball variant + form",
+      "### Castform (Snowy) <:femalesign:111>\n<:IV:333> 100% (15/15/15) · <:level:444> 20 · <:power:555> 600\n" +
+      "<:moveset:666> Powder Snow / Weather Ball Ice\nDespawns <t:" + auditEpoch + ":R> (<t:" + auditEpoch + ":t>)\n" +
+      "🇬🇧 London, United Kingdom\n\n51.5074,-0.1278",
+      ["飄浮泡泡（雪雲）", "❄️細雪 / ❄️氣象球（冰）"]],
+  ];
+  for (const [name, input, expects] of auditCases) {
+    const r = await postEvent(input, "token-audit-" + name, "Uaudit");
+    const out = r.messages.map((m) => m.text).join("\n");
+    for (const e of expects) {
+      assert.ok(out.includes(e), name + " missing: " + e + "\n" + out);
+    }
+    assert.ok(/𝑳𝒐𝒄𝒂𝒍 𝒕𝒊𝒎𝒆: \d{2}:\d{2}/.test(out) ||
+      out.includes("座標未提供"), name + " local time");
+    console.log("audit " + name + " ✓");
+  }
+  // 座標與國家矛盾（結構配對也不可硬配）：London 地名配美國座標
+  reply = await postEvent(
+    "### Pikachu <:malesign:111>\n<:IV:333> 100% (15/15/15) · <:level:444> 20 · <:power:555> 600\n" +
+    "Despawns <t:" + auditEpoch + ":R> (<t:" + auditEpoch + ":t>)\n" +
+    "🇬🇧 London, United Kingdom\n\n33.1434,-117.1661",
+    "token-audit-mismatch", "Uaudit"
+  );
+  text = reply.messages.map((m) => m.text).join("\n");
+  assert.ok(text.includes("座標未提供"), "country mismatch not force-paired: " + text);
+  assert.ok(text.includes("對不起來"), "mismatch note sent");
+  assert.ok(!text.includes("𝑼𝑻𝑪-8"), "no wrong timezone");
+  console.log("audit country-mismatch coord not force-paired ✓");
+
+  // LVL 格式多筆：逐筆分開、等級/CP/地名/座標不串
+  reply = await postEvent(
+    "<a:206:1015931686896287785> **Dunsparce** <:Normal:700344260280451123> 💯 " +
+    "<:LVL:296349416900657153> **35** <:CP:294904781762330624> **1568** ♀ " +
+    "🇯🇵 __Toyonaka__ <:DSP:463725019311243284> <t:" + auditEpoch + ":R> ⛅️ " +
+    "<@&279325081962807296>\n`34.755085, 135.436647`\n" +
+    "<a:25:123> **Pikachu** <:Electric:456> 💯 <:LVL:296349416900657153> **20** " +
+    "<:CP:294904781762330624> **600** ♂ 🇯🇵 __Osaka__ <:DSP:463725019311243284> " +
+    "<t:" + auditEpoch + ":R> <@&279325081962807296>\n`34.6937, 135.5023`",
+    "token-audit-lvl-multi", "Uaudit"
+  );
+  assert.strictEqual(reply.messages.length, 2, "LVL format splits into 2");
+  assert.ok(reply.messages[0].text.includes("𝑪𝑷 1568   𝑳𝑽 35🈵"));
+  assert.ok(reply.messages[0].text.includes("🇯🇵 Toyonaka"));
+  assert.ok(reply.messages[0].text.includes("34.75509,135.43665"));
+  assert.ok(reply.messages[1].text.includes("#0025 皮卡丘"));
+  assert.ok(reply.messages[1].text.includes("𝑪𝑷 600   𝑳𝑽 20"));
+  assert.ok(reply.messages[1].text.includes("🇯🇵 Osaka"));
+  assert.ok(reply.messages[1].text.includes("34.69370,135.50230"));
+  assert.ok(!reply.messages[1].text.includes("⛅"), "weather not crossed");
+  console.log("audit LVL format multi-spawn ✓");
+
+  // 3 隻只有 1 組座標集中在最後、緯度只有 2 位小數（36.12，尾零被截）
+  // → 座標要配到中間的 Forest Hills, Tennessee 沙奈朵，
+  //   日本／法國叉字蝠標「座標未提供」，不可因為小數位數不足整組座標被吃掉
+  reply = await postEvent(
+    "### Crobat <:femalesign:1516319198350020819> <:cloudy:1516326933728723075>\n" +
+    "<:IV:1516296225471729727> 100% (15/15/15) · <:level:1516295705927487548> 28 · <:power:1516295294944280777> 2117\n" +
+    "<:moveset:1516296788250988604> Gust / Cross Poison\n" +
+    "Despawns <t:" + (auditEpoch + 600) + ":R> (<t:" + (auditEpoch + 600) + ":t>)\n" +
+    "🇯🇵 Hitoto, Ishikawa, Japan\n" +
+    "### Gardevoir <:femalesign:1516319198350020819> <:cloudy:1516326933728723075>\n" +
+    "<:IV:1516296225471729727> 100% (15/15/15) · <:level:1516295705927487548> 21 · <:power:1516295294944280777> 1856\n" +
+    "<:moveset:1516296788250988604> Charge Beam / Psychic\n" +
+    "Despawns <t:" + auditEpoch + ":R> (<t:" + auditEpoch + ":t>)\n" +
+    "🇺🇸 Forest Hills, Tennessee, United States\n" +
+    "### Crobat <:malesign:1516318602201141329> <:cloudy:1516326933728723075>\n" +
+    "<:IV:1516296225471729727> 100% (15/15/15) · <:level:1516295705927487548> 29 · <:power:1516295294944280777> 2193\n" +
+    "<:moveset:1516296788250988604> Bite / Poison Fang\n" +
+    "Despawns <t:" + (auditEpoch - 600) + ":R> (<t:" + (auditEpoch - 600) + ":t>)\n" +
+    "🇫🇷 Saint-Chamas, Bouches-du-Rhône, France\n" +
+    "36.12,-86.83956",
+    "token-audit-short-lat", "Uaudit"
+  );
+  assert.strictEqual(reply.messages.length, 3, "short-lat batch splits into 3");
+  assert.ok(reply.messages[0].text.includes("#0169 叉字蝠"), "1st is Crobat");
+  assert.ok(reply.messages[0].text.includes("🇯🇵 Hitoto, Ishikawa"), "1st place Japan");
+  assert.ok(reply.messages[0].text.includes("座標未提供"), "1st no coord");
+  assert.ok(!reply.messages[0].text.includes("36.12000"), "1st not given TN coord");
+  assert.ok(reply.messages[1].text.includes("#0282 沙奈朵"), "2nd is Gardevoir");
+  assert.ok(reply.messages[1].text.includes("🇺🇸 Forest Hills, Tennessee"),
+    "2nd place Tennessee: " + reply.messages[1].text);
+  assert.ok(reply.messages[1].text.includes("36.12000,-86.83956"),
+    "2nd paired with 36.12 coord: " + reply.messages[1].text);
+  assert.ok(!reply.messages[1].text.includes("座標未提供"), "2nd coord not missing");
+  assert.ok(reply.messages[2].text.includes("#0169 叉字蝠"), "3rd is Crobat");
+  assert.ok(reply.messages[2].text.includes("🇫🇷 Saint-Chamas"), "3rd place France");
+  assert.ok(reply.messages[2].text.includes("座標未提供"), "3rd no coord");
+  assert.ok(!reply.messages[2].text.includes("36.12000"), "3rd not given TN coord");
+  assert.ok(!reply.messages.some((m) => m.text.includes("對不起來")),
+    "no mismatch note for paired coord");
+  console.log("audit 2-decimal lat coord pairs to middle spawn ✓");
+
+  // 15) reply-only：emoji 署名、候選全不中但有 destination
+  //     → 用 reply 回覆、reply 成功後才存署名、不 push
+  await postEvent("署名", "token-ro-1", "Ureplyonly");
+  pushes.length = 0;
+  reply = await postUnmatched("🦀彩虹艾美術🦀", "token-ro-2", "Ureplyonly");
+  assert.strictEqual(reply.replyToken, "token-ro-2");
+  assert.ok(reply.messages[0].text.includes("署名登記成功"),
+    "reply-only signature success reply");
+  assert.ok(reply.messages[0].text.includes("🦀彩虹艾美術🦀"));
+  assert.strictEqual(redisStore.get("sig:Ureplyonly"), "🦀彩虹艾美術🦀",
+    "reply-only signature saved after reply");
+  assert.ok(!redisStore.has("pending:Ureplyonly"), "pending cleared");
+  assert.strictEqual(pushes.length, 0, "reply-only never pushes");
+  console.log("reply-only emoji signature saved via reply ✓");
+
+  // 16) 偽造 payload：候選不中＋reply token 無效（reply 失敗）
+  //     → 署名不寫入、不 push
+  await postEvent("署名", "token-spoof-1", "Uspoof");
+  replyShouldFail = true;
+  pushes.length = 0;
+  await postUnmatched("🦀偽造署名🦀", "token-spoof-2", "Uspoof");
+  replyShouldFail = false;
+  assert.ok(!redisStore.has("sig:Uspoof"), "spoof signature not saved");
+  assert.ok(!_test.signatureMemory.has("Uspoof"),
+    "spoof signature not in memory");
+  assert.strictEqual(pushes.length, 0, "spoof never pushes");
+  console.log("spoof reply failure -> signature not saved ✓");
+
+  // 17) reply-only 多隻怪：reply 前 5 則成功後，push 補送其餘 5 則，
+  //     超過 5 隻也全部送出、不再註明未顯示
+  pushes.length = 0;
+  reply = await postUnmatched(tenSpawns, "token-ro-many", "Ureplyonly");
+  assert.strictEqual(reply.messages.length, 5, "reply-only first 5");
+  assert.ok(!reply.messages[4].text.includes("未顯示"),
+    "reply-only no undisplayed note when push succeeds");
+  assert.strictEqual(pushes.length, 1, "reply-only one push batch after reply");
+  assert.strictEqual(pushes[0].to, "Ureplyonly");
+  assert.strictEqual(pushes[0].messages.length, 5, "reply-only push remaining 5");
+  assert.ok(pushes[0].messages[4].text.includes("𝑪𝑷 2409"),
+    "reply-only 10th spawn delivered");
+  console.log("reply-only multi-spawn reply+push all ✓");
+
+  // 18) 偽造多隻怪：候選不中＋reply 失敗 → 絕不 push 補送
+  replyShouldFail = true;
+  pushes.length = 0;
+  await postUnmatched(tenSpawns, "token-ro-spoof-many", "Uspoofmany");
+  replyShouldFail = false;
+  assert.strictEqual(pushes.length, 0, "spoof multi never pushes");
+  console.log("spoof multi-spawn reply failure -> no push ✓");
+
+  // 19) 招式前加屬性圖示：火/水、中文混合、未知招式不加
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    const mk = (mv) => parser.formatSpawn(parser.parseAll(
+      "### Charizard\n<:IV:1> 100% (15/15/15) · <:level:1> 35 · <:power:1> 2889\n" +
+      "<:moveset:1> " + mv + "\n🇯🇵 Tokyo, Japan\n35.67620,139.65030").spawns[0], "");
+    assert.ok(mk("Flamethrower / Water Gun").includes("🔥噴射火焰 / 💧水槍"), "move type icons");
+    assert.ok(mk("細雪 / Weather Ball Ice").includes("❄️細雪 / ❄️氣象球（冰）"), "mixed move icons");
+    assert.ok(mk("Mud Shot / Unknown Move Xyz").includes("🌍泥巴射擊 / Unknown Move Xyz"), "unknown move no icon");
+    console.log("move type icons ✓");
+  }
+
+  // 20) 德國邦名別名：原文 Rheinland-Pfalz、反查 Rhineland-Palatinate
+  //     （座標在萊茵河對岸 Remagen，城市段對不上，只剩邦名可核對）
+  //     → 座標配給德國波士可多拉，法國叉字蝠標「座標未提供」，不硬配
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    const text =
+      "### Aggron <:femalesign:1> <:partly:2>\n" +
+      "<:IV:3> 100% (15/15/15) · <:level:4> 32 · <:power:5> 2657\n" +
+      "<:moveset:6> Dragon Tail / Brick Break\n" +
+      "🇩🇪 Linz am Rhein, Rheinland-Pfalz, Germany\n" +
+      "### Crobat <:malesign:7> <:cloudy:8>\n" +
+      "<:IV:3> 100% (15/15/15) · <:level:4> 7 · <:power:5> 516\n" +
+      "<:moveset:6> Gust / Cross Poison\n" +
+      "🇫🇷 Bonneville, Haute-Savoie, France\n" +
+      "50.55746,7.26856";
+    const parsed = parser.parseAll(text);
+    parsed.coords[0].geo = {
+      countryCode: "DE", country: "Germany", state: "Rhineland-Palatinate",
+      stateCode: "RP", city: "Remagen", road: "Weinbergstraße",
+      names: [
+        { name: "Weinbergstraße", kind: "road", weight: 9000 },
+        { name: "Kripp", kind: "sub", weight: 8000 },
+        { name: "Remagen", kind: "city", weight: 7000 },
+        { name: "Landkreis Ahrweiler", kind: "county", weight: 5000 },
+        { name: "Rhineland-Palatinate", kind: "state", weight: 4000 },
+      ],
+    };
+    const mismatched = parser.assignCoords(parsed.spawns, parsed.coords);
+    assert.strictEqual(mismatched.length, 0, "German state alias coord not mismatched");
+    assert.ok(parsed.spawns[0].coord, "Aggron paired via Rheinland-Pfalz alias");
+    assert.strictEqual(parsed.spawns[0].coord.lat, 50.55746);
+    assert.ok(!parsed.spawns[1].coord, "Crobat not force-paired German coord");
+    parsed.spawns.forEach((s) => parser.reconcileSpawnGeo(s));
+    assert.ok(parser.formatSpawn(parsed.spawns[0], "").includes("50.55746,7.26856"),
+      "Aggron output has coord");
+    assert.ok(parser.formatSpawn(parsed.spawns[1], "").includes("座標未提供"),
+      "Crobat output coord missing");
+    console.log("German state alias pairing (Linz am Rhein) ✓");
+  }
+
+  console.log("\nALL TESTS PASSED");
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
