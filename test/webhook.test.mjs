@@ -1888,6 +1888,10 @@ async function postEvent(text, replyToken, userId) {
         parsed.spawns, parsed.coords);
       assert.strictEqual(mismatched.length, 0, "Weddington border not mismatched");
       assert.ok(parsed.spawns[0].coord, "Weddington border coord paired");
+      assert.strictEqual(parsed.spawns[0].pokedexBorderRescued, true,
+        "Weddington border rescue flagged for reminder");
+      assert.ok(parsed.spawns[0].pokedexBorderRescueKm <= 10,
+        "Weddington rescue km recorded");
       const km = parser.pokedexBorderRescueKm(
         parsed.spawns[0], parsed.coords[0], parsed.spawns, parsed.coords);
       assert.ok(km !== null && km <= 10, "Weddington within 10km, got " + km);
@@ -1906,6 +1910,8 @@ async function postEvent(text, replyToken, userId) {
         parsed.spawns, parsed.coords);
       assert.strictEqual(mismatched.length, 0, "Dove Cove border not mismatched");
       assert.ok(parsed.spawns[0].coord, "Dove Cove border coord paired");
+      assert.strictEqual(parsed.spawns[0].pokedexBorderRescued, true,
+        "Dove Cove border rescue flagged for reminder");
       parser.reconcileSpawnGeo(parsed.spawns[0]);
       const out = parser.formatSpawn(parsed.spawns[0], "sig");
       assert.ok(out.includes("🇺🇸 Dove Cove"), "Dove Cove shown: " + out);
@@ -1923,6 +1929,9 @@ async function postEvent(text, replyToken, userId) {
         "multi pokedex100 Dove Cove not rescued");
       assert.strictEqual(mismatched.length, 2,
         "multi pokedex100 both coords mismatched");
+      assert.ok(!parsed.spawns[0].pokedexBorderRescued &&
+        !parsed.spawns[1].pokedexBorderRescued,
+        "multi pokedex100 no rescue flag / no reminder");
     }
     // 其他格式（###）單隻同地點同座標：不救回、嚴格拒配
     {
@@ -1936,6 +1945,8 @@ async function postEvent(text, replyToken, userId) {
         parsed.spawns, parsed.coords);
       assert.strictEqual(mismatched.length, 1, "### Weddington mismatched");
       assert.ok(!parsed.spawns[0].coord, "### Weddington coord not paired");
+      assert.ok(!parsed.spawns[0].pokedexBorderRescued,
+        "### format no rescue flag");
     }
     // 超過 10 公里：Ekans Nice/Gers 單隻 Pokedex100 照拒（27 已驗），
     // 這裡再驗救回距離函數回 null
@@ -1945,6 +1956,8 @@ async function postEvent(text, replyToken, userId) {
         "**L30** ♀ (DSP in 23m) - *Borriglione, Nice*\n43.630838,1.038845");
       await parser.assignCoordsVerified(parsed.spawns, parsed.coords);
       assert.ok(!parsed.spawns[0].coord, "Ekans >10km not rescued");
+      assert.ok(!parsed.spawns[0].pokedexBorderRescued,
+        "Ekans >10km no rescue flag");
       assert.strictEqual(parser.pokedexBorderRescueKm(
         parsed.spawns[0], parsed.coords[0], parsed.spawns, parsed.coords),
         null, "Ekans rescue km null");
@@ -1966,8 +1979,38 @@ async function postEvent(text, replyToken, userId) {
         "webhook Weddington coord not missing: " + all);
       assert.ok(reply.messages[0].text.includes("𝑼𝑻𝑪-5"),
         "webhook Weddington UTC-5: " + reply.messages[0].text);
+      // 邊境救回額外一則提醒（獨立訊息，不擠進解析文）
+      assert.strictEqual(reply.messages.length, 2,
+        "border rescue sends extra reminder message");
+      assert.strictEqual(reply.messages[1].text, _test.BORDER_RESCUE_NOTE,
+        "reminder is its own message");
+      assert.ok(reply.messages[1].text.includes("飛過去前請先查看確認"),
+        "reminder asks to fly over and check");
+      assert.ok(!reply.messages[0].text.includes("邊境配對"),
+        "reminder not merged into spawn text");
     }
-    console.log("Pokedex100 single border 10km rescue (Weddington/Dove Cove), multi/other/>10km strict ✓");
+    // 正常配對的單隻 Pokedex100：不提醒、只回一則
+    {
+      const reply = await postEvent(
+        ":flag_us: ***Mudkip*** <a:258:123> IV62 (A0/D14/S14) " +
+        "**CP485** **L17** ♂ (DSP in 26m) - *Richardson, Dallas County*\n" +
+        "32.933107,-96.749693", "token-normal-pokedex", "Unormal");
+      assert.strictEqual(reply.messages.length, 1,
+        "normal pokedex100 single: no extra reminder");
+      assert.ok(!reply.messages[0].text.includes("邊境配對"),
+        "normal pokedex100 no border note");
+    }
+    // 提醒訊息受每批 5 則上限：5 筆解析＋提醒 → 第二批 push
+    {
+      const five = Array.from({ length: 5 }, (_, i) => "spawn" + i);
+      const batches = _test.buildMessageBatches(
+        five, [], null, _test.BORDER_RESCUE_NOTE);
+      assert.strictEqual(batches.length, 2, "reminder overflows to next batch");
+      assert.strictEqual(batches[0].length, 5, "first batch capped at 5");
+      assert.strictEqual(batches[1].length, 1, "reminder in second batch");
+      assert.strictEqual(batches[1][0].text, _test.BORDER_RESCUE_NOTE);
+    }
+    console.log("Pokedex100 single border 10km rescue + extra reminder, multi/other/>10km strict ✓");
   }
 
   // 29) 每個國家地名寫法核對（2026-12-20）：當地名／舊名／縮寫
