@@ -179,6 +179,16 @@ const GEO = {
       "ISO3166-2-lvl4": "US-GA",
     },
   },
+  // Freeport, Nassau County（原文 Point Lookout, Nassau，Nassau 段對上）
+  "40.61756,-73.57826": {
+    display_name: "Guy Lombardo Ave, Freeport, Nassau County, New York, United States",
+    address: {
+      road: "Guy Lombardo Ave", city: "Freeport",
+      county: "Nassau County", state: "New York",
+      country: "United States", country_code: "us",
+      "ISO3166-2-lvl4": "US-NY",
+    },
+  },
   // Tuzla, Istanbul, Turkey（原文 Sultanbeyli, Kocaeli 段對不上）
   "40.87946,29.31737": {
     display_name: "Aydınlı Mahallesi, Tuzla, Istanbul, Marmara Region, 34953, Turkey",
@@ -2020,7 +2030,7 @@ async function postEvent(text, replyToken, userId) {
     const { createRequire } = await import("node:module");
     const parser = createRequire(import.meta.url)("../lib/parser.cjs");
     const alias = parser.placeSegAlias;
-    assert.ok(Object.keys(alias).length >= 14900,
+    assert.ok(Object.keys(alias).length >= 16600,
       "alias table expanded, got " + Object.keys(alias).length);
     for (const [k, v] of Object.entries(alias)) {
       assert.strictEqual(parser.placeSegNorm(k), v,
@@ -2390,7 +2400,7 @@ async function postEvent(text, replyToken, userId) {
   {
     const { createRequire } = await import("node:module");
     const parser = createRequire(import.meta.url)("../lib/parser.cjs");
-    assert.ok(Object.keys(parser.placeSegAlias).length >= 14900,
+    assert.ok(Object.keys(parser.placeSegAlias).length >= 16600,
       "round3 alias table, got " + Object.keys(parser.placeSegAlias).length);
     const cases = [
       // +14/+13/+12:45/+12/+11/+10:30/+10/+9:30/+9
@@ -2503,7 +2513,7 @@ async function postEvent(text, replyToken, userId) {
   {
     const { createRequire } = await import("node:module");
     const parser = createRequire(import.meta.url)("../lib/parser.cjs");
-    assert.ok(Object.keys(parser.placeSegAlias).length >= 14900,
+    assert.ok(Object.keys(parser.placeSegAlias).length >= 16600,
       "round4 alias table, got " + Object.keys(parser.placeSegAlias).length);
     const cases = [
       // +14~+8 太平洋／東亞／東南亞東部
@@ -2591,7 +2601,7 @@ async function postEvent(text, replyToken, userId) {
   {
     const { createRequire } = await import("node:module");
     const parser = createRequire(import.meta.url)("../lib/parser.cjs");
-    assert.ok(Object.keys(parser.placeSegAlias).length >= 14900,
+    assert.ok(Object.keys(parser.placeSegAlias).length >= 16600,
       "round5 alias table, got " + Object.keys(parser.placeSegAlias).length);
     const cases = [
       // +14~+8 太平洋／東亞（含 +13:45/+10:30/+9:30/+8:45 帶）
@@ -2685,7 +2695,7 @@ async function postEvent(text, replyToken, userId) {
   {
     const { createRequire } = await import("node:module");
     const parser = createRequire(import.meta.url)("../lib/parser.cjs");
-    assert.ok(Object.keys(parser.placeSegAlias).length >= 14900,
+    assert.ok(Object.keys(parser.placeSegAlias).length >= 16600,
       "round6 alias table, got " + Object.keys(parser.placeSegAlias).length);
     assert.ok(!parser.placeSegAlias["paddington sydney"],
       "qualified->bare not in table");
@@ -2758,7 +2768,7 @@ async function postEvent(text, replyToken, userId) {
   {
     const { createRequire } = await import("node:module");
     const parser = createRequire(import.meta.url)("../lib/parser.cjs");
-    assert.ok(Object.keys(parser.placeSegAlias).length >= 14900,
+    assert.ok(Object.keys(parser.placeSegAlias).length >= 16600,
       "round7 alias table, got " + Object.keys(parser.placeSegAlias).length);
     for (const k of ["tenochtitlan", "cpt", "nggela", "the loop"])
       assert.ok(!parser.placeSegAlias[k], "generic/ambiguous not in table: " + k);
@@ -2802,7 +2812,7 @@ async function postEvent(text, replyToken, userId) {
   {
     const { createRequire } = await import("node:module");
     const parser = createRequire(import.meta.url)("../lib/parser.cjs");
-    assert.ok(Object.keys(parser.placeSegAlias).length >= 14900,
+    assert.ok(Object.keys(parser.placeSegAlias).length >= 16600,
       "round8 alias table, got " + Object.keys(parser.placeSegAlias).length);
     for (const k of ["christmas", "rok", "cabra"])
       assert.ok(!parser.placeSegAlias[k], "ambiguous/chain not in table: " + k);
@@ -2850,7 +2860,7 @@ async function postEvent(text, replyToken, userId) {
   {
     const { createRequire } = await import("node:module");
     const parser = createRequire(import.meta.url)("../lib/parser.cjs");
-    assert.ok(Object.keys(parser.placeSegAlias).length >= 14900,
+    assert.ok(Object.keys(parser.placeSegAlias).length >= 16600,
       "round9 alias table, got " + Object.keys(parser.placeSegAlias).length);
     for (const k of ["karak", "kodok", "changji", "korea"])
       assert.ok(!parser.placeSegAlias[k], "ambiguous/chain not in table: " + k);
@@ -2888,6 +2898,47 @@ async function postEvent(text, replyToken, userId) {
       assert.ok(!parsed.spawns[1].coord, place + " other not force-paired");
     }
     console.log("Round9 Japan/Korea/Taiwan place alias pairing ✓");
+  }
+
+  // 39) 第10輪：🇺🇸美國地理表示（各時區帶：大西洋/東部/中部/山地/
+  //     太平洋/阿拉斯加夏威夷領地）代表例配對，另一隻不硬配；
+  //     造成別名鏈的 hollywood/first hill/asuncion 不收。
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    assert.ok(Object.keys(parser.placeSegAlias).length >= 16600,
+      "round10 alias table, got " + Object.keys(parser.placeSegAlias).length);
+    for (const k of ["hollywood", "first hill", "asuncion"])
+      assert.ok(!parser.placeSegAlias[k], "chain not in table: " + k);
+    const cases = [
+      ["🇵🇷 Mayagueez, Puerto Rico", "PR", [["Mayaguez", "city"]]],
+      ["🇺🇸 Mannahatta, New York, United States", "US", [["Manhattan", "city"]]],
+      ["🇺🇸 Athens of America, Massachusetts, United States", "US", [["Boston", "city"]]],
+      ["🇺🇸 Kadesquit, Maine, United States", "US", [["Bangor", "city"]]],
+    ];
+    for (const [place, cc, names] of cases) {
+      const text =
+        "### Aggron <:femalesign:1>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 32 · <:power:5> 2657\n" +
+        place + "\n" +
+        "### Crobat <:malesign:7>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 7 · <:power:5> 516\n" +
+        "🇫🇷 Bonneville, Haute-Savoie, France\n" +
+        "10.00000,20.00000";
+      const parsed = parser.parseAll(text);
+      parsed.coords[0].geo = {
+        countryCode: cc, country: "", state: "", stateCode: "",
+        city: names[0][0], road: "",
+        names: names.map(([name, kind]) => ({
+          name, kind, weight: kind === "city" ? 20000 : 5000,
+        })),
+      };
+      const mismatched = parser.assignCoords(parsed.spawns, parsed.coords);
+      assert.strictEqual(mismatched.length, 0, place + " coord not mismatched");
+      assert.ok(parsed.spawns[0].coord, place + " paired via round10 alias");
+      assert.ok(!parsed.spawns[1].coord, place + " other not force-paired");
+    }
+    console.log("Round10 US place alias pairing ✓");
   }
 
   // 下雪天氣加成符號 ⛄️（冰屬性圖示仍 ❄️）、雨天 ☔️（水屬性仍 💧）
@@ -2949,6 +3000,44 @@ async function postEvent(text, replyToken, userId) {
     assert.ok(boostedWind.includes("♂ 🪁 🐉🪽"), "boosted infer windy 🪁: " + boostedWind.split("\n")[0]);
     assert.ok(boostedWind.includes("🪽暴風"), "flying move icon stays 🪽 (boosted)");
     console.log("Snow ⛄️ / rain ☔️ / windy 🪁 weather icons (ice ❄️ / water 💧 / flying 🪽 unchanged) ✓");
+  }
+
+  // Nidoran-f／Nidoran-m slug 寫法（2026-12-21 LINE 解不出來）：
+  // 資料表是 Nidoran♀／Nidoran♂（nidoran female／male），
+  // Pokedex100 寫 Nidoran-f（nidoran f）主怪抓不到、整筆被丟掉。
+  // 單隻 Pokedex100 原例經 webhook 要解出、座標配上（Nassau 段對上，
+  // 不是邊境救回、不加提醒）；-m 對應尼多朗，不可串到尼多蘭。
+  {
+    const nidoranF =
+      ":flag_us: ***Nidoran-f*** <a:29:396694669930528771>" +
+      "<a:shiny:622469442395439135> IV100 (A15/D15/S15) **CP757** " +
+      "**L35** ♀ (DSP in 20m55s) - *Point Lookout, Nassau*\n" +
+      "40.617563,-73.578262";
+    const reply = await postEvent(nidoranF, "token-nidoran-f", "Unidoranf");
+    assert.strictEqual(reply.messages.length, 1,
+      "Nidoran-f single reply, no border reminder");
+    const out = reply.messages[0].text;
+    assert.ok(out.includes("#0029 尼多蘭"), "Nidoran-f -> 尼多蘭: " + out);
+    assert.ok(out.includes("♀"), "Nidoran-f female sign: " + out);
+    assert.ok(out.includes("𝑪𝑷 757"), "Nidoran-f CP: " + out);
+    assert.ok(out.includes("𝑳𝑽 35🈵"), "Nidoran-f LV35: " + out);
+    assert.ok(out.includes("🇺🇸 Point Lookout, Nassau"),
+      "Nidoran-f place shown: " + out);
+    assert.ok(out.includes("𝑼𝑻𝑪-5"), "Nidoran-f UTC-5: " + out);
+    assert.ok(out.endsWith("40.61756,-73.57826"),
+      "Nidoran-f coord paired: " + out);
+    assert.ok(!out.includes("座標未提供"), "Nidoran-f coord not missing");
+    // Nidoran-m 同類寫法 → 尼多朗 #0032 ♂
+    const replyM = await postEvent(
+      nidoranF.replace("Nidoran-f", "Nidoran-m")
+        .replace("<a:29:", "<a:32:").replace("♀", "♂"),
+      "token-nidoran-m", "Unidoranm");
+    assert.strictEqual(replyM.messages.length, 1, "Nidoran-m single reply");
+    assert.ok(replyM.messages[0].text.includes("#0032 尼多朗"),
+      "Nidoran-m -> 尼多朗: " + replyM.messages[0].text);
+    assert.ok(replyM.messages[0].text.includes("♂"),
+      "Nidoran-m male sign: " + replyM.messages[0].text);
+    console.log("Nidoran-f/Nidoran-m slug names parse via webhook ✓");
   }
 
   console.log("\nALL TESTS PASSED");
