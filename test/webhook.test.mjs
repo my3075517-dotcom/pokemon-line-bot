@@ -1826,7 +1826,7 @@ async function postEvent(text, replyToken, userId) {
     const { createRequire } = await import("node:module");
     const parser = createRequire(import.meta.url)("../lib/parser.cjs");
     const alias = parser.placeSegAlias;
-    assert.ok(Object.keys(alias).length >= 11600,
+    assert.ok(Object.keys(alias).length >= 12700,
       "alias table expanded, got " + Object.keys(alias).length);
     for (const [k, v] of Object.entries(alias)) {
       assert.strictEqual(parser.placeSegNorm(k), v,
@@ -2196,7 +2196,7 @@ async function postEvent(text, replyToken, userId) {
   {
     const { createRequire } = await import("node:module");
     const parser = createRequire(import.meta.url)("../lib/parser.cjs");
-    assert.ok(Object.keys(parser.placeSegAlias).length >= 11600,
+    assert.ok(Object.keys(parser.placeSegAlias).length >= 12700,
       "round3 alias table, got " + Object.keys(parser.placeSegAlias).length);
     const cases = [
       // +14/+13/+12:45/+12/+11/+10:30/+10/+9:30/+9
@@ -2309,7 +2309,7 @@ async function postEvent(text, replyToken, userId) {
   {
     const { createRequire } = await import("node:module");
     const parser = createRequire(import.meta.url)("../lib/parser.cjs");
-    assert.ok(Object.keys(parser.placeSegAlias).length >= 11600,
+    assert.ok(Object.keys(parser.placeSegAlias).length >= 12700,
       "round4 alias table, got " + Object.keys(parser.placeSegAlias).length);
     const cases = [
       // +14~+8 太平洋／東亞／東南亞東部
@@ -2397,7 +2397,7 @@ async function postEvent(text, replyToken, userId) {
   {
     const { createRequire } = await import("node:module");
     const parser = createRequire(import.meta.url)("../lib/parser.cjs");
-    assert.ok(Object.keys(parser.placeSegAlias).length >= 11600,
+    assert.ok(Object.keys(parser.placeSegAlias).length >= 12700,
       "round5 alias table, got " + Object.keys(parser.placeSegAlias).length);
     const cases = [
       // +14~+8 太平洋／東亞（含 +13:45/+10:30/+9:30/+8:45 帶）
@@ -2491,7 +2491,7 @@ async function postEvent(text, replyToken, userId) {
   {
     const { createRequire } = await import("node:module");
     const parser = createRequire(import.meta.url)("../lib/parser.cjs");
-    assert.ok(Object.keys(parser.placeSegAlias).length >= 11600,
+    assert.ok(Object.keys(parser.placeSegAlias).length >= 12700,
       "round6 alias table, got " + Object.keys(parser.placeSegAlias).length);
     assert.ok(!parser.placeSegAlias["paddington sydney"],
       "qualified->bare not in table");
@@ -2564,7 +2564,7 @@ async function postEvent(text, replyToken, userId) {
   {
     const { createRequire } = await import("node:module");
     const parser = createRequire(import.meta.url)("../lib/parser.cjs");
-    assert.ok(Object.keys(parser.placeSegAlias).length >= 11600,
+    assert.ok(Object.keys(parser.placeSegAlias).length >= 12700,
       "round7 alias table, got " + Object.keys(parser.placeSegAlias).length);
     for (const k of ["tenochtitlan", "cpt", "nggela", "the loop"])
       assert.ok(!parser.placeSegAlias[k], "generic/ambiguous not in table: " + k);
@@ -2600,6 +2600,54 @@ async function postEvent(text, replyToken, userId) {
       assert.ok(!parsed.spawns[1].coord, place + " other not force-paired");
     }
     console.log("Round7 finer place alias pairing (UTC+14 to -12) ✓");
+  }
+
+  // 37) 第8輪：🇰🇮吉里巴斯／🇳🇿紐西蘭／🇦🇺澳洲本島群島地名表示
+  //     代表例配對，另一隻不硬配；裸 christmas 與造成別名鏈的
+  //     rok（koh rok->rok）/cabra（cabrach->cabra）不收。
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    assert.ok(Object.keys(parser.placeSegAlias).length >= 12700,
+      "round8 alias table, got " + Object.keys(parser.placeSegAlias).length);
+    for (const k of ["christmas", "rok", "cabra"])
+      assert.ok(!parser.placeSegAlias[k], "ambiguous/chain not in table: " + k);
+    const cases = [
+      ["🇰🇮 Apaiang, Kiribati", "KI", [["Abaiang", "city"]]],
+      ["🇰🇮 Tabueran, Kiribati", "KI", [["Fanning", "city"]]],
+      ["🇰🇮 CXI, Kiribati", "KI", [["Christmas Island", "city"]]],
+      ["🇳🇿 Wharekauri, New Zealand", "NZ", [["Chatham", "city"]]],
+      ["🇳🇿 Hamutana, New Zealand", "NZ", [["Hamilton", "city"]]],
+      ["🇳🇿 Halfmoon Bay, New Zealand", "NZ", [["Oban", "city"]]],
+      ["🇦🇺 Tassie, Australia", "AU", [["Tasmania", "state"]]],
+      ["🇦🇺 Ayers Rock, Australia", "AU", [["Uluru", "city"]]],
+      ["🇦🇺 Ngurupai, Australia", "AU", [["Horn", "city"]]],
+      ["🇦🇺 XCH, Australia", "AU", [["Christmas Island", "city"]]],
+      ["🇦🇺 Pulu Kokos, Australia", "AU", [["Cocos Keeling", "city"]]],
+    ];
+    for (const [place, cc, names] of cases) {
+      const text =
+        "### Aggron <:femalesign:1>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 32 · <:power:5> 2657\n" +
+        place + "\n" +
+        "### Crobat <:malesign:7>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 7 · <:power:5> 516\n" +
+        "🇫🇷 Bonneville, Haute-Savoie, France\n" +
+        "10.00000,20.00000";
+      const parsed = parser.parseAll(text);
+      parsed.coords[0].geo = {
+        countryCode: cc, country: "", state: "", stateCode: "",
+        city: names[0][0], road: "",
+        names: names.map(([name, kind]) => ({
+          name, kind, weight: kind === "city" ? 20000 : 5000,
+        })),
+      };
+      const mismatched = parser.assignCoords(parsed.spawns, parsed.coords);
+      assert.strictEqual(mismatched.length, 0, place + " coord not mismatched");
+      assert.ok(parsed.spawns[0].coord, place + " paired via round8 alias");
+      assert.ok(!parsed.spawns[1].coord, place + " other not force-paired");
+    }
+    console.log("Round8 Kiribati/NZ/Australia place alias pairing ✓");
   }
 
   // 下雪天氣加成符號 ⛄️（冰屬性圖示仍 ❄️）、雨天 ☔️（水屬性仍 💧）
