@@ -1826,7 +1826,7 @@ async function postEvent(text, replyToken, userId) {
     const { createRequire } = await import("node:module");
     const parser = createRequire(import.meta.url)("../lib/parser.cjs");
     const alias = parser.placeSegAlias;
-    assert.ok(Object.keys(alias).length >= 6300,
+    assert.ok(Object.keys(alias).length >= 7500,
       "alias table expanded, got " + Object.keys(alias).length);
     for (const [k, v] of Object.entries(alias)) {
       assert.strictEqual(parser.placeSegNorm(k), v,
@@ -2196,7 +2196,7 @@ async function postEvent(text, replyToken, userId) {
   {
     const { createRequire } = await import("node:module");
     const parser = createRequire(import.meta.url)("../lib/parser.cjs");
-    assert.ok(Object.keys(parser.placeSegAlias).length >= 6300,
+    assert.ok(Object.keys(parser.placeSegAlias).length >= 7500,
       "round3 alias table, got " + Object.keys(parser.placeSegAlias).length);
     const cases = [
       // +14/+13/+12:45/+12/+11/+10:30/+10/+9:30/+9
@@ -2309,7 +2309,7 @@ async function postEvent(text, replyToken, userId) {
   {
     const { createRequire } = await import("node:module");
     const parser = createRequire(import.meta.url)("../lib/parser.cjs");
-    assert.ok(Object.keys(parser.placeSegAlias).length >= 6300,
+    assert.ok(Object.keys(parser.placeSegAlias).length >= 7500,
       "round4 alias table, got " + Object.keys(parser.placeSegAlias).length);
     const cases = [
       // +14~+8 太平洋／東亞／東南亞東部
@@ -2389,6 +2389,99 @@ async function postEvent(text, replyToken, userId) {
       assert.ok(!parsed.spawns[1].coord, place + " other not force-paired");
     }
     console.log("Round4 more-version place alias pairing (UTC+14 to -12) ✓");
+  }
+
+  // 34) 第5輪：繼續補足地點表示方式（UTC+14→-12 逐時區帶，
+  //     含分數時區；羅馬字／歷史名／二三級行政區／郊區／島嶼／
+  //     無歧義縮寫）代表例配對，另一隻不硬配；邊界邏輯未動。
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    assert.ok(Object.keys(parser.placeSegAlias).length >= 7500,
+      "round5 alias table, got " + Object.keys(parser.placeSegAlias).length);
+    const cases = [
+      // +14~+8 太平洋／東亞（含 +13:45/+10:30/+9:30/+8:45 帶）
+      ["🇳🇿 WLG, New Zealand", "NZ", [["Wellington", "city"]]],
+      ["🇳🇿 Papaioea, New Zealand", "NZ", [["Palmerston North", "city"]]],
+      ["🇦🇺 BNE, Australia", "AU", [["Brisbane", "city"]]],
+      ["🇦🇺 Magandjin, Australia", "AU", [["Brisbane", "city"]]],
+      ["🇵🇬 Soekarnopura, Papua New Guinea", "PG", [["Jayapura", "city"]]],
+      ["🇸🇬 Syonan, Singapore", "SG", [["Singapore", "city"]]],
+      ["🇹🇼 Chungli, Taiwan", "TW", [["Zhongli", "city"]]],
+      ["🇹🇼 Arisan, Taiwan", "TW", [["Alishan", "city"]]],
+      ["🇨🇳 Kweilin, China", "CN", [["Guilin", "city"]]],
+      ["🇯🇵 Hatiozi, Japan", "JP", [["Hachioji", "city"]]],
+      ["🇰🇷 Hanseong, South Korea", "KR", [["Seoul", "city"]]],
+      ["🇷🇺 Toyohara, Russia", "RU", [["Yuzhno Sakhalinsk", "city"]]],
+      // +7~+3 東南亞／南亞／中亞／中東／東非（含 +6:30/+5:45/+5:30/+4:30/+3:30）
+      ["🇹🇭 Khorat, Thailand", "TH", [["Nakhon Ratchasima", "city"]]],
+      ["🇰🇭 Kompong Som, Cambodia", "KH", [["Sihanoukville", "city"]]],
+      ["🇻🇳 Cholon, Vietnam", "VN", [["Cho Lon", "city"]]],
+      ["🇮🇩 Suroboyo, Indonesia", "ID", [["Surabaya", "city"]]],
+      ["🇲🇲 Pagan, Myanmar", "MM", [["Bagan", "city"]]],
+      ["🇳🇵 Janakpurdham, Nepal", "NP", [["Janakpur", "city"]]],
+      ["🇮🇳 Tellicherry, India", "IN", [["Thalassery", "city"]]],
+      ["🇵🇰 Gwader, Pakistan", "PK", [["Gwadar", "city"]]],
+      ["🇦🇫 Kabol, Afghanistan", "AF", [["Kabul", "city"]]],
+      ["🇮🇷 Ghazvin, Iran", "IR", [["Qazvin", "city"]]],
+      ["🇸🇦 Ad Dammam, Saudi Arabia", "SA", [["Dammam", "city"]]],
+      ["🇹🇷 Icel, Turkey", "TR", [["Mersin", "city"]]],
+      ["🇪🇹 Harer, Ethiopia", "ET", [["Harar", "city"]]],
+      // +2~0 歐洲／非洲
+      ["🇬🇷 Athinai, Greece", "GR", [["Athens", "city"]]],
+      ["🇮🇹 Mediolanum, Italy", "IT", [["Milan", "city"]]],
+      ["🇪🇸 Gades, Spain", "ES", [["Cadiz", "city"]]],
+      ["🇵🇹 Bracara Augusta, Portugal", "PT", [["Braga", "city"]]],
+      ["🇮🇪 Cionn Tsaile, Ireland", "IE", [["Kinsale", "city"]]],
+      ["🇮🇸 Rejkjavik, Iceland", "IS", [["Reykjavik", "city"]]],
+      ["🇺🇦 Yekaterinoslav, Ukraine", "UA", [["Dnipro", "city"]]],
+      ["🇪🇬 Assuan, Egypt", "EG", [["Aswan", "city"]]],
+      ["🇲🇦 Titwan, Morocco", "MA", [["Tetouan", "city"]]],
+      ["🇳🇬 Zazzau, Nigeria", "NG", [["Zaria", "city"]]],
+      ["🇲🇱 Tumbutu, Mali", "ML", [["Timbuktu", "city"]]],
+      ["🇿🇦 Egoli, South Africa", "ZA", [["Johannesburg", "city"]]],
+      // -1~-5 大西洋／南美／加勒比／北美東部（含 -3:30）
+      ["🇬🇱 Julianehaab, Greenland", "GL", [["Qaqortoq", "city"]]],
+      ["🇵🇹 Ilha Terceira, Portugal", "PT", [["Terceira", "city"]]],
+      ["🇨🇦 Bytown, Canada", "CA", [["Ottawa", "city"]]],
+      ["🇨🇦 Kjipuktuk, Canada", "CA", [["Halifax", "city"]]],
+      ["🇺🇸 Nueva York, USA", "US", [["New York", "city"]]],
+      ["🇭🇹 Potoprens, Haiti", "HT", [["Pt au Prince", "city"]]],
+      ["🇵🇪 Qosqo, Peru", "PE", [["Cusco", "city"]]],
+      ["🇧🇷 Floripa, Brazil", "BR", [["Florianopolis", "city"]]],
+      // -6~-12 北美中西部／墨西哥／中美洲／太平洋（含 -9:30）
+      ["🇺🇸 HOU, USA", "US", [["Houston", "city"]]],
+      ["🇨🇦 Mohkinstsis, Canada", "CA", [["Calgary", "city"]]],
+      ["🇲🇽 Tzapopan, Mexico", "MX", [["Zapopan", "city"]]],
+      ["🇬🇹 Chinabajul, Guatemala", "GT", [["Huehuetenango", "city"]]],
+      ["🇵🇫 Porapora, French Polynesia", "PF", [["Bora Bora", "city"]]],
+      ["🇵🇫 Nukuhiva, French Polynesia", "PF", [["Nuku Hiva", "city"]]],
+      ["🇺🇸 Dzantiki Heeni, USA", "US", [["Juneau", "city"]]],
+      ["🇦🇸 PPG, American Samoa", "AS", [["Pago Pago", "city"]]],
+    ];
+    for (const [place, cc, names] of cases) {
+      const text =
+        "### Aggron <:femalesign:1>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 32 · <:power:5> 2657\n" +
+        place + "\n" +
+        "### Crobat <:malesign:7>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 7 · <:power:5> 516\n" +
+        "🇫🇷 Bonneville, Haute-Savoie, France\n" +
+        "10.00000,20.00000";
+      const parsed = parser.parseAll(text);
+      parsed.coords[0].geo = {
+        countryCode: cc, country: "", state: "", stateCode: "",
+        city: names[0][0], road: "",
+        names: names.map(([name, kind]) => ({
+          name, kind, weight: kind === "city" ? 20000 : 5000,
+        })),
+      };
+      const mismatched = parser.assignCoords(parsed.spawns, parsed.coords);
+      assert.strictEqual(mismatched.length, 0, place + " coord not mismatched");
+      assert.ok(parsed.spawns[0].coord, place + " paired via round5 alias");
+      assert.ok(!parsed.spawns[1].coord, place + " other not force-paired");
+    }
+    console.log("Round5 place alias pairing (UTC+14 to -12) ✓");
   }
 
   console.log("\nALL TESTS PASSED");
