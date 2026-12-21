@@ -451,7 +451,7 @@ async function parseSpawnText(raw, now, signature, opts) {
   // 讀不到寶可夢名稱的段落（sp 為 null）不算報怪，避免閒聊也回一筆假解析
   const spawns = parsed.spawns.filter((s) => s.sp);
   const coords = parsed.coords;
-  if (!spawns.length) return { texts: [], mismatched: [] };
+  if (!spawns.length) return { texts: [], mismatched: [], borderRescueNote: null };
 
   let mismatched;
   if (typeof fetch !== "undefined" && needsGeocode(spawns, coords)) {
@@ -476,8 +476,16 @@ async function parseSpawnText(raw, now, signature, opts) {
   const texts = spawns.map((s) =>
     parser.formatSpawn(s, formatSignature(signature || DEFAULT_SIGNATURE))
   );
-  return { texts, mismatched };
+  // Pokedex100 單隻邊境救回（地名段對不上、10 公里內給配）：
+  // 額外一則提醒飛過去查看確認，避免直接當同一隻怪分享出去
+  const borderRescueNote = spawns.some((s) => s.pokedexBorderRescued)
+    ? BORDER_RESCUE_NOTE : null;
+  return { texts, mismatched, borderRescueNote };
 }
+
+const BORDER_RESCUE_NOTE =
+  "⚠️ 提醒：這隻是 Pokedex100 單隻邊境配對——地名跟座標對不起來，" +
+  "但在交界 10 公里內先給配。飛過去前請先查看確認是不是同一隻怪。";
 
 function mismatchNote(mismatched) {
   if (!mismatched || !mismatched.length) return null;
@@ -490,14 +498,17 @@ function mismatchNote(mismatched) {
 
 // 每批最多 5 則（LINE reply/push 上限）：第一批用 reply，之後用 push 補送，
 // 貼再多隻都全部送出，不再只回前 5 隻
-function buildMessageBatches(texts, mismatched, prefixNote) {
+function buildMessageBatches(texts, mismatched, prefixNote, extraNote) {
   if (!texts.length) {
     const msgs = prefixNote
       ? [{ type: "text", text: prefixNote }, { type: "text", text: USAGE }]
       : [{ type: "text", text: USAGE }];
     return [msgs];
   }
-  const all = prefixNote ? [prefixNote].concat(texts) : texts;
+  // extraNote（邊境救回提醒）是額外一則，排在解析結果之後；
+  // 一樣受每批 5 則上限，超過就分批 push，不跟解析文擠同一則
+  const all = (prefixNote ? [prefixNote] : [])
+    .concat(texts, extraNote ? [extraNote] : []);
   const batches = [];
   for (let i = 0; i < all.length; i += MAX_MESSAGES_PER_REPLY) {
     batches.push(
@@ -558,13 +569,14 @@ async function replyOrPush(event, messages, opts) {
   }
 }
 
-async function sendSpawnMessages(event, texts, mismatched, prefixNote, opts) {
-  const batches = buildMessageBatches(texts, mismatched, prefixNote);
+async function sendSpawnMessages(event, texts, mismatched, prefixNote, opts, extraNote) {
+  const batches = buildMessageBatches(texts, mismatched, prefixNote, extraNote);
   const userId = event.source && event.source.userId;
   if (!userId && batches.length > 1) {
     // 拿不到 userId 就無法 push 補送，至少回前 5 則並註明
     const first = batches[0];
-    const rest = texts.length + (prefixNote ? 1 : 0) - MAX_MESSAGES_PER_REPLY;
+    const rest = texts.length + (prefixNote ? 1 : 0) +
+      (extraNote ? 1 : 0) - MAX_MESSAGES_PER_REPLY;
     first[first.length - 1].text +=
       "\n\n還有 " + rest + " 筆未顯示，請分批貼上。";
     await replyOrPush(event, first, opts);
@@ -804,13 +816,17 @@ async function handleEvent(event, opts) {
     const signature = userId
       ? await getSavedSignature(userId)
       : null;
-    const { texts, mismatched } = await parseSpawnText(
+    const { texts, mismatched, borderRescueNote } = await parseSpawnText(
       raw,
       event.timestamp || Date.now(),
       signature || DEFAULT_SIGNATURE
     );
-    await sendSpawnMessages(event, texts, mismatched, prefixNote, opts);
-    if (texts.length) logParse(userId, rawText, texts);
+    await sendSpawnMessages(
+      event, texts, mismatched, prefixNote, opts, borderRescueNote);
+    if (texts.length) {
+      logParse(userId, rawText,
+        borderRescueNote ? texts.concat(borderRescueNote) : texts);
+    }
     if (clearPendingAfterSend) await clearPending(userId);
   } catch (e) {
     console.error("parse/send failed:", e);
@@ -891,6 +907,7 @@ export const _test = {
   parseSpawnText,
   buildReplyMessages,
   buildMessageBatches,
+  BORDER_RESCUE_NOTE,
   needsGeocode,
   geocodeCoords,
   sendSpawnMessages,
