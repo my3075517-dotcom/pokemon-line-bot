@@ -157,6 +157,28 @@ const GEO = {
       postcode: "6471 XX", country: "Netherlands", country_code: "nl",
     },
   },
+  // Charlotte, Mecklenburg County（原文 Weddington, Union County，
+  // Pokedex100 單隻邊境 10 公里內救回例）
+  "35.07265,-80.76360": {
+    display_name: "Happy Valley Dr, Charlotte, Mecklenburg County, North Carolina, United States",
+    address: {
+      road: "Happy Valley Dr", city: "Charlotte",
+      county: "Mecklenburg County", state: "North Carolina",
+      country: "United States", country_code: "us",
+      "ISO3166-2-lvl4": "US-NC",
+    },
+  },
+  // Fort Valley, Peach County（原文 Dove Cove, Houston County，
+  // Pokedex100 單隻邊境 10 公里內救回例）
+  "32.60076,-83.74108": {
+    display_name: "Vietnam Veterans Memorial Pkwy, Fort Valley, Peach County, Georgia, United States",
+    address: {
+      road: "Vietnam Veterans Memorial Pkwy", city: "Fort Valley",
+      county: "Peach County", state: "Georgia",
+      country: "United States", country_code: "us",
+      "ISO3166-2-lvl4": "US-GA",
+    },
+  },
   // Tuzla, Istanbul, Turkey（原文 Sultanbeyli, Kocaeli 段對不上）
   "40.87946,29.31737": {
     display_name: "Aydınlı Mahallesi, Tuzla, Istanbul, Marmara Region, 34953, Turkey",
@@ -199,6 +221,27 @@ const SEARCH = [
     name: "San Marcos",
     address: { city: "San Marcos", county: "San Diego County",
       state: "California", country: "United States", country_code: "us" },
+  }]],
+  // Weddington 正查（Nominatim 實查）：中心距座標約 5.6 公里、
+  // 範圍框北緣距座標約 1.4 公里，座標在框外（Charlotte）
+  ["Weddington", [{
+    lat: "35.0223708", lon: "-80.7609035",
+    display_name: "Weddington, Union County, North Carolina, 28104, United States",
+    boundingbox: ["34.9815050", "35.0600650", "-80.7897230", "-80.6883384"],
+    name: "Weddington", addresstype: "town",
+    address: { town: "Weddington", county: "Union County",
+      state: "North Carolina", "ISO3166-2-lvl4": "US-NC",
+      postcode: "28104", country: "United States", country_code: "us" },
+  }]],
+  // Dove Cove 正查（Nominatim 實查）：中心距座標約 3.7 公里
+  ["Dove Cove", [{
+    lat: "32.5978866", lon: "-83.7016473",
+    display_name: "Dove Cove, Barrington, Houston County, Georgia, United States",
+    boundingbox: ["32.5943036", "32.6018310", "-83.7046419", "-83.6998954"],
+    name: "Dove Cove", addresstype: "neighbourhood;hamlet",
+    address: { hamlet: "Barrington", county: "Houston County",
+      state: "Georgia", "ISO3166-2-lvl4": "US-GA",
+      country: "United States", country_code: "us" },
   }]],
   // Herzogenrath 正查範圍框包含國界邊座標 50.90165,6.08151
   ["Herzogenrath", [{
@@ -1817,6 +1860,114 @@ async function postEvent(text, replyToken, userId) {
     assert.strictEqual(nominatimCalls, 1, "Ekans reverse once");
     assert.strictEqual(searchCalls, 1, "Ekans forward Nice once");
     console.log("Ekans Nice/Gers rejected through webhook ✓");
+  }
+
+  // 28b) Pokedex100 邊境 10 公里救回（2026-12-21 使用者定）：
+  //      僅限只貼一隻 Pokedex100 格式，座標在原文地點正查中心／
+  //      範圍框 10 公里內但段對不上（跨隔壁城市／郡）照配；
+  //      貼兩隻以上、其他格式、超過 10 公里照舊嚴格拒配。
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    const swadloon =
+      ":flag_us: ***Swadloon*** <a:541:622083814436372511> " +
+      "IV100 (A15/D15/S15) **CP1194** **L31** ♀ (DSP in 28m25s) - " +
+      "*Weddington, Union County*\n35.072652,-80.763599";
+    const tangela =
+      ":flag_us: ***Tangela*** <a:114:396695210093969416>" +
+      "<a:shiny:622469442395439135> IV100 (A15/D15/S15) **CP2078** " +
+      "**L35** ♂ (DSP in 24m) - *Dove Cove, Houston County* - " +
+      "**Local time: 22:48**\n32.600764,-83.741079";
+    // 單隻 Weddington：反查 Charlotte/Mecklenburg 段全對不上，
+    // 正查中心約 5.6 公里（框緣約 1.4 公里）→ 配，顯示照原文
+    {
+      const parsed = parser.parseAll(swadloon);
+      assert.strictEqual(parsed.spawns.length, 1, "Swadloon single");
+      assert.ok(parsed.spawns[0].pokedex100, "Swadloon pokedex100 tagged");
+      const mismatched = await parser.assignCoordsVerified(
+        parsed.spawns, parsed.coords);
+      assert.strictEqual(mismatched.length, 0, "Weddington border not mismatched");
+      assert.ok(parsed.spawns[0].coord, "Weddington border coord paired");
+      const km = parser.pokedexBorderRescueKm(
+        parsed.spawns[0], parsed.coords[0], parsed.spawns, parsed.coords);
+      assert.ok(km !== null && km <= 10, "Weddington within 10km, got " + km);
+      parser.reconcileSpawnGeo(parsed.spawns[0]);
+      const out = parser.formatSpawn(parsed.spawns[0], "sig");
+      assert.ok(out.includes("🇺🇸 Weddington"), "Weddington shown: " + out);
+      assert.ok(out.includes("35.07265,-80.76360"), "Weddington coord shown");
+      assert.ok(!out.includes("座標未提供"), "Weddington coord not missing");
+    }
+    // 單隻 Dove Cove：反查 Fort Valley/Peach 段全對不上，
+    // 正查中心約 3.7 公里 → 配
+    {
+      const parsed = parser.parseAll(tangela);
+      assert.strictEqual(parsed.spawns.length, 1, "Tangela single");
+      const mismatched = await parser.assignCoordsVerified(
+        parsed.spawns, parsed.coords);
+      assert.strictEqual(mismatched.length, 0, "Dove Cove border not mismatched");
+      assert.ok(parsed.spawns[0].coord, "Dove Cove border coord paired");
+      parser.reconcileSpawnGeo(parsed.spawns[0]);
+      const out = parser.formatSpawn(parsed.spawns[0], "sig");
+      assert.ok(out.includes("🇺🇸 Dove Cove"), "Dove Cove shown: " + out);
+      assert.ok(out.includes("32.60076,-83.74108"), "Dove Cove coord shown");
+    }
+    // Pokedex100 貼兩隻：同一組 Weddington 座標不救回、嚴格拒配
+    {
+      const parsed = parser.parseAll(swadloon + "\n" + tangela);
+      assert.strictEqual(parsed.spawns.length, 2, "two pokedex100 spawns");
+      const mismatched = await parser.assignCoordsVerified(
+        parsed.spawns, parsed.coords);
+      assert.ok(!parsed.spawns[0].coord,
+        "multi pokedex100 Weddington not rescued");
+      assert.ok(!parsed.spawns[1].coord,
+        "multi pokedex100 Dove Cove not rescued");
+      assert.strictEqual(mismatched.length, 2,
+        "multi pokedex100 both coords mismatched");
+    }
+    // 其他格式（###）單隻同地點同座標：不救回、嚴格拒配
+    {
+      const parsed = parser.parseAll(
+        "### Swadloon <:femalesign:1>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 31 · <:power:5> 1194\n" +
+        "🇺🇸 Weddington, Union County, United States\n" +
+        "35.072652,-80.763599");
+      assert.ok(!parsed.spawns[0].pokedex100, "### format not pokedex100");
+      const mismatched = await parser.assignCoordsVerified(
+        parsed.spawns, parsed.coords);
+      assert.strictEqual(mismatched.length, 1, "### Weddington mismatched");
+      assert.ok(!parsed.spawns[0].coord, "### Weddington coord not paired");
+    }
+    // 超過 10 公里：Ekans Nice/Gers 單隻 Pokedex100 照拒（27 已驗），
+    // 這裡再驗救回距離函數回 null
+    {
+      const parsed = parser.parseAll(
+        ":flag_fr: ***Ekans*** <a:23:1> IV100 (A15/D15/S15) **CP795** " +
+        "**L30** ♀ (DSP in 23m) - *Borriglione, Nice*\n43.630838,1.038845");
+      await parser.assignCoordsVerified(parsed.spawns, parsed.coords);
+      assert.ok(!parsed.spawns[0].coord, "Ekans >10km not rescued");
+      assert.strictEqual(parser.pokedexBorderRescueKm(
+        parsed.spawns[0], parsed.coords[0], parsed.spawns, parsed.coords),
+        null, "Ekans rescue km null");
+    }
+    // 經 webhook handler：單隻 Swadloon 配上座標、給 UTC
+    {
+      _test.geoMemoryCache.delete("35.07265,-80.76360");
+      _test.forwardMemoryCache.clear();
+      redisStore.delete("geo:35.07265,-80.76360");
+      for (const k of [...redisStore.keys()]) {
+        if (k.startsWith("fwd:")) redisStore.delete(k);
+      }
+      const reply = await postEvent(swadloon, "token-weddington", "Uwedd");
+      const all = reply.messages.map((m) => m.text).join("\n");
+      assert.ok(all.includes("🇺🇸 Weddington"), "webhook Weddington: " + all);
+      assert.ok(all.includes("35.07265,-80.76360"),
+        "webhook Weddington coord: " + all);
+      assert.ok(!all.includes("座標未提供"),
+        "webhook Weddington coord not missing: " + all);
+      assert.ok(reply.messages[0].text.includes("𝑼𝑻𝑪-5"),
+        "webhook Weddington UTC-5: " + reply.messages[0].text);
+    }
+    console.log("Pokedex100 single border 10km rescue (Weddington/Dove Cove), multi/other/>10km strict ✓");
   }
 
   // 29) 每個國家地名寫法核對（2026-12-20）：當地名／舊名／縮寫
