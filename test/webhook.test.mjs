@@ -1826,7 +1826,7 @@ async function postEvent(text, replyToken, userId) {
     const { createRequire } = await import("node:module");
     const parser = createRequire(import.meta.url)("../lib/parser.cjs");
     const alias = parser.placeSegAlias;
-    assert.ok(Object.keys(alias).length >= 7500,
+    assert.ok(Object.keys(alias).length >= 9500,
       "alias table expanded, got " + Object.keys(alias).length);
     for (const [k, v] of Object.entries(alias)) {
       assert.strictEqual(parser.placeSegNorm(k), v,
@@ -2196,7 +2196,7 @@ async function postEvent(text, replyToken, userId) {
   {
     const { createRequire } = await import("node:module");
     const parser = createRequire(import.meta.url)("../lib/parser.cjs");
-    assert.ok(Object.keys(parser.placeSegAlias).length >= 7500,
+    assert.ok(Object.keys(parser.placeSegAlias).length >= 9500,
       "round3 alias table, got " + Object.keys(parser.placeSegAlias).length);
     const cases = [
       // +14/+13/+12:45/+12/+11/+10:30/+10/+9:30/+9
@@ -2309,7 +2309,7 @@ async function postEvent(text, replyToken, userId) {
   {
     const { createRequire } = await import("node:module");
     const parser = createRequire(import.meta.url)("../lib/parser.cjs");
-    assert.ok(Object.keys(parser.placeSegAlias).length >= 7500,
+    assert.ok(Object.keys(parser.placeSegAlias).length >= 9500,
       "round4 alias table, got " + Object.keys(parser.placeSegAlias).length);
     const cases = [
       // +14~+8 太平洋／東亞／東南亞東部
@@ -2397,7 +2397,7 @@ async function postEvent(text, replyToken, userId) {
   {
     const { createRequire } = await import("node:module");
     const parser = createRequire(import.meta.url)("../lib/parser.cjs");
-    assert.ok(Object.keys(parser.placeSegAlias).length >= 7500,
+    assert.ok(Object.keys(parser.placeSegAlias).length >= 9500,
       "round5 alias table, got " + Object.keys(parser.placeSegAlias).length);
     const cases = [
       // +14~+8 太平洋／東亞（含 +13:45/+10:30/+9:30/+8:45 帶）
@@ -2482,6 +2482,80 @@ async function postEvent(text, replyToken, userId) {
       assert.ok(!parsed.spawns[1].coord, place + " other not force-paired");
     }
     console.log("Round5 place alias pairing (UTC+14 to -12) ✓");
+  }
+
+
+  // 35) 第6輪：更細地名表（區／郊區／鄰里／三級行政區／島嶼村落／
+  //     歷史與當地名／羅馬字，UTC+14→-12 逐帶）代表例配對，
+  //     另一隻不硬配；限定名→裸名不收（子字串本來就配得到）。
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    assert.ok(Object.keys(parser.placeSegAlias).length >= 9500,
+      "round6 alias table, got " + Object.keys(parser.placeSegAlias).length);
+    assert.ok(!parser.placeSegAlias["paddington sydney"],
+      "qualified->bare not in table");
+    assert.ok(!parser.placeSegAlias["scutari"],
+      "ambiguous Scutari not in table");
+    const cases = [
+      // +14~+8 太平洋／東亞／澳洲
+      ["🇦🇺 Brisvegas, Australia", "AU", [["Brisbane", "city"]]],
+      ["🇯🇵 Sinjuku, Japan", "JP", [["Shinjuku", "city"]]],
+      ["🇰🇷 Apkujong, South Korea", "KR", [["Apgujeong", "city"]]],
+      ["🇸🇬 Angmokio, Singapore", "SG", [["Ang Mo Kio", "city"]]],
+      ["🇫🇯 Nandi, Fiji", "FJ", [["Nadi", "city"]]],
+      // +7~+3 東南亞／南亞／中東（含分數時區帶）
+      ["🇹🇭 Jatujak, Thailand", "TH", [["Chatuchak", "city"]]],
+      ["🇮🇩 Fort de Kock, Indonesia", "ID", [["Bukittinggi", "city"]]],
+      ["🇮🇳 Shahjahanabad, India", "IN", [["Old Delhi", "city"]]],
+      ["🇹🇷 Pera, Turkey", "TR", [["Beyoglu", "city"]]],
+      // +2~0 歐洲區／郊區／少數語言名
+      ["🇩🇪 Xberg, Germany", "DE", [["Kreuzberg", "city"]]],
+      ["🇮🇪 Baile Munna, Ireland", "IE", [["Ballymun", "city"]]],
+      ["🇮🇹 Meran, Italy", "IT", [["Merano", "city"]]],
+      ["🇷🇸 Semlin, Serbia", "RS", [["Zemun", "city"]]],
+      ["🇮🇹 Alguer, Italy", "IT", [["Alghero", "city"]]],
+      ["🇨🇾 Magusa, Cyprus", "CY", [["Famagusta", "city"]]],
+      ["🇨🇿 Zizkow, Czech Republic", "CZ", [["Zizkov", "city"]]],
+      // +2~0 非洲／大西洋島嶼
+      ["🇪🇬 Masr el Gedida, Egypt", "EG", [["Heliopolis", "city"]]],
+      ["🇲🇦 Mazagan, Morocco", "MA", [["El Jadida", "city"]]],
+      ["🇹🇳 Hadrumetum, Tunisia", "TN", [["Sousse", "city"]]],
+      ["🇹🇳 Qayrawan, Tunisia", "TN", [["Kairouan", "city"]]],
+      // -1~-5 格陵蘭／加勒比／南美／北美東部
+      ["🇬🇱 Kap Dan, Greenland", "GL", [["Kulusuk", "city"]]],
+      ["🇨🇺 Habana Vieja, Cuba", "CU", [["Old Havana", "city"]]],
+      ["🇨🇱 Antofa, Chile", "CL", [["Antofagasta", "city"]]],
+      ["🇨🇦 Hogtown, Canada", "CA", [["Toronto", "city"]]],
+      // -6~-12 墨西哥／北美西部／太平洋（含 -9:30）
+      ["🇲🇽 Ah Kin Pech, Mexico", "MX", [["Campeche", "city"]]],
+      ["🇺🇸 Alburquerque, USA", "US", [["Albuquerque", "city"]]],
+      ["🇵🇫 AUQ, French Polynesia", "PF", [["Atuona", "city"]]],
+      ["🇨🇰 AIT, Cook Islands", "CK", [["Aitutaki", "city"]]],
+    ];
+    for (const [place, cc, names] of cases) {
+      const text =
+        "### Aggron <:femalesign:1>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 32 · <:power:5> 2657\n" +
+        place + "\n" +
+        "### Crobat <:malesign:7>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 7 · <:power:5> 516\n" +
+        "🇫🇷 Bonneville, Haute-Savoie, France\n" +
+        "10.00000,20.00000";
+      const parsed = parser.parseAll(text);
+      parsed.coords[0].geo = {
+        countryCode: cc, country: "", state: "", stateCode: "",
+        city: names[0][0], road: "",
+        names: names.map(([name, kind]) => ({
+          name, kind, weight: kind === "city" ? 20000 : 5000,
+        })),
+      };
+      const mismatched = parser.assignCoords(parsed.spawns, parsed.coords);
+      assert.strictEqual(mismatched.length, 0, place + " coord not mismatched");
+      assert.ok(parsed.spawns[0].coord, place + " paired via round6 alias");
+      assert.ok(!parsed.spawns[1].coord, place + " other not force-paired");
+    }
+    console.log("Round6 finer place alias pairing (UTC+14 to -12) ✓");
   }
 
   console.log("\nALL TESTS PASSED");
