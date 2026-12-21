@@ -804,7 +804,7 @@ async function postEvent(text, replyToken, userId) {
       "### Mesprit <:windy:111>\n<:IV:333> 100% (15/15/15) · <:level:444> 6 · <:power:555> 504\n" +
       "<:moveset:666> Confusion / Blizzard\nDespawns <t:" + auditEpoch + ":R> (<t:" + auditEpoch + ":t>)\n" +
       "🇳🇱 s-Gravendeel, Zuid-Holland, Netherlands\n-# use </setup:123> to update filter\n\n51.76302,4.59465",
-      ["#0481 艾姆利多 एम्स्प्रिट ⚲ 🌬️ 🔮", "🔮念力 / ❄️暴風雪",
+      ["#0481 艾姆利多 एम्स्प्रिट ⚲ 🪁 🔮", "🔮念力 / ❄️暴風雪",
        "🇳🇱 s-Gravendeel, Zuid-Holland  𝑼𝑻𝑪+1"]],
     ["暴力攻 genderless 03",
       "Pokemon: Beldum (374:100:0:3)\nIV: 15/15/15\nLevel: 35\nCP: 700\n\n" +
@@ -2556,6 +2556,67 @@ async function postEvent(text, replyToken, userId) {
       assert.ok(!parsed.spawns[1].coord, place + " other not force-paired");
     }
     console.log("Round6 finer place alias pairing (UTC+14 to -12) ✓");
+  }
+
+  // 下雪天氣加成符號 ⛄️（冰屬性圖示仍 ❄️）、雨天 ☔️（水屬性仍 💧）
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    const mk = (mark) => parser.formatSpawn(parser.parseAll(
+      "### Avalugg <:femalesign:1> " + mark + "\n" +
+      "<:IV:3> 100% (15/15/15) · <:level:4> 35 · <:power:5> 3000\n" +
+      "<:moveset:6> Ice Fang / Crunch\n🇨🇦 Toronto, Ontario, Canada\n43.70000,-79.40000"
+    ).spawns[0], "");
+    for (const mark of ["<:snowy:2>", ":snow:", "❄️", "🌨️", "☃️", "⛄️", "Weather: Snowy", "下雪加成"]) {
+      const out = mk(mark);
+      assert.ok(out.includes("♀ ⛄️ ❄️"), "snow weather ⛄️ + ice type ❄️: " + mark + " -> " + out.split("\n")[0]);
+      assert.ok(out.includes("❄️冰凍牙"), "ice move icon stays ❄️: " + mark);
+    }
+    // 只標 Weather Boosted、冰+鋼同屬下雪 → 反推 ⛄️
+    const boosted = parser.formatSpawn(parser.parseAll(
+      "### Avalugg <:femalesign:1> Weather Boosted\n" +
+      "<:IV:3> 100% (15/15/15) · <:level:4> 35 · <:power:5> 3000\n" +
+      "🇨🇦 Toronto, Ontario, Canada\n43.70000,-79.40000"
+    ).spawns[0], "");
+    assert.ok(boosted.includes("♀ ⛄️ ❄️"), "boosted infer snow ⛄️: " + boosted.split("\n")[0]);
+    // 雨天天氣加成 ☔️，水屬性/水招式仍 💧
+    const mkRain = (mark) => parser.formatSpawn(parser.parseAll(
+      "### Mudkip <:malesign:1> " + mark + "\n" +
+      "<:IV:3> 100% (15/15/15) · <:level:4> 35 · <:power:5> 1000\n" +
+      "<:moveset:6> Water Gun / Surf\n🇹🇼 Taipei, Taiwan\n25.03000,121.56000"
+    ).spawns[0], "");
+    for (const mark of ["<:rainy:2>", ":rain:", "🌧️", "🌦️", "⛈️", "☔️", "Weather: Rainy", "雨天加成"]) {
+      const out = mkRain(mark);
+      assert.ok(out.includes("♂ ☔️ 💧"), "rain weather ☔️ + water type 💧: " + mark + " -> " + out.split("\n")[0]);
+      assert.ok(out.includes("💧水槍"), "water move icon stays 💧: " + mark);
+    }
+    const boostedRain = parser.formatSpawn(parser.parseAll(
+      "### Mudkip <:malesign:1> Weather Boosted\n" +
+      "<:IV:3> 100% (15/15/15) · <:level:4> 35 · <:power:5> 1000\n" +
+      "🇹🇼 Taipei, Taiwan\n25.03000,121.56000"
+    ).spawns[0], "");
+    assert.ok(boostedRain.includes("♂ ☔️ 💧"), "boosted infer rain ☔️: " + boostedRain.split("\n")[0]);
+    // 起風天氣加成 🪁，飛行屬性/飛行招式仍 🪽
+    const mkWind = (mark) => parser.formatSpawn(parser.parseAll(
+      "### Crobat <:femalesign:1> " + mark + "\n" +
+      "<:IV:3> 100% (15/15/15) · <:level:4> 35 · <:power:5> 2000\n" +
+      "<:moveset:6> Gust / Shadow Ball\n🇬🇧 Gloucester, Gloucestershire, United Kingdom\n51.86000,-2.24000"
+    ).spawns[0], "");
+    for (const mark of ["<:windy:2>", ":wind:", "🌬️", "💨", "🪁", ":kite:", "Weather: Windy", "起風加成", "強風加成"]) {
+      const out = mkWind(mark);
+      assert.ok(out.includes("♀ 🪁 ☠️🪽"), "windy weather 🪁 + flying type 🪽: " + mark + " -> " + out.split("\n")[0]);
+      assert.ok(out.includes("🪽起風"), "flying move icon stays 🪽: " + mark);
+      assert.ok(!out.includes("🌬"), "no old windy icon: " + mark);
+    }
+    // 只標 Weather Boosted、龍+飛行同屬起風 → 反推 🪁
+    const boostedWind = parser.formatSpawn(parser.parseAll(
+      "### Dragonite <:malesign:1> Weather Boosted\n" +
+      "<:IV:3> 100% (15/15/15) · <:level:4> 35 · <:power:5> 3000\n" +
+      "<:moveset:6> Dragon Breath / Hurricane\n🇹🇼 Taipei, Taiwan\n25.03000,121.56000"
+    ).spawns[0], "");
+    assert.ok(boostedWind.includes("♂ 🪁 🐉🪽"), "boosted infer windy 🪁: " + boostedWind.split("\n")[0]);
+    assert.ok(boostedWind.includes("🪽暴風"), "flying move icon stays 🪽 (boosted)");
+    console.log("Snow ⛄️ / rain ☔️ / windy 🪁 weather icons (ice ❄️ / water 💧 / flying 🪽 unchanged) ✓");
   }
 
   console.log("\nALL TESTS PASSED");
