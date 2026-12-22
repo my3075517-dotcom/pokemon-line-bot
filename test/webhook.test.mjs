@@ -4431,7 +4431,8 @@ async function postEvent(text, replyToken, userId) {
     const baseNoLv = _test.extractPhotoFields(
       "烏波 100% 15/15/15 烏波: GL#1 UL#1 土王: UL#1");
     assert.strictEqual(baseNoLv.level, null, "base level missing");
-    for (const text of ["¥ 馬波", "¢ 和", "€ 烏波", "¥miBwm30 CP550"]) {
+    for (const text of ["¥ 馬波", "¢ 和", "€ 烏波", "¥miBwm30 CP550",
+                        "說 ¥ 馬 波 uvw30", "說 ¢ 馬 波", "x 說 € 烏 波"]) {
       const merged = _test.mergeOcrCropFields(baseNoLv,
         [{ name: "nameLeft", text }]);
       assert.strictEqual(merged.gender, "♂",
@@ -4459,8 +4460,13 @@ async function postEvent(text, replyToken, userId) {
         "currency glyph outside nameLeft not gender: " +
           JSON.stringify(crops));
     }
+    // 金額形狀不誤認：數字緊貼貨幣符號不是性別
+    assert.strictEqual(_test.mergeOcrCropFields(baseNoLv,
+      [{ name: "nameLeft", text: "550¥ 烏波" }]).gender, "",
+      "amount glyph in nameLeft not gender");
     // 雌性變體優先：明確 ♀/우/o+ 不被貨幣符號誤判成男
-    for (const text of ["♀ 烏波", "우烏波", "o+烏波", "¥ ♀ 烏波"]) {
+    for (const text of ["♀ 烏波", "우烏波", "o+烏波", "¥ ♀ 烏波",
+                        "說 ¥ ♀ 烏 波"]) {
       assert.strictEqual(_test.mergeOcrCropFields(baseNoLv,
         [{ name: "nameLeft", text }]).gender, "♀",
         "nameLeft female variant: " + text);
