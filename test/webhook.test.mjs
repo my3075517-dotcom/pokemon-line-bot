@@ -4779,6 +4779,129 @@ async function postEvent(text, replyToken, userId) {
     console.log("OCR weather boost icon present/classify ✓");
   }
 
+  // 全部範例圖回歸（2026-12-22 使用者 23 張截圖、17 張不重複
+  // 逐張量測）：性別顏色（連通元件過濾後 blue/pink）＋天氣圖示
+  // 統計（present/teal/pale/grey/bands/圖騰形狀）一起鎖住，
+  // 修一個不能壞另一個。banner=特尺橫幅圖，性別未顯示不套顏色。
+  {
+    const TOTAL = 122 * 76;
+    // [species, form, blue, pink, banner, weatherStats, gender, weather]
+    const rows = [
+      ["Wooper", "Paldean", 110, 0, false,
+        { present: true, teal: 0.008, paleBlue: 0, grey: 0.091,
+          greyBands: 4, glyphW: 1.491, glyphH: 1.236, glyphRing: 0.314 },
+        "♂", "sunny"],
+      ["Wooper", "Paldean", 181, 0, false,
+        { present: true, teal: 0, paleBlue: 0, grey: 0.076,
+          greyBands: 3, glyphW: 1.123, glyphH: 0.737, glyphRing: 0.146 },
+        "♂", "cloudy"],
+      ["Wooper", "Paldean", 86, 0, false,
+        { present: true, teal: 0.006, paleBlue: 0, grey: 0.1,
+          greyBands: 4, glyphW: 1.296, glyphH: 1.444, glyphRing: 0.341 },
+        "♂", "sunny"],
+      ["Tangela", "", 383, 0, false, { present: false }, "♂", ""],
+      ["Delibird", "", 352, 0, false,
+        { present: true, teal: 0.063, paleBlue: 0.057, grey: 0.019,
+          greyBands: 3, glyphW: 0.852, glyphH: 1.296, glyphRing: 0.214 },
+        "♂", "windy"],
+      ["Wooper", "Paldean", 0, 36, false,
+        { present: true, teal: 0.01, paleBlue: 0, grey: 0.101,
+          greyBands: 4, glyphW: 1.519, glyphH: 1.222, glyphRing: 0.361 },
+        "♀", "sunny"],
+      ["Wooper", "Paldean", 0, 0, true, { present: false }, "", ""],
+      ["Tangela", "", 20, 0, true, { present: false }, "", ""],
+      ["Delibird", "", 0, 0, true, { present: false }, "", ""],
+      ["Delibird", "", 0, 196, false,
+        { present: true, teal: 0.049, paleBlue: 0.053, grey: 0.038,
+          greyBands: 4, glyphW: 0.828, glyphH: 1.276, glyphRing: 0.153 },
+        "♀", "windy"],
+      // 蔓藤怪♂名稱列偏低、採樣區上半藍天 1406 貼邊元件被
+      // 過濾後符號 blue 398，不再被佔比守衛擋掉
+      ["Tangela", "", 398, 0, false, { present: false }, "♂", ""],
+      // 蔓藤怪橫幅圖 blue 232 是背景，靠 banner 守衛不套性別
+      ["Tangela", "", 232, 0, true, { present: false }, "", ""],
+      ["Wooper", "Paldean", 285, 0, false, { present: false }, "♂", ""],
+      ["Wooper", "Paldean", 0, 0, true, { present: false }, "", ""],
+      ["Wooper", "Paldean", 232, 0, false,
+        { present: true, teal: 0, paleBlue: 0, grey: 0.069,
+          greyBands: 3, glyphW: 1.069, glyphH: 0.69, glyphRing: 0.141 },
+        "♂", "cloudy"],
+      ["Exeggcute", "", 0, 47, false, { present: false }, "♀", ""],
+      ["Delibird", "", 296, 0, false,
+        { present: true, teal: 0.038, paleBlue: 0.027, grey: 0.051,
+          greyBands: 4, glyphW: 0.821, glyphH: 1.25, glyphRing: 0.169 },
+        "♂", "windy"],
+    ];
+    rows.forEach(([species, form, blue, pink, banner, stats,
+                   gender, weather], i) => {
+      const g = banner ? "" :
+        _test.genderFromColorCounts(blue, pink, TOTAL);
+      assert.strictEqual(g, gender, "regression gender row " + i);
+      assert.strictEqual(_test.weatherFromIconStats(stats,
+        { species_en: species, form_en: form }), weather,
+        "regression weather row " + i);
+    });
+    // 連通元件過濾合成：貼邊藍天大片＋區內符號小塊
+    {
+      const W = 122, H = 76, data = new Array(W * H * 3).fill(60);
+      const put = (x, y, rgb) => {
+        const i = (y * W + x) * 3;
+        data[i] = rgb[0]; data[i + 1] = rgb[1]; data[i + 2] = rgb[2];
+      };
+      for (let y = 0; y < 19; y++) {
+        for (let x = 0; x < W; x++) put(x, y, [107, 180, 212]);
+      }
+      for (let y = 46; y < 66; y++) {
+        for (let x = 80; x < 100; x++) put(x, y, [107, 180, 212]);
+      }
+      const kept = _test.analyzeGenderColorPixels(data, 3, W, H);
+      assert.deepStrictEqual(kept, { blue: 400, pink: 0 },
+        "sky edge component filtered, symbol kept");
+      assert.strictEqual(
+        _test.genderFromColorCounts(kept.blue, kept.pink, W * H), "♂");
+    }
+    // 性別＋天氣＋裝扮＋XXL 一起（兩張截圖合併一筆）
+    const wooper = _test.synthesizePhotoReport(_test.mergePhotoFields(
+      _test.extractPhotoFields(
+        "烏波 100% LVL 29.0 ATK 15 | DEF 15 | STA 15 " +
+        "烏波: GL#1 UL#1 土王: UL#1 超巨大！"),
+      { ..._test.extractPhotoFields(
+          "♂ 烏波 LVL29 IV100% 15/15/15 CP 531"), weather: "sunny" }));
+    for (const part of ["Paldean Wooper (Santa Hat)", "♂ ☀️",
+                        "Size: XXL", "GL#1", "UL#1 as Clodsire"]) {
+      assert.ok(wooper.includes(part), "wooper combined: " + part);
+    }
+    const delibird = _test.synthesizePhotoReport(_test.mergePhotoFields(
+      _test.extractPhotoFields(
+        "信使鳥 100% LVL 11.0 ATK 15 | DEF 15 | STA 15 超巨大！"),
+      { ..._test.extractPhotoFields(
+          "♀ 信使鳥 LVL11 IV100% 15/15/15 CP 344"), weather: "windy" }));
+    for (const part of ["Delibird (Bow)", "♀ 🪁", "Size: XXL"]) {
+      assert.ok(delibird.includes(part), "delibird combined: " + part);
+    }
+    const tangela = _test.synthesizePhotoReport(_test.mergePhotoFields(
+      _test.extractPhotoFields(
+        "蔓藤怪 100% LVL 20.0 ATK 15 | DEF 15 | STA 15 超巨大！"),
+      _test.extractPhotoFields("♂ 蔓藤怪 LVL20 IV100% 15/15/15 CP 1278")));
+    for (const part of ["Tangela (Holiday Wreath)", "♂", "Size: XXL"]) {
+      assert.ok(tangela.includes(part), "tangela combined: " + part);
+    }
+    assert.ok(!/[☀️☔️⛅☁️🪁⛄️🌫️]/u.test(tangela),
+      "tangela no weather icon, no weather added");
+    const exeggcute = _test.synthesizePhotoReport(
+      _test.extractPhotoFields("♀ 蛋蛋 LVL26 IV27% 7/0/5 CP 748"));
+    assert.ok(exeggcute.includes("Exeggcute") &&
+      exeggcute.includes("♀"), "exeggcute female kept");
+    const drowzee = _test.synthesizePhotoReport({
+      species_en: "Drowzee", gender: "♀", weather: "",
+      iv_percent: 60, iv: [9, 13, 5], level: 26, cp: null,
+    });
+    assert.ok(drowzee.includes("Drowzee") && drowzee.includes("♀"),
+      "drowzee female kept");
+    console.log("regression 17 example images gender/weather/" +
+      "costume/XXL ✓");
+  }
+
   console.log("\nALL TESTS PASSED");
 })().catch((e) => {
   console.error(e);
