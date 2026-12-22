@@ -60,6 +60,11 @@ const GEO = {
     display_name: "Tokyo, Japan",
     address: { city: "Tokyo", country: "Japan", country_code: "jp" },
   },
+  "35.63116,139.79664": {
+    display_name: "Ariake, Koto, Tokyo, Japan",
+    address: { suburb: "Ariake", city: "Koto", state: "Tokyo",
+      country: "Japan", country_code: "jp" },
+  },
   "47.30260,-1.65504": {
     display_name: "Sautron, Nantes, France",
     address: { suburb: "Sautron", city: "Nantes", country: "France",
@@ -314,6 +319,14 @@ global.fetch = async (url, opts) => {
       throw new Error("unexpected redis cmd " + cmd);
     }
     return { ok: true, status: 200, json: async () => ({ result }) };
+  }
+  if (u.startsWith("https://api-data.line.me/v2/bot/message/")) {
+    assert.ok(u.endsWith("/content"), "LINE content url: " + u);
+    return {
+      ok: true, status: 200,
+      headers: { get: () => "image/jpeg" },
+      arrayBuffer: async () => new Uint8Array([0xff, 0xd8, 0xff]).buffer,
+    };
   }
   if (u.startsWith("https://nominatim.openstreetmap.org/reverse")) {
     nominatimCalls++;
@@ -3044,6 +3057,50 @@ async function postEvent(text, replyToken, userId) {
     assert.ok(replyM.messages[0].text.includes("♂"),
       "Nidoran-m male sign: " + replyM.messages[0].text);
     console.log("Nidoran-f/Nidoran-m slug names parse via webhook ✓");
+  }
+
+  // 相片報怪：Wooper 截圖 OCR 原文（tesseract chi_tra+eng 實測輸出）
+  {
+    const ocrText =
+      "Ji: LL#2831 GL#1 UL#1\n士王: GL#3357 UL#1\n" +
+      "寢 烏 波 wm2\ne ' 烏 波 u “ / CP 476\nw100% 15/15/15 670-681\n";
+    const fields = _test.extractPhotoFields(ocrText);
+    assert.strictEqual(fields.species_en, "Wooper", "photo species");
+    assert.strictEqual(fields.cp, 476, "photo CP");
+    assert.deepStrictEqual(fields.iv, [15, 15, 15], "photo IV");
+    assert.strictEqual(fields.iv_percent, 100, "photo IV%");
+    const report = _test.synthesizePhotoReport(fields);
+    assert.ok(report.startsWith("Wooper\n"), "photo report: " + report);
+
+    const img = await _test.downloadLineImage({ id: "12345" });
+    assert.strictEqual(img.mime, "image/jpeg", "LINE image download mime");
+    assert.ok(img.buf.length > 0, "LINE image download bytes");
+
+    const before = replies.length;
+    await _test.handleImageEvent({
+      type: "message", replyToken: "token-photo", timestamp: Date.now(),
+      source: { type: "user", userId: "Uphoto" },
+      message: { type: "image", id: "12345" },
+    }, { image: img, ocrText });
+    assert.strictEqual(replies.length, before + 1, "photo reply sent");
+    const msgs = replies[replies.length - 1].messages;
+    assert.strictEqual(msgs[0].text, _test.PHOTO_OCR_NOTE,
+      "photo OCR note first");
+    assert.ok(msgs[1].text.includes("#0194 烏波"),
+      "photo spawn: " + msgs[1].text);
+    assert.ok(msgs[1].text.includes("𝑰𝑽 💯 (A15/D15/S15)"), "photo IV line");
+    assert.ok(msgs[1].text.includes("𝑪𝑷 476"), "photo CP line");
+    assert.ok(msgs[1].text.includes("座標未提供"), "photo coord missing");
+
+    // 後補座標 → 完整版（Ariake, Tokyo UTC+9）
+    const reply2 = await postEvent("35.63116,139.79664",
+                                   "token-photo-coord", "Uphoto");
+    const out2 = reply2.messages[0].text;
+    assert.ok(out2.includes("🇯🇵"), "photo+coord flag: " + out2);
+    assert.ok(out2.includes("𝑼𝑻𝑪+9"), "photo+coord UTC: " + out2);
+    assert.ok(out2.endsWith("35.63116,139.79664"),
+      "photo+coord coord: " + out2);
+    console.log("photo spawn OCR + coord follow-up ✓");
   }
 
   console.log("\nALL TESTS PASSED");
