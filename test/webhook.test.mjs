@@ -3597,6 +3597,113 @@ async function postEvent(text, replyToken, userId) {
       _test.synthesizePhotoReport(mergedTwoShots).includes("CP 504"),
       "two screenshots merged CP504 filled");
 
+    // 2026-12-22 實測 raw：蔓藤怪被 OCR 讀成莫藤怪／瘟藤怪，
+    // PvP 列巨蔓藤 UL#3059 不能搶主怪；兩張合併性別＋特尺齊全，
+    // CP 依蔓藤怪 LV20 公式 1278（不是巨蔓藤的 1731）
+    const tangelaShot1 = _test.extractPhotoFields(
+      "莫藤怪\n100% LVL 20.0\nATK 15 | DEF 15 | STA 15\n" +
+      "莫藤怪: GL#2871 UL#8\n巨蔓藤: UL#3059\n超巨太！\n601");
+    assert.strictEqual(tangelaShot1.species_en, "Tangela",
+      "fuzzy 莫藤怪 is Tangela, not PvP Tangrowth");
+    assert.strictEqual(tangelaShot1.size, "XXL",
+      "size banner variant 超巨太 XXL");
+    assert.deepStrictEqual(
+      tangelaShot1.pvp.map((p) =>
+        p.league + "#" + p.rank + ":" + (p.evolution_en || p.species_en)),
+      ["GL#2871:Tangela", "UL#8:Tangela", "UL#3059:Tangrowth"],
+      "Tangela PvP labels, Tangrowth only evolution row");
+    const tangelaShot2 = _test.extractPhotoFields(
+      "↗瘟藤怪 LVL20 / CP 1278\nIV100% 15/15/15\n" +
+      "瘟藤怪: GL#2871 UL#8\n巨蔓藤: UL#3059\n601");
+    assert.strictEqual(tangelaShot2.species_en, "Tangela",
+      "fuzzy 瘟藤怪 is Tangela");
+    assert.strictEqual(tangelaShot2.gender, "♂",
+      "gender variant ↗ is male");
+    assert.strictEqual(tangelaShot2.cp, 1278, "second shot CP1278");
+    for (const mergedTangela of [
+      _test.mergePhotoFields(tangelaShot1, tangelaShot2),
+      _test.mergePhotoFields(tangelaShot2, tangelaShot1),
+    ]) {
+      const mergedReport = _test.synthesizePhotoReport(mergedTangela);
+      assert.ok(mergedTangela.species_en === "Tangela" &&
+        mergedTangela.gender === "♂" && mergedTangela.size === "XXL" &&
+        mergedReport.startsWith("Tangela (Holiday Wreath)\n") &&
+        mergedReport.includes("CP 1278") &&
+        mergedReport.includes("Level 20") &&
+        mergedReport.includes("♂") &&
+        mergedReport.includes("Size: XXL") &&
+        !mergedReport.includes("1731") &&
+        !mergedReport.includes("UL#8 as Tangrowth"),
+        "two Tangela screenshots merged: " + mergedReport);
+    }
+    // 只認到進化列＋CP1278：不把巨蔓藤當主怪，欄位留給合併
+    const evoOnlyShot = _test.extractPhotoFields(
+      "巨蔓藤: UL#3059\n♂ CP 1278 LVL20 IV100% 15/15/15");
+    assert.strictEqual(evoOnlyShot.species_en, "",
+      "PvP evolution label alone is not main species");
+    const evoMerged = _test.mergePhotoFields(tangelaShot1, evoOnlyShot);
+    assert.ok(evoMerged.species_en === "Tangela" &&
+      evoMerged.gender === "♂" && evoMerged.size === "XXL" &&
+      _test.synthesizePhotoReport(evoMerged).includes("CP 1278"),
+      "evolution-only second shot merges into Tangela");
+    // 一邊被誤認成進化型、另一邊是主怪：合併以主怪為準
+    const misreadTangrowth = {
+      species_en: "Tangrowth", costume_en: "Holiday Wreath",
+      gender: "♂", cp: 1278, level: 20, iv: [15, 15, 15],
+      pvp: [
+        { league: "GL", rank: 2871, species_en: "Tangrowth" },
+        { league: "UL", rank: 8, species_en: "Tangrowth" },
+        { league: "UL", rank: 3059, species_en: "Tangrowth" },
+      ],
+    };
+    for (const mergedMisread of [
+      _test.mergePhotoFields(tangelaShot1, misreadTangrowth),
+      _test.mergePhotoFields(misreadTangrowth, tangelaShot1),
+    ]) {
+      const misreadReport = _test.synthesizePhotoReport(mergedMisread);
+      assert.ok(mergedMisread.species_en === "Tangela" &&
+        mergedMisread.gender === "♂" && mergedMisread.size === "XXL" &&
+        misreadReport.includes("CP 1278") &&
+        !misreadReport.includes("UL#8 as Tangrowth"),
+        "evolution-misread shot merges as Tangela: " + misreadReport);
+    }
+    // PvP 框只有標籤列：第一列主怪、第二列進化型
+    assert.strictEqual(_test.extractPhotoFields(
+      "莫藤怪: GL#2871 UL#8\n巨蔓藤: UL#3059\n" +
+      "LVL20 100% 15/15/15").species_en, "Tangela",
+      "first PvP label is main species");
+    // 體型／性別 OCR 變體
+    for (const [text, size] of [
+      ["蔓藤怪 超臣大！ LVL20 100%", "XXL"],
+      ["蔓藤怪 起巨大！ LVL20 100%", "XXL"],
+      ["蔓藤怪 超述你！ LVL20 100%", "XXS"],
+      ["蔓藤怪 超迷爾！ LVL20 100%", "XXS"],
+    ]) {
+      assert.strictEqual(_test.extractPhotoFields(text).size, size,
+        "size OCR variant: " + text);
+    }
+    assert.strictEqual(_test.normalizeSize("超巨太！"), "XXL");
+    assert.strictEqual(_test.normalizeSize("超迷爾！"), "XXS");
+    for (const [text, gender] of [
+      ["o7瘟藤怪 LVL20 CP 1278 100% 15/15/15", "♂"],
+      ["σ莫藤怪 LVL20 100% 15/15/15", "♂"],
+      ["o+信使鳥 LVL11 100% 15/15/15", "♀"],
+      ["우信使鳥 LVL11 100% 15/15/15", "♀"],
+    ]) {
+      assert.strictEqual(_test.extractPhotoFields(text).gender, gender,
+        "gender OCR variant: " + text);
+    }
+    assert.strictEqual(
+      _test.normalizePhotoFields({ species_en: "Tangela", gender: "↗" })
+        .gender, "♂", "normalize gender variant ↗");
+    // 一般中文詞不能被模糊比對誤認成怪
+    assert.strictEqual(_test.extractPhotoFields(
+      "超巨大！ LVL20 100% 15/15/15").species_en, "",
+      "size banner is not a species");
+    assert.strictEqual(_test.extractPhotoFields(
+      "聖誕帽 LVL20 100% 15/15/15").species_en, "",
+      "costume word is not a species");
+
     // 裝扮目錄：相似裝扮要分清（花冠/花圈/花環、蝴蝶結/緞帶/領結、
     // 墨鏡/眼鏡/護目鏡、圍巾/披風），中文名都要翻出來
     for (const word of ["Flower Crown", "Flower Lei", "Bow Tie", "Ribbon",
