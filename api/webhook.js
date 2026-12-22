@@ -735,26 +735,34 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const GEMINI_LOW_THINKING = new Set([
   "gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash",
 ]);
+// Gemma／Robotics 可能不支援 responseMimeType／thinkingConfig，
+// 帶了會吃 400；這幾台只給基本 generationConfig，靠 prompt 要 JSON
+// （parseVisionJson 本來就能從文字裡抽 JSON）。
+const GEMINI_PLAIN_CONFIG = new Set([
+  "gemini-robotics-er-2-preview", "gemma-4-31b-it", "gemma-4-26b-a4b-it",
+  // Robotics Streaming 可能不支援 generateContent，吃 400 只是該台
+  // 失敗、其他台繼續搶答，不掉 OCR。
+  "gemini-robotics-er-2-streaming-preview",
+]);
 
 async function visionExtract(buf, mime) {
   const b64 = buf.toString("base64");
   if (process.env.GEMINI_API_KEY) {
-    // 免費模型 9 台全部同時開跑（使用者指定，不對沖、不排隊），
-    // 但接受分級：強台先回有效 JSON 立刻勝；弱台先回先扣住，
-    // 強台全失敗、或強台期限（預設 6 秒）到仍無強台成功，
-    // 才用扣住的弱台結果。弱又快不能搶贏（13:48 Lite 1.7 秒
-    // 先回、把聖誕帽寫成聖誕帽＋聖誕花圈）。
-    // 2.5 Flash-Lite 已 404 下架，換 3.5 Flash（路由到 3.6）補滿 9 台。
-    // GEMINI_MODEL 若與這 9 台不同，只當全失敗後的額外備援。
-    const strongModels = [
+    // 免費強模型 12 台全部同時開跑（使用者指定，不對沖、不排隊），
+    // 先回有效 JSON 者勝、其餘取消。弱台（Flash-Latest／Lite）已全
+    // 換掉：弱又快會搶贏亂判（13:48 Lite 1.7 秒先回、把聖誕帽
+    // 寫成聖誕帽＋聖誕花圈），所以 12 台都用強的，不再需要分級
+    // 扣住。2.5 Pro／3.7 Flash 已棄用、API 自動路由到 3.8 Flash，
+    // 3.5 Flash 路由到 3.6 Flash，都是強台等效。
+    // GEMINI_MODEL 若與這 12 台不同，只當全失敗後的額外備援。
+    const allModels = [
       "gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash",
       "gemini-3.6-flash", "gemini-3-flash-preview",
+      "gemini-robotics-er-2-preview", "gemma-4-31b-it",
+      "gemma-4-26b-a4b-it", "gemini-2.5-pro",
+      "gemini-robotics-er-2-streaming-preview", "gemini-3.7-flash",
+      "gemini-3.5-flash",
     ];
-    const weakModels = [
-      "gemini-flash-latest", "gemini-3.5-flash-lite",
-      "gemini-3.1-flash-lite", "gemini-3.5-flash",
-    ];
-    const allModels = [...strongModels, ...weakModels];
     const fallbackModels = [...new Set([
       process.env.GEMINI_MODEL,
     ].filter(Boolean))].filter((m) => !allModels.includes(m));
@@ -797,7 +805,9 @@ async function visionExtract(buf, mime) {
               generationConfig: {
                 temperature: 0,
                 maxOutputTokens: 1024,
-                responseMimeType: "application/json",
+                ...(GEMINI_PLAIN_CONFIG.has(model)
+                  ? {}
+                  : { responseMimeType: "application/json" }),
                 ...(GEMINI_LOW_THINKING.has(model)
                   ? { thinkingConfig: { thinkingLevel: "low" } }
                   : {}),
@@ -833,57 +843,29 @@ async function visionExtract(buf, mime) {
       }
     };
 
-    const raceTiered = () => new Promise((resolve, reject) => {
-      let strongFailures = 0;
-      let weakFailures = 0;
-      let heldWeak = null;
-      let strongDeadlinePassed = false;
-      const accept = (fields) => {
-        if (winner) return;
-        winner = true;
-        clearTimeout(deadlineTimer);
-        for (const c of controllers) c.abort();
-        resolve(fields);
-      };
-      const maybeAcceptWeak = () => {
-        if (winner || !heldWeak) return;
-        if (strongFailures >= strongModels.length ||
-            strongDeadlinePassed) accept(heldWeak);
-      };
-      const maybeReject = () => {
-        if (!winner && !heldWeak &&
-            strongFailures >= strongModels.length &&
-            weakFailures >= weakModels.length) {
-          clearTimeout(deadlineTimer);
-          reject(lastError || new Error("Gemini models failed"));
-        }
-      };
-      const deadlineTimer = setTimeout(() => {
-        strongDeadlinePassed = true;
-        maybeAcceptWeak();
-      }, envMs("GEMINI_STRONG_DEADLINE_MS", 6000));
-      for (const model of strongModels) {
-        attempt(model).then(accept, () => {
-          strongFailures++;
-          maybeAcceptWeak();
-          maybeReject();
-        });
-      }
-      for (const model of weakModels) {
+    // 12 台都強：先回有效 JSON 者勝，其餘取消；任一台 400/403/404/
+    // 429/5xx 只是該台失敗、繼續等其他台，不直接掉 OCR。
+    const raceAll = () => new Promise((resolve, reject) => {
+      let failures = 0;
+      for (const model of allModels) {
         attempt(model).then((fields) => {
-          if (!heldWeak) heldWeak = fields;
-          maybeAcceptWeak();
+          if (winner) return;
+          winner = true;
+          for (const c of controllers) c.abort();
+          resolve(fields);
         }, () => {
-          weakFailures++;
-          maybeReject();
+          failures++;
+          if (!winner && failures >= allModels.length) {
+            reject(lastError || new Error("Gemini models failed"));
+          }
         });
       }
     });
 
     try {
-      return await raceTiered();
+      return await raceAll();
     } catch (e) {
-      winner = false; // 9 台全失敗，換 GEMINI_MODEL 備援（log 恢復）
+      winner = false; // 12 台全失敗，換 GEMINI_MODEL 備援（log 恢復）
     }
     for (const model of fallbackModels) {
       if (deadline - Date.now() < 500) break;
