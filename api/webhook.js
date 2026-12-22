@@ -1325,6 +1325,182 @@ async function genderByColor(buf) {
   const { blue, pink } = countGenderColorPixels(data, info.channels);
   return { gender: genderFromColorCounts(blue, pink), blue, pink };
 }
+
+// 天氣加成圖示判定（2026-12-22 信使鳥起風實例）：名稱列右上方
+// 白色圓圈圖示（約 x68–78% y25.5–31%，實測圓心約 x72% y28%），
+// 圓內圖騰顏色分天氣：黃=晴/多雲、深藍=雨、淺藍=雪、
+// 青綠=起風、灰=陰/霧。沒白圓就沒加成，絕不依背景天氣亂加
+// （烏波雨天背景但無圖示＝無加成）。分類再用物種屬性一致性
+// 過濾：圖示存在代表該天氣必加成此物種屬性，候選只剩屬性
+// 對應天氣，單一候選直接定，雙候選靠圖騰顏色分，分不出不猜。
+const WEATHER_ICON_REGION = { x0: 0.68, x1: 0.78, y0: 0.255, y1: 0.31 };
+function weatherIconRect(width, height) {
+  if (!width || !height) return null;
+  const left = Math.floor(WEATHER_ICON_REGION.x0 * width);
+  const top = Math.floor(WEATHER_ICON_REGION.y0 * height);
+  return {
+    left, top,
+    width: Math.max(1, Math.ceil(
+      (WEATHER_ICON_REGION.x1 - WEATHER_ICON_REGION.x0) * width)),
+    height: Math.max(1, Math.ceil(
+      (WEATHER_ICON_REGION.y1 - WEATHER_ICON_REGION.y0) * height)),
+  };
+}
+// 分析裁切像素：先找白圓（亮且低飽和）佔比判存在，再只在
+// 白圓 bbox 內數圖騰顏色，避免藍天背景污染藍/青計數
+function analyzeWeatherIconPixels(data, channels, width, height) {
+  const ch = channels || 3;
+  const total = width * height;
+  const empty = { present: false, light: 0, yellow: 0, deepBlue: 0,
+    paleBlue: 0, teal: 0, grey: 0, greyBands: 0 };
+  if (!data || !total) return empty;
+  const px = (x, y) => {
+    const i = (y * width + x) * ch;
+    return [data[i], data[i + 1], data[i + 2]];
+  };
+  const isLight = (r, g, b) =>
+    Math.min(r, g, b) > 150 && Math.max(r, g, b) - Math.min(r, g, b) < 45;
+  let lightCount = 0, minX = width, maxX = -1, minY = height, maxY = -1;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const [r, g, b] = px(x, y);
+      if (isLight(r, g, b)) {
+        lightCount++;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  const light = lightCount / total;
+  // 實測信使鳥白圓佔裁切約 24%、烏波無圖示 0%
+  if (light < 0.08 || maxX < 0) return { ...empty, light };
+  let yellow = 0, deepBlue = 0, paleBlue = 0, teal = 0, grey = 0;
+  const greyRows = new Set();
+  const innerTotal = (maxX - minX + 1) * (maxY - minY + 1);
+  for (let y = minY; y <= maxY; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      const [r, g, b] = px(x, y);
+      if (isLight(r, g, b)) continue;
+      if (r > 180 && g > 130 && b < 130 && r > b + 70) yellow++;
+      else if (b > 100 && b > g + 30 && b > r + 50) deepBlue++;
+      else if (b > 150 && g > 130 && r > 80 && b > r + 25) paleBlue++;
+      else if (g > 80 && b > 80 && g > r + 20 && g >= b - 30) teal++;
+      else if (Math.min(r, g, b) > 55 && Math.min(r, g, b) < 175 &&
+               Math.max(r, g, b) - Math.min(r, g, b) < 40) {
+        grey++;
+        greyRows.add(Math.floor((y - minY) /
+          Math.max(1, (maxY - minY + 1) / 6)));
+      }
+    }
+  }
+  return {
+    present: true, light,
+    yellow: yellow / innerTotal, deepBlue: deepBlue / innerTotal,
+    paleBlue: paleBlue / innerTotal, teal: teal / innerTotal,
+    grey: grey / innerTotal, greyBands: greyRows.size,
+  };
+}
+// 屬性代碼→加成天氣（同 parser TYPE_WEATHER）：
+// 晴=火草地面、雨=水電蟲、多雲=一般岩石、陰=妖精格鬥毒、
+// 起風=龍飛行超能力、雪=冰鋼、霧=惡幽靈
+const TYPE_WEATHER_NAME = {
+  j: "sunny", l: "sunny", e: "sunny",
+  k: "rainy", m: "rainy", g: "rainy",
+  a: "partly", f: "partly",
+  r: "cloudy", b: "cloudy", d: "cloudy",
+  p: "windy", c: "windy", n: "windy",
+  o: "snow", i: "snow",
+  q: "fog", h: "fog",
+};
+// 地區形態屬性與原形態不同時覆寫（帕底亞烏波毒/地面，非水/地面）
+const FORM_TYPE_OVERRIDE = {
+  "paldean wooper": "de", "alolan raichu": "mn", "alolan vulpix": "o",
+  "alolan ninetales": "or", "alolan sandshrew": "oi",
+  "alolan sandslash": "oi", "alolan diglett": "ei",
+  "alolan dugtrio": "ei", "alolan meowth": "q", "alolan persian": "q",
+  "alolan geodude": "fm", "alolan graveler": "fm", "alolan golem": "fm",
+  "alolan grimer": "dq", "alolan muk": "dq", "alolan exeggutor": "lp",
+  "alolan marowak": "jh", "galarian ponyta": "n",
+  "galarian rapidash": "nr", "galarian slowpoke": "n",
+  "galarian slowbro": "dn", "galarian slowking": "dn",
+  "galarian farfetch'd": "b", "galarian weezing": "dr",
+  "galarian mr. mime": "on", "galarian articuno": "nc",
+  "galarian zapdos": "bc", "galarian moltres": "qc",
+  "galarian corsola": "h", "galarian zigzagoon": "qa",
+  "galarian linoone": "qa", "galarian darumaka": "o",
+  "galarian darmanitan": "o", "galarian yamask": "eh",
+  "galarian stunfisk": "ei", "hisuian growlithe": "jf",
+  "hisuian arcanine": "jf", "hisuian voltorb": "ml",
+  "hisuian electrode": "ml", "hisuian typhlosion": "jh",
+  "hisuian qwilfish": "qd", "hisuian sneasel": "bd",
+  "hisuian samurott": "kq", "hisuian lilligant": "lb",
+  "hisuian zorua": "ah", "hisuian zoroark": "ah",
+  "hisuian braviary": "nc", "hisuian sliggoo": "ip",
+  "hisuian goodra": "ip", "hisuian avalugg": "of",
+  "hisuian decidueye": "lb",
+};
+function speciesWeatherCandidates(fields) {
+  const f = fields || {};
+  const species = String(f.species_en || "").trim().toLowerCase();
+  if (!species) return [];
+  const formKey = (String(f.form_en || "").trim().toLowerCase() +
+    " " + species).trim();
+  let types = FORM_TYPE_OVERRIDE[formKey] || "";
+  if (!types) {
+    const sp = (parser.species || []).find(
+      (s) => s.en.toLowerCase() === species);
+    types = sp ? sp.types : "";
+  }
+  return [...new Set(String(types).split("")
+    .map((t) => TYPE_WEATHER_NAME[t]).filter(Boolean))];
+}
+// 圖騰顏色給各天氣分數；多雲=黃太陽+灰雲、霧=灰色橫線多帶、
+// 陰=灰雲團集中，靠 greyBands 粗分
+function weatherIconScores(stats) {
+  const s = stats || {};
+  return {
+    sunny: (s.yellow || 0) - (s.grey || 0) * 0.5,
+    partly: Math.min(s.yellow || 0, (s.grey || 0) + 0.02) +
+      ((s.yellow || 0) > 0.02 && (s.grey || 0) > 0.02 ? 0.05 : 0),
+    rainy: s.deepBlue || 0,
+    snow: (s.paleBlue || 0) + (s.teal || 0) * 0.2,
+    windy: s.teal || 0,
+    cloudy: (s.grey || 0) * ((s.greyBands || 0) <= 3 ? 1 : 0.4),
+    fog: (s.grey || 0) * ((s.greyBands || 0) >= 4 ? 1 : 0.4),
+  };
+}
+function weatherFromIconStats(stats, fields) {
+  if (!stats || !stats.present) return "";
+  const candidates = speciesWeatherCandidates(fields);
+  // 屬性只對應一種天氣：圖示存在就定案（如蔓藤怪草→晴）
+  if (candidates.length === 1) return candidates[0];
+  const scores = weatherIconScores(stats);
+  const pool = candidates.length ? candidates : Object.keys(scores);
+  const ranked = pool.map((w) => [w, scores[w] || 0])
+    .sort((a, b) => b[1] - a[1]);
+  // 分數太低或前二太接近不猜，寧缺勿錯
+  if (!ranked.length || ranked[0][1] < 0.03) return "";
+  if (ranked[1] && ranked[0][1] < ranked[1][1] * 1.5 + 0.01) return "";
+  return ranked[0][0];
+}
+async function weatherByIcon(buf, fields) {
+  const sharp = await loadSharp();
+  const size = imageSize(buf);
+  if (!sharp || !size) return { weather: "", present: false, stats: null };
+  const rect = weatherIconRect(size.width, size.height);
+  const { data, info } = await sharp(buf)
+    .extract(rect).removeAlpha().raw()
+    .toBuffer({ resolveWithObject: true });
+  const stats = analyzeWeatherIconPixels(
+    data, info.channels, info.width, info.height);
+  return {
+    weather: weatherFromIconStats(stats, fields),
+    present: stats.present, stats,
+  };
+}
+
 // 全圖 OCR＋缺欄裁切重讀：size/gender 缺跑 banner+nameLeft，
 // 物種/等級/IV 缺跑 overlay，CP/gender 仍缺跑 nameBar。
 // 兩張截圖是特尺，但 XXL/XXS 必須由橫幅裁切讀出來，不用張數猜；
@@ -1341,6 +1517,24 @@ async function ocrImageFields(buf) {
     if (byColor.gender) fields.gender = byColor.gender;
   } catch (e) {
     console.error("gender color failed:", e && e.message);
+  }
+  // 天氣加成圖示：白圓存在才加天氣，沒圖示維持空（背景不算）；
+  // 先存圖示統計，物種可能要等裁切補齊後才分類得準
+  let weatherIconStats = null;
+  try {
+    const byIcon = await weatherByIcon(buf, fields);
+    weatherIconStats = byIcon.stats;
+    const st = byIcon.stats || {};
+    console.log("[photo-ocr] weather-icon present=" + byIcon.present +
+      " light=" + (st.light || 0).toFixed(3) +
+      " teal=" + (st.teal || 0).toFixed(3) +
+      " yellow=" + (st.yellow || 0).toFixed(3) +
+      " blue=" + (st.deepBlue || 0).toFixed(3) +
+      " grey=" + (st.grey || 0).toFixed(3) +
+      " weather=" + (byIcon.weather || "-"));
+    if (byIcon.weather) fields.weather = byIcon.weather;
+  } catch (e) {
+    console.error("weather icon failed:", e && e.message);
   }
   const size = imageSize(buf);
   const cropTexts = [];
@@ -1373,6 +1567,9 @@ async function ocrImageFields(buf) {
         console.error("ocr crop failed: nameBar", e && e.message);
       }
     }
+  }
+  if (!fields.weather && weatherIconStats) {
+    fields.weather = weatherFromIconStats(weatherIconStats, fields);
   }
   return { fields, text, cropTexts };
 }
@@ -3665,6 +3862,11 @@ export const _test = {
   countGenderColorPixels,
   genderFromColorCounts,
   genderByColor,
+  weatherIconRect,
+  analyzeWeatherIconPixels,
+  speciesWeatherCandidates,
+  weatherFromIconStats,
+  weatherByIcon,
   photoBaseStats,
   BASE_STATS_BY_DEX,
   CP_MULTIPLIER,
