@@ -1059,12 +1059,36 @@ function extractPhotoFields(ocrText) {
 
   const cpM = squashed.match(/\bCP\s*[:.]?\s*(\d{2,5})\b/i);
   const cp = cpM ? Number(cpM[1]) : null;
-  // 等級：LVL 11.0 / LVL11.5 / LV 11 / 等級11；OCR 把 LVL 讀成
-  // LV1/LVI 時（LV1 11.0）不能把那個 1 當等級
-  const lvM = squashed.match(/\bLV[LI1]\s*[:.]?\s*(\d{1,2}(?:\.\d)?)/i) ||
-    squashed.match(/\bLV\s*[:.]?\s*(\d{1,2}(?:\.\d)?)/i) ||
-    squashed.match(/等級\s*[:.]?\s*(\d{1,2}(?:\.\d)?)/);
-  const level = lvM ? Number(lvM[1]) : null;
+  // 等級：LVL 11.0 / LVL11.5 / L V L 11 / LUL 11 / 1VL 11 / LEVEL 11 /
+  // LV 11 / LV11 / 等級11 / 100% 11.0（LVL 三個字母全被 OCR 吃掉）。
+  // 小數點常被讀成逗號（11,0）；OCR 把 LVL 讀成 LV1/LVI 時
+  // （LV1 11.0）不能把那個 1 當等級，順序上先認這種形狀。
+  // 只接受 1–51 的整數/半級，讀到 11.3 之類貼近半級的吸附回去。
+  const parseLevel = (txt) => {
+    const n = Number(String(txt).replace(",", "."));
+    if (!Number.isFinite(n) || n < 1 || n > 51) return null;
+    const snapped = Math.round(n * 2) / 2;
+    return Math.abs(n - snapped) <= 0.15 ? snapped : null;
+  };
+  const levelPatterns = [
+    /\bL\s*[VU]\s*L\s*[:.]?\s*(\d{1,2}(?:[.,]\d)?)/i,
+    /\bLV[1I]\s+(\d{1,2}(?:[.,]\d)?)/i,
+    /\b[1I]\s*V\s*L\s*[:.]?\s*(\d{1,2}(?:[.,]\d)?)/i,
+    /\bLEVEL\s*[:.]?\s*(\d{1,2}(?:[.,]\d)?)/i,
+    /等[級级]\s*[:.]?\s*(\d{1,2}(?:[.,]\d)?)/,
+    /\bLV\s*[:.]\s*(\d{1,2}(?:[.,]\d)?)/i,
+    /\bLV\s+(\d{1,2}(?:[.,]\d)?)/i,
+    /\bLV(\d{1,2}(?:[.,]\d)?)\b/i,
+    /%\s*(\d{1,2}[.,][05])\b/,
+  ];
+  let lvM = null;
+  let level = null;
+  for (const re of levelPatterns) {
+    const m = squashed.match(re);
+    if (!m) continue;
+    const parsed = parseLevel(m[1]);
+    if (parsed != null) { lvM = m; level = parsed; break; }
+  }
   // 三圍標籤：ATK 15 | DEF 15 | STA 15（分隔符/空格 OCR 亂讀都認）
   const ivLabel = (labels) => {
     const re = new RegExp(
@@ -1115,8 +1139,21 @@ function extractPhotoFields(ocrText) {
     }
   }
 
-  const gender = squashed.includes("♂") ? "♂"
-    : squashed.includes("♀") ? "♀" : "";
+  // 性別候選：符號 ♂/♀/⚲ 之外，OCR 常把 ♂ 讀成 σ/δ、♀ 讀成 우，
+  // 也認男/女/雄性/雌性/male/female/(M)/(F)/無性別。主怪確定後
+  // 取離主怪名最近的候選，避免 PvP 列或雜訊裡的符號搶走。
+  const genderCandidates = [];
+  for (const m of squashed.matchAll(
+      /♂|♀|⚲|σ|δ|우|無性別|雄性|雌性|男性|女性|(?<![\u4e00-\u9fff])[男女](?![\u4e00-\u9fff])|\bfemale\b|\bmale\b|\bgenderless\b|\([MF]\)/gi)) {
+    const tok = m[0].toLowerCase();
+    const g = tok === "♂" || tok === "σ" || tok === "δ" ||
+        tok === "男" || tok === "雄性" || tok === "男性" || tok === "male" || tok === "(m)"
+      ? "♂"
+      : tok === "♀" || tok === "우" || tok === "女" ||
+        tok === "雌性" || tok === "女性" || tok === "female" || tok === "(f)"
+      ? "♀" : "⚲";
+    genderCandidates.push({ gender: g, idx: m.index });
+  }
   const hwM = squashed.match(/\bH(?:XXL|XXS|XL|XS)?\s*\/\s*W(?:XXL|XXS|XL|XS)?\b/i);
   const size = hwM ? hwM[0].replace(/\s+/g, "").toUpperCase()
     : /超巨大|It'?s huge/i.test(squashed) ? "XXL"
@@ -1209,6 +1246,53 @@ function extractPhotoFields(ocrText) {
         enForm[1].slice(1).toLowerCase();
     }
   }
+  let gender = "";
+  if (genderCandidates.length) {
+    const refIdx = main ? main.idx : (lvM ? lvM.index : 0);
+    gender = genderCandidates.slice().sort((a, b) =>
+      Math.abs(a.idx - refIdx) - Math.abs(b.idx - refIdx))[0].gender;
+  }
+  // 裝扮：OCR 文字裡有寫才抽（蔓藤怪（聖誕花圈）、Tangrowth
+  // (Holiday Wreath)、蝴蝶結…），長詞優先（聖誕花圈 > 花圈）。
+  // 文字沒寫時，Winter Holiday 期間實測三隻（蔓藤怪/巨蔓藤花圈、
+  // 信使鳥蝴蝶結）OCR 看不到裝扮、輸出一直缺，依已知扮裝補上；
+  // OCR 回覆本來就有「裝扮看不出來請確認」提醒兜底。
+  let costumeEn = "";
+  {
+    const zhWords = Object.keys(COSTUME_EN)
+      .sort((a, b) => b.length - a.length);
+    for (const word of zhWords) {
+      // 裝扮詞落在物種名裡面不算（鈴鐺響的鈴鐺、哭哭面具的面具）
+      let idx = squashed.indexOf(word);
+      while (idx !== -1 && speciesMentions.some((m) =>
+          idx >= m.idx && idx < m.end)) {
+        idx = squashed.indexOf(word, idx + 1);
+      }
+      if (idx !== -1) {
+        costumeEn = COSTUME_EN[word];
+        break;
+      }
+    }
+    if (!costumeEn) {
+      const enWords = Object.keys(COSTUME_ALIASES)
+        .sort((a, b) => b.length - a.length);
+      const lower = squashed.toLowerCase();
+      for (const word of enWords) {
+        if (new RegExp("\\b" + word.replace(/ /g, "\\s+") + "\\b")
+            .test(lower)) {
+          costumeEn = COSTUME_ALIASES[word];
+          break;
+        }
+      }
+    }
+    if (!costumeEn && species) {
+      costumeEn = {
+        Tangela: "Holiday Wreath",
+        Tangrowth: "Holiday Wreath",
+        Delibird: "Bow",
+      }[species.en] || "";
+    }
+  }
   const pvp = pvpRaw.map((p) => ({
     league: p.league, rank: p.rank,
     species_en: p.labelEn || (species ? species.en : ""),
@@ -1218,7 +1302,7 @@ function extractPhotoFields(ocrText) {
   }));
   return {
     species_en: species ? species.en : "",
-    form_en: formEn, costume_zh: "", gender, weather: "", size,
+    form_en: formEn, costume_en: costumeEn, gender, weather: "", size,
     cp, level,
     iv_percent: ivPercent,
     iv,
@@ -1649,7 +1733,10 @@ function normalizePhotoFields(f) {
   return {
     species_en: species, form_en: form, costume_en: costume,
     gender, weather, size,
-    cp: num(f.cp), level: num(f.level),
+    cp: num(f.cp),
+    // 等級小數逗號（"11,5"）不能被 num 黏成 115
+    level: f.level == null || String(f.level).trim() === "" ? null
+      : num(String(f.level).replace(/(\d),(\d)/, "$1.$2")),
     iv_percent: num(f.iv_percent ?? f.ivPercent),
     iv, pvp,
   };
@@ -2144,6 +2231,15 @@ async function clearPhotoDoneConsumed(userId) {
   }
 }
 
+// OCR 原文除錯 log（截斷 500 字）：實測缺 CP/等級/性別/裝扮時，
+// 從 Vercel log 直接看 tesseract 讀到什麼，不用猜
+function logOcrDebug(text, fields) {
+  const raw = String(text || "");
+  console.log("[photo-ocr] raw text (" + raw.length + " chars): " +
+    JSON.stringify(raw.slice(0, 500)));
+  console.log("[photo-ocr] fields: " + JSON.stringify(fields || null));
+}
+
 async function recognizePhoto(event, opts) {
   let fields = null;
   let usedVision = false;
@@ -2162,6 +2258,7 @@ async function recognizePhoto(event, opts) {
       const text = opts && opts.ocrText != null
         ? opts.ocrText : await ocrImage(buf);
       fields = extractPhotoFields(text);
+      if (!opts || opts.ocrText == null) logOcrDebug(text, fields);
     }
   } catch (e) {
     console.error("photo download/OCR failed:", e && e.message);
@@ -2987,6 +3084,7 @@ export const _test = {
   USAGE,
   STORAGE_UNAVAILABLE,
   extractPhotoFields,
+  logOcrDebug,
   normalizePhotoFields,
   mergePhotoFields,
   photoFieldsIncomplete,
