@@ -660,7 +660,7 @@ async function downloadLineImage(message) {
     : LINE_CONTENT_URL + encodeURIComponent(message.id) + "/content";
   const res = await fetchWithTimeout(url, {
     headers: { Authorization: "Bearer " + token },
-  }, 15000);
+  }, 10000);
   if (!res.ok) throw new Error("LINE content " + res.status);
   const buf = Buffer.from(await res.arrayBuffer());
   const mime = (res.headers.get("content-type") || "image/jpeg")
@@ -674,7 +674,7 @@ const VISION_PROMPT =
   "只回 JSON，不要其他文字：" +
   '{"species_en":"主怪英文名（不含地區前綴）",' +
   '"form_en":"地區形態英文 Paldean/Alolan/Galarian/Hisuian，無則空字串",' +
-  '"costume_en":"裝扮英文如 Santa Hat，無則空字串","gender":"♂或♀或⚲",' +
+  '"costume_en":"裝扮英文；紅白聖誕帽一律寫 Santa Hat（不要寫 Holiday Hat），無則空字串","gender":"♂或♀或⚲",' +
   '"weather":"sunny/rainy/partly/cloudy/windy/snow/fog 或空字串（只看天氣加成圖示）",' +
   '"cp":數字,"level":數字,"iv_percent":數字,"iv":[攻,防,體],' +
   '"pvp":[{"species_en":"該列標籤的寶可夢英文名（主怪或進化型，照畫面逐列填）",' +
@@ -695,73 +695,79 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function visionExtract(buf, mime) {
   const b64 = buf.toString("base64");
   if (process.env.GEMINI_API_KEY) {
-    // gemini-2.0-flash 已下架回 404；現行 Flash 為 gemini-3.8-flash。
-    // 404（模型下架）退下一個模型；503/429（暫時忙碌）同模型重試一次
-    // 再退下一個模型；其他 5xx 直接退下一個模型，不直接掉 OCR。
+    // 速度優先：Flash-Lite 最快先試，再 Flash-Latest，最後才大模型。
+    // 舊順序（3.8-flash 先、503 同模型重試、單次 15 秒）503/abort 時
+    // 三個模型串起來等約 40 秒；現在 503/429/404/abort 一律立刻換
+    // 下一個模型不重試，單次上限 8 秒、總預算 20 秒，逾時就交 OCR。
     const models = [...new Set([
-      process.env.GEMINI_MODEL || "gemini-3.8-flash",
-      "gemini-flash-latest",
       "gemini-3.5-flash-lite",
+      "gemini-flash-latest",
+      process.env.GEMINI_MODEL || "gemini-3.8-flash",
+      "gemini-3.8-flash",
     ])];
+    const deadline = Date.now() + envMs("GEMINI_TOTAL_TIMEOUT_MS", 20000);
     let lastStatus = null;
     let lastError = null;
     for (const model of models) {
-      for (let attempt = 0; attempt < 2; attempt++) {
-        let res;
-        try {
-          res = await fetchWithTimeout(
-            "https://generativelanguage.googleapis.com/v1beta/models/" +
-              encodeURIComponent(model) + ":generateContent",
-            {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                "x-goog-api-key": process.env.GEMINI_API_KEY,
+      const remain = deadline - Date.now();
+      if (remain < 1500) break;
+      const attemptMs = Math.min(envMs("GEMINI_TIMEOUT_MS", 8000), remain);
+      const t0 = Date.now();
+      let res;
+      try {
+        res = await fetchWithTimeout(
+          "https://generativelanguage.googleapis.com/v1beta/models/" +
+            encodeURIComponent(model) + ":generateContent",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": process.env.GEMINI_API_KEY,
+            },
+            body: JSON.stringify({
+              contents: [{ parts: [
+                { text: VISION_PROMPT },
+                { inline_data: { mime_type: mime, data: b64 } },
+              ] }],
+              // 只要短 JSON：低溫、限長、強制 JSON，少生成廢話＝快
+              generationConfig: {
+                temperature: 0,
+                maxOutputTokens: 1024,
+                responseMimeType: "application/json",
               },
-              body: JSON.stringify({
-                contents: [{ parts: [
-                  { text: VISION_PROMPT },
-                  { inline_data: { mime_type: mime, data: b64 } },
-                ] }],
-              }),
-            }, envMs("GEMINI_TIMEOUT_MS", 15000));
-        } catch (e) {
-          //逾時/網路錯誤：換下一個模型試，不直接掉 OCR
-          lastError = e;
-          console.error("Gemini " + model + " request failed, " +
-            "trying next model:", e && e.message);
-          break;
-        }
-        if (!res.ok) {
-          lastStatus = res.status;
-          const transient = res.status === 429 || res.status >= 500;
-          console.error("Gemini " + model + " " + res.status +
-            (res.status === 404 || transient
-              ? ", trying " + (attempt === 0 &&
-                  (res.status === 503 || res.status === 429)
-                  ? "same model again" : "next model")
-              : ""));
-          if (res.status === 404) break;
-          if (transient) {
-            if (attempt === 0 &&
-                (res.status === 503 || res.status === 429)) {
-              await sleep(envMs("GEMINI_RETRY_DELAY_MS", 1000));
-              continue;
-            }
-            break;
-          }
-          throw new Error("Gemini " + res.status);
-        }
-        const data = await res.json();
-        const text = data && data.candidates && data.candidates[0] &&
-          data.candidates[0].content && data.candidates[0].content.parts &&
-          data.candidates[0].content.parts.map((p) => p.text || "").join("");
-        const fields = parseVisionJson(text);
-        if (fields && fields.species_en) return fields;
-        console.error("Gemini " + model +
-          " returned no species, trying next model");
-        break;
+            }),
+          }, attemptMs);
+      } catch (e) {
+        // 逾時/網路錯誤：立刻換下一個模型，不重試同一台慢的
+        lastError = e;
+        console.error("[photo] Gemini " + model + " failed in " +
+          (Date.now() - t0) + "ms, trying next model:", e && e.message);
+        continue;
       }
+      if (!res.ok) {
+        lastStatus = res.status;
+        console.error("[photo] Gemini " + model + " " + res.status +
+          " in " + (Date.now() - t0) + "ms, trying next model");
+        // 404 下架、429/503 忙碌、其他 5xx：都換模型；
+        // 400/401/403 多半是 key/請求問題，換模型也沒用，直接交 OCR
+        if (res.status === 404 || res.status === 429 || res.status >= 500) {
+          continue;
+        }
+        throw new Error("Gemini " + res.status);
+      }
+      const data = await res.json();
+      const text = data && data.candidates && data.candidates[0] &&
+        data.candidates[0].content && data.candidates[0].content.parts &&
+        data.candidates[0].content.parts.map((part) => part.text || "").join("");
+      const fields = parseVisionJson(text);
+      if (fields && fields.species_en) {
+        console.log("[photo] Gemini " + model + " ok in " +
+          (Date.now() - t0) + "ms");
+        return fields;
+      }
+      console.error("[photo] Gemini " + model +
+        " returned no species in " + (Date.now() - t0) +
+        "ms, trying next model");
     }
     throw new Error(lastStatus ? "Gemini " + lastStatus
       : "Gemini request failed: " + (lastError && lastError.message));
@@ -784,7 +790,7 @@ async function visionExtract(buf, mime) {
               image_url: { url: "data:" + mime + ";base64," + b64 } },
           ] }],
         }),
-      }, 30000);
+      }, 15000);
     if (!res.ok) throw new Error("OpenAI " + res.status);
     const data = await res.json();
     const text = data && data.choices && data.choices[0] &&
@@ -808,7 +814,11 @@ async function ocrImage(buf) {
     ocrWorkerPromise.catch(() => { ocrWorkerPromise = null; });
   }
   const worker = await ocrWorkerPromise;
-  const { data } = await worker.recognize(buf);
+  // OCR 冷啟動/辨識太慢就放棄（worker 背景繼續，下次 warm 就快），
+  // 不要讓使用者等一分鐘才收到失敗訊息
+  const result = await raceTimeout(worker.recognize(buf),
+    envMs("PHOTO_OCR_TIMEOUT_MS", 12000));
+  const data = result && result.data;
   return data && data.text ? data.text : "";
 }
 
@@ -877,10 +887,43 @@ function extractPhotoFields(ocrText) {
 }
 
 const COSTUME_EN = {
-  "聖誕帽": "Santa Hat", "聖誕裝": "Holiday", "派對帽": "Party Hat",
+  "聖誕帽": "Santa Hat", "假日帽": "Santa Hat", "耶誕帽": "Santa Hat",
+  "聖誕裝": "Holiday", "派對帽": "Party Hat",
   "花飾": "Flower Crown", "太陽眼鏡": "Sunglasses", "帽子": "Hat",
 };
+// 視覺模型常把聖誕帽寫成 Holiday Hat：解析器會翻成「假日帽」，
+// 這裡先收斂成 Santa Hat，輸出才是「聖誕帽」
+const COSTUME_ALIASES = {
+  "holiday hat": "Santa Hat",
+  "christmas hat": "Santa Hat",
+  "santa hat": "Santa Hat",
+  "santas hat": "Santa Hat",
+  "festive hat": "Santa Hat",
+  "party hat": "Party Hat",
+};
+function normalizeCostumeName(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return "";
+  if (COSTUME_EN[raw]) return COSTUME_EN[raw];
+  const key = raw.toLowerCase().replace(/['’]/g, "")
+    .replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
+  if (COSTUME_ALIASES[key]) return COSTUME_ALIASES[key];
+  if (key.includes("holiday hat") || key.includes("christmas hat") ||
+      key.includes("santa hat")) return "Santa Hat";
+  return raw;
+}
 const FORM_PREFIXES = ["Paldean", "Alolan", "Galarian", "Hisuian"];
+const FORM_ALIASES = {
+  paldean: "Paldean", paldea: "Paldean",
+  alolan: "Alolan", alola: "Alolan",
+  galarian: "Galarian", galar: "Galarian",
+  hisuian: "Hisuian", hisui: "Hisuian",
+};
+function normalizeFormName(value) {
+  const key = String(value || "").trim().toLowerCase()
+    .replace(/\s+form$/, "").trim();
+  return FORM_ALIASES[key] || "";
+}
 
 // 視覺模型回傳欄位正規化：型別/寫法不一（male、Sunny、"28"、
 // species 帶地區前綴、裝扮中文）都收斂成合成報怪需要的形狀
@@ -892,18 +935,41 @@ function normalizePhotoFields(f) {
     return Number.isFinite(n) ? n : null;
   };
   let species = String(f.species_en || f.species || "").trim();
-  let form = String(f.form_en || f.form || "").trim();
+  let form = normalizeFormName(f.form_en || f.form);
+  let costume = normalizeCostumeName(f.costume_en || f.costume);
+  const costumeZh = String(f.costume_zh || "").trim();
+  if (!costume && costumeZh) costume = normalizeCostumeName(costumeZh);
+  // form 欄位被模型塞裝扮（如 form_en: "Holiday Hat"）→ 挪到裝扮
+  if (!form && !costume) {
+    const asCostume = normalizeCostumeName(f.form_en || f.form);
+    if (asCostume && asCostume !== String(f.form_en || f.form || "").trim()) {
+      costume = asCostume;
+    }
+  }
+  // species 帶括號裝扮/形態（如 Wooper (Holiday Hat)）→ 拆出來
+  const paren = species.match(/^(.*?)\s*\(([^)]+)\)\s*$/);
+  if (paren) {
+    const innerForm = normalizeFormName(paren[2]);
+    const innerCostume = normalizeCostumeName(paren[2]);
+    if (innerForm && !form) { form = innerForm; species = paren[1].trim(); }
+    else if (innerCostume && innerCostume !== paren[2].trim() && !costume) {
+      costume = innerCostume;
+      species = paren[1].trim();
+    }
+  }
   for (const prefix of FORM_PREFIXES) {
     if (species.toLowerCase().startsWith(prefix.toLowerCase() + " ")) {
       if (!form) form = prefix;
       species = species.slice(prefix.length).trim();
     }
-    if (form.toLowerCase().startsWith(prefix.toLowerCase())) form = prefix;
   }
-  if (!FORM_PREFIXES.includes(form)) form = "";
-  let costume = String(f.costume_en || f.costume || "").trim();
-  const costumeZh = String(f.costume_zh || "").trim();
-  if (!costume && costumeZh) costume = COSTUME_EN[costumeZh] || costumeZh;
+  // species 以地區名開頭（Paldea Wooper）也要認，形態漏了屬性圖示會錯
+  // （帕底亞烏波毒/地面 ☠️🌍，被當一般烏波變水/地面 💧🌍）
+  const regionHead = species.match(/^(Paldea|Alola|Galar|Hisui)\s+(.+)$/i);
+  if (regionHead) {
+    if (!form) form = normalizeFormName(regionHead[1]);
+    species = regionHead[2].trim();
+  }
   const g = String(f.gender || "").trim().toLowerCase();
   const gender = g.includes("♂") || g === "male" || g === "m" ? "♂"
     : g.includes("♀") || g === "female" || g === "f" ? "♀"
@@ -1238,7 +1304,7 @@ async function getPhotoDone(userId) {
 // 相片辨識完、輸出前等一下座標：座標 webhook 可能還在路上，
 // 等到就合併只出一筆；等不到才出無座標版並記 pending 等後補
 async function waitForWaitingCoord(userId) {
-  const deadline = Date.now() + envMs("PHOTO_COORD_GRACE_MS", 3000);
+  const deadline = Date.now() + envMs("PHOTO_COORD_GRACE_MS", 1500);
   for (;;) {
     const coord = await takeWaitingCoord(userId);
     if (coord) return coord;
@@ -1248,11 +1314,29 @@ async function waitForWaitingCoord(userId) {
   }
 }
 
+// 新相片開始：清掉上一筆的 done/consumed 標記。使用者重貼同一張
+// 相片＋同一組座標實測時，舊 consumed 會把座標 webhook 擋掉、
+// 相片只能出無座標版（座標合併失敗主因）
+async function clearPhotoDoneConsumed(userId) {
+  if (!userId) return;
+  photoDoneMemory.delete(userId);
+  photoCoordConsumed.delete(userId);
+  if (redisConfig()) {
+    try {
+      await redisCmd(["DEL", photoDoneKey(userId), photoConsumedKey(userId)]);
+    } catch (e) {}
+  }
+}
+
 async function handleImageEvent(event, opts) {
   const userId = event.source && event.source.userId;
+  // 署名先平行抓，不要等辨識完才多打一趟 Redis
+  const signaturePromise = userId
+    ? getSavedSignature(userId).catch(() => null) : Promise.resolve(null);
   // 辨識前先 claim：座標 webhook 在辨識期間到達時會登記等待合併，
   // 不會自己先轉一筆、相片再轉一筆重複兩次
   const claimToken = userId ? await acquirePhotoClaim(userId) : null;
+  if (claimToken) await clearPhotoDoneConsumed(userId);
   try {
     let fields = null;
     let usedVision = false;
@@ -1283,11 +1367,11 @@ async function handleImageEvent(event, opts) {
       if (waiting) await setPhotoDone(userId, waiting, "failed");
       return;
     }
-    const signature = userId ? await getSavedSignature(userId) : null;
+    const signature = await signaturePromise;
     // 座標來源：同批事件 opts.coord，或座標 webhook 先登記等待的座標
     // （相片慢、座標先到／座標先貼、相片後到都合併，只轉一次完整版）
     let coord = opts && opts.coord ? String(opts.coord).trim() : "";
-    if (coord && userId) await clearWaitingCoord(userId);
+    if (coord && userId) await clearWaitingCoord(userId, coord);
     if (!coord && userId) coord = (await waitForWaitingCoord(userId)) || "";
     const { texts, mismatched, borderRescueNote } = await parseSpawnText(
       coord ? report + "\n" + coord : report,
@@ -1328,10 +1412,12 @@ async function handleImageEvent(event, opts) {
 async function handleCoordOnlyEvent(event, opts, coord) {
   const userId = event.source && event.source.userId;
   if (!userId) return false;
-  if (await isPhotoCoordConsumed(userId, coord)) return true;
+  // 不可因舊 consumed/done 直接 return：重貼同一組座標配新相片時，
+  // 座標要先登記等待，新相片 claim 後合併；真的只是重送舊座標、
+  // 等不到新相片/pending，才在 orphan 窗口後靜默收工不重複輸出
   await setWaitingCoord(userId, coord);
   const started = Date.now();
-  const orphanWaitMs = envMs("PHOTO_COORD_ORPHAN_WAIT_MS", 8000);
+  const orphanWaitMs = envMs("PHOTO_COORD_ORPHAN_WAIT_MS", 15000);
   const totalWaitMs = envMs("PHOTO_COORD_WAIT_MS", 55000);
   const pollMs = envMs("PHOTO_COORD_POLL_MS", 250);
   let sawClaim = false;
@@ -1343,15 +1429,6 @@ async function handleCoordOnlyEvent(event, opts, coord) {
       sawClaim = true;
       claimGoneSince = null;
     } else {
-      if (await isPhotoCoordConsumed(userId, coord)) {
-        await clearWaitingCoord(userId, coord);
-        return true;
-      }
-      const done = await getPhotoDone(userId);
-      if (done && done.coord === normalizeCoord(coord)) {
-        await clearWaitingCoord(userId, coord);
-        return true;
-      }
       const pendingReport = await getPhotoPending(userId);
       if (pendingReport) {
         const taken = await takePhotoPending(userId);
@@ -1372,15 +1449,27 @@ async function handleCoordOnlyEvent(event, opts, coord) {
         }
         // pending 被別的座標 webhook 取走：等它寫 done/consumed
       }
+      const alreadyDone =
+        (await isPhotoCoordConsumed(userId, coord)) ||
+        await (async () => {
+          const done = await getPhotoDone(userId);
+          return Boolean(done && done.coord === normalizeCoord(coord));
+        })();
       if (sawClaim) {
         // 相片已結束：合併成功會有 done/consumed；給一點時間寫入，
         // 逾時就收工不另外輸出（相片那筆就是唯一輸出）
         if (claimGoneSince == null) claimGoneSince = Date.now();
         if (Date.now() - claimGoneSince >=
             envMs("PHOTO_COORD_SETTLE_MS", 1500)) {
+          await clearWaitingCoord(userId, coord);
           return true;
         }
       } else if (Date.now() - started >= orphanWaitMs) {
+        if (alreadyDone) {
+          // 只是重送已補過的座標、沒有新相片：靜默不重複輸出
+          await clearWaitingCoord(userId, coord);
+          return true;
+        }
         return false; // 等不到相片：交回一般流程，座標登記保留
       }
     }
@@ -1807,6 +1896,9 @@ export const _test = {
   photoCoordMemory,
   photoDoneMemory,
   downloadLineImage,
+  normalizeCostumeName,
+  normalizeFormName,
+  clearPhotoDoneConsumed,
   photoMemory,
   PHOTO_OCR_NOTE,
   PHOTO_FAIL,
