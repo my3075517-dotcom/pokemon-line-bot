@@ -730,31 +730,43 @@ const envMs = (name, fallback) => {
 };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// 免費層專用（使用者不付費）：不放付費模型，
+// 免得每張相片先吃一次 403 浪費時間。
+const GEMINI_LOW_THINKING = new Set([
+  "gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash",
+]);
+
 async function visionExtract(buf, mime) {
   const b64 = buf.toString("base64");
   if (process.env.GEMINI_API_KEY) {
-    // 辨識強度優先（使用者指定最強先，不要 Lite 先）：
-    // Pro → 3.8 Flash → Flash-Latest → Flash-Lite 最後備援。
-    // Pro 若未開放/404、503/429/abort 立刻換下一個，不重試同一台；
-    // GEMINI_MODEL 只當額外備援排在強模型之後，不可蓋掉最強優先。
-    const models = [...new Set([
-      "gemini-3.8-pro",
-      "gemini-3.8-flash",
-      "gemini-flash-latest",
-      process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
-      "gemini-3.5-flash-lite",
-    ])];
-    const deadline = Date.now() + envMs("GEMINI_TOTAL_TIMEOUT_MS", 30000);
+    // 免費模型 7 台全部同時開跑（使用者指定，不對沖、不排隊）：
+    // Helium/Hydrogen/3.8/3.6/3 Flash Preview/Flash-Latest/Lite
+    // 同一時間全部發出，先回有效 species JSON 者勝，其餘 abort。
+    // GEMINI_MODEL 若與這 7 台不同，只當全失敗後的額外備援。
+    const strongModels = [
+      "gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash",
+      "gemini-3.6-flash", "gemini-3-flash-preview",
+      "gemini-flash-latest", "gemini-3.5-flash-lite",
+    ];
+    const fallbackModels = [...new Set([
+      process.env.GEMINI_MODEL,
+    ].filter(Boolean))].filter((m) => !strongModels.includes(m));
+    const deadline = Date.now() + envMs("GEMINI_TOTAL_TIMEOUT_MS", 15000);
     let lastStatus = null;
     let lastError = null;
-    for (const model of models) {
+    let winner = false;
+    const controllers = new Set();
+
+    const attempt = async (model) => {
       const remain = deadline - Date.now();
-      if (remain < 1500) break;
-      const attemptMs = Math.min(envMs("GEMINI_TIMEOUT_MS", 12000), remain);
+      if (remain < 500) throw new Error("Gemini deadline");
+      const attemptMs = Math.min(envMs("GEMINI_TIMEOUT_MS", 8000), remain);
+      const ctrl = new AbortController();
+      controllers.add(ctrl);
+      const timer = setTimeout(() => ctrl.abort(), attemptMs);
       const t0 = Date.now();
-      let res;
       try {
-        res = await fetchWithTimeout(
+        const res = await fetch(
           "https://generativelanguage.googleapis.com/v1beta/models/" +
             encodeURIComponent(model) + ":generateContent",
           {
@@ -763,50 +775,86 @@ async function visionExtract(buf, mime) {
               "Content-Type": "application/json",
               "x-goog-api-key": process.env.GEMINI_API_KEY,
             },
+            signal: ctrl.signal,
             body: JSON.stringify({
               contents: [{ parts: [
                 { text: VISION_PROMPT },
                 { inline_data: { mime_type: mime, data: b64 } },
               ] }],
-              // 只要短 JSON：低溫、限長、強制 JSON，少生成廢話＝快
+              // 只要短 JSON：低溫、限長、強制 JSON，少生成廢話＝快。
+              // Helium/Hydrogen/3.8 預設思考較深（Helium 預設 high），
+              // 截圖抽欄位用 low 就夠準又快很多（minimal 只有 Helium
+              // 支援、且裝扮判斷怕太淺，不用）。
+              // maxOutputTokens 維持 1024 不降 512：thinking tokens
+              // 與可見 JSON 共用此上限，512 可能思考吃光、JSON 被截斷。
               generationConfig: {
                 temperature: 0,
                 maxOutputTokens: 1024,
                 responseMimeType: "application/json",
+                ...(GEMINI_LOW_THINKING.has(model)
+                  ? { thinkingConfig: { thinkingLevel: "low" } }
+                  : {}),
               },
             }),
-          }, attemptMs);
-      } catch (e) {
-        // 逾時/網路錯誤：立刻換下一個模型，不重試同一台慢的
-        lastError = e;
-        console.error("[photo] Gemini " + model + " failed in " +
-          (Date.now() - t0) + "ms, trying next model:", e && e.message);
-        continue;
-      }
-      if (!res.ok) {
-        lastStatus = res.status;
-        console.error("[photo] Gemini " + model + " " + res.status +
-          " in " + (Date.now() - t0) + "ms, trying next model");
-        // 404 下架、429/503 忙碌、其他 5xx：都換模型；
-        // 400/401/403 多半是 key/請求問題，換模型也沒用，直接交 OCR
-        if (res.status === 404 || res.status === 429 || res.status >= 500) {
-          continue;
+          });
+        if (!res.ok) {
+          lastStatus = res.status;
+          throw new Error("Gemini " + model + " " + res.status);
         }
-        throw new Error("Gemini " + res.status);
-      }
-      const data = await res.json();
-      const text = data && data.candidates && data.candidates[0] &&
-        data.candidates[0].content && data.candidates[0].content.parts &&
-        data.candidates[0].content.parts.map((part) => part.text || "").join("");
-      const fields = parseVisionJson(text);
-      if (fields && fields.species_en) {
+        const data = await res.json();
+        const text = data && data.candidates && data.candidates[0] &&
+          data.candidates[0].content && data.candidates[0].content.parts &&
+          data.candidates[0].content.parts
+            .map((part) => part.text || "").join("");
+        const fields = parseVisionJson(text);
+        if (!fields || !fields.species_en) {
+          throw new Error("Gemini " + model + " returned no species");
+        }
         console.log("[photo] Gemini " + model + " ok in " +
           (Date.now() - t0) + "ms");
         return fields;
+      } catch (e) {
+        if (!winner) {
+          lastError = e;
+          console.error("[photo] Gemini " + model + " failed in " +
+            (Date.now() - t0) + "ms:", e && e.message);
+        }
+        throw e;
+      } finally {
+        clearTimeout(timer);
+        controllers.delete(ctrl);
       }
-      console.error("[photo] Gemini " + model +
-        " returned no species in " + (Date.now() - t0) +
-        "ms, trying next model");
+    };
+
+    const raceStrong = () => new Promise((resolve, reject) => {
+      let failures = 0;
+      for (const model of strongModels) {
+        attempt(model).then((fields) => {
+          if (winner) return;
+          winner = true;
+          for (const c of controllers) c.abort();
+          resolve(fields);
+        }, () => {
+          failures++;
+          if (!winner && failures >= strongModels.length) {
+            reject(lastError || new Error("Gemini models failed"));
+          }
+        });
+      }
+    });
+
+    try {
+      return await raceStrong();
+    } catch (e) {
+      winner = false; // 7 台全失敗，換 GEMINI_MODEL 備援（log 恢復）
+    }
+    for (const model of fallbackModels) {
+      if (deadline - Date.now() < 500) break;
+      try {
+        const fields = await attempt(model);
+        winner = true;
+        return fields;
+      } catch (e) { /* 下一台備援 */ }
     }
     throw new Error(lastStatus ? "Gemini " + lastStatus
       : "Gemini request failed: " + (lastError && lastError.message));
