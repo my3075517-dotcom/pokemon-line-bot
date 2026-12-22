@@ -3308,6 +3308,18 @@ async function postEvent(text, replyToken, userId) {
       assert.ok(_test.COSTUME_CATALOG.includes(word),
         "costume catalog includes " + word);
     }
+    // 全部已知扮裝目錄（依物種）要進 vision prompt
+    for (const word of ["Paldean Wooper:Santa Hat",
+                        "Tangela/Tangrowth:Holiday Wreath",
+                        "Delibird:Bow",
+                        "must match one known form for that species",
+                        "Pikachu Visor", "Cempasúchil Crown",
+                        "Backwards Cap", "Wilderness Cape"]) {
+      assert.ok(_test.VISION_PROMPT.includes(word),
+        "known costumes in prompt: " + word);
+    }
+    assert.ok(_test.KNOWN_COSTUMES.length < 6000,
+      "catalog compact: " + _test.KNOWN_COSTUMES.length);
     const costumeCases = [
       ["Eevee", "Flower Crown", "伊布（花冠）"],
       ["Tangela", "Flower Wreath", "蔓藤怪（花圈）"],
