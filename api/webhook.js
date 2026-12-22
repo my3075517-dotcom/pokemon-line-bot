@@ -1278,6 +1278,53 @@ async function ocrCrop(buf, rect) {
                  width: rect.width, height: rect.height },
   });
 }
+// 性別符號顏色判定（2026-12-22 使用者提供男女參考圖）：
+// 名稱列物種名左邊 ♂ 是亮藍色、♀ 是粉紅色，OCR 讀符號常誤讀
+// （¥¢€/우），改用 sharp 採樣該區像素數藍/粉，顏色決定性別，
+// 判不出才 fallback OCR 文字。區域 x18–24% y31–35%（參考圖實測：
+// 男圖藍 187/粉 0、女圖藍 0/粉 338，嚴格門檻避開深藍名稱列背景）
+const GENDER_COLOR_REGION = { x0: 0.18, x1: 0.24, y0: 0.31, y1: 0.35 };
+function genderColorRect(width, height) {
+  if (!width || !height) return null;
+  const left = Math.floor(GENDER_COLOR_REGION.x0 * width);
+  const top = Math.floor(GENDER_COLOR_REGION.y0 * height);
+  return {
+    left, top,
+    width: Math.max(1, Math.ceil(
+      (GENDER_COLOR_REGION.x1 - GENDER_COLOR_REGION.x0) * width)),
+    height: Math.max(1, Math.ceil(
+      (GENDER_COLOR_REGION.y1 - GENDER_COLOR_REGION.y0) * height)),
+  };
+}
+// 像素分類：藍=亮青藍（b/g 都高且明顯高於 r），
+// 粉=紅明顯高於 g/b；深藍背景（b 高但 g 低）不算藍
+function countGenderColorPixels(data, channels) {
+  const ch = channels || 3;
+  let blue = 0, pink = 0;
+  for (let i = 0; i + 2 < data.length; i += ch) {
+    const r = data[i], g = data[i + 1], b = data[i + 2];
+    if (b > 140 && g > 100 && b > r + 50 && g > r + 40) blue++;
+    else if (r > 110 && r > g + 40 && (r > b + 30 || b > g + 40)) pink++;
+  }
+  return { blue, pink };
+}
+function genderFromColorCounts(blue, pink) {
+  const MIN = 25, RATIO = 2.5;
+  if (blue >= MIN && blue >= pink * RATIO) return "♂";
+  if (pink >= MIN && pink >= blue * RATIO) return "♀";
+  return "";
+}
+async function genderByColor(buf) {
+  const sharp = await loadSharp();
+  const size = imageSize(buf);
+  if (!sharp || !size) return { gender: "", blue: 0, pink: 0 };
+  const rect = genderColorRect(size.width, size.height);
+  const { data, info } = await sharp(buf)
+    .extract(rect).removeAlpha().raw()
+    .toBuffer({ resolveWithObject: true });
+  const { blue, pink } = countGenderColorPixels(data, info.channels);
+  return { gender: genderFromColorCounts(blue, pink), blue, pink };
+}
 // 全圖 OCR＋缺欄裁切重讀：size/gender 缺跑 banner+nameLeft，
 // 物種/等級/IV 缺跑 overlay，CP/gender 仍缺跑 nameBar。
 // 兩張截圖是特尺，但 XXL/XXS 必須由橫幅裁切讀出來，不用張數猜；
@@ -1285,6 +1332,16 @@ async function ocrCrop(buf, rect) {
 async function ocrImageFields(buf) {
   const text = await ocrImage(buf);
   let fields = extractPhotoFields(text);
+  // 顏色先判性別（藍男粉女）；判不出維持 OCR 文字結果，
+  // 後面裁切重讀再補
+  try {
+    const byColor = await genderByColor(buf);
+    console.log("[photo-ocr] gender-color blue=" + byColor.blue +
+      " pink=" + byColor.pink + " gender=" + (byColor.gender || "-"));
+    if (byColor.gender) fields.gender = byColor.gender;
+  } catch (e) {
+    console.error("gender color failed:", e && e.message);
+  }
   const size = imageSize(buf);
   const cropTexts = [];
   if (size) {
@@ -3604,6 +3661,10 @@ export const _test = {
   calculatePhotoCp,
   derivePhotoLevel,
   genderFromNameLeftCrop,
+  genderColorRect,
+  countGenderColorPixels,
+  genderFromColorCounts,
+  genderByColor,
   photoBaseStats,
   BASE_STATS_BY_DEX,
   CP_MULTIPLIER,
