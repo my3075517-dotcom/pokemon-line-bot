@@ -21,6 +21,7 @@ let searchDelayMs = 0;
 let searchFail = false;
 let replyShouldFail = false;
 let redisGetPendingShouldFail = false;
+const geminiCalls = [];
 const GEO = {
   // San Marcos, California
   "33.14340,-117.16610": {
@@ -64,6 +65,12 @@ const GEO = {
     display_name: "Ariake, Koto, Tokyo, Japan",
     address: { suburb: "Ariake", city: "Koto", state: "Tokyo",
       country: "Japan", country_code: "jp" },
+  },
+  // Tatsuno, Hyogo（相片+座標：小地名 Koinumaru 不搶城市＋縣）
+  "34.85649,134.49451": {
+    display_name: "Koinumaru, Tatsuno, Hyōgo Prefecture, Japan",
+    address: { suburb: "Koinumaru", city: "Tatsuno",
+      state: "Hyōgo Prefecture", country: "Japan", country_code: "jp" },
   },
   "47.30260,-1.65504": {
     display_name: "Sautron, Nantes, France",
@@ -298,8 +305,12 @@ global.fetch = async (url, opts) => {
     if (cmd === "GET") {
       result = redisStore.has(args[1]) ? redisStore.get(args[1]) : null;
     } else if (cmd === "SET") {
-      redisStore.set(args[1], args[2]);
-      result = "OK";
+      if (args.includes("NX") && redisStore.has(args[1])) {
+        result = null;
+      } else {
+        redisStore.set(args[1], args[2]);
+        result = "OK";
+      }
     } else if (cmd === "LPUSH") {
       const list = redisStore.get(args[1]) || [];
       list.unshift(args[2]);
@@ -327,6 +338,26 @@ global.fetch = async (url, opts) => {
       headers: { get: () => "image/jpeg" },
       arrayBuffer: async () => new Uint8Array([0xff, 0xd8, 0xff]).buffer,
     };
+  }
+  if (u.startsWith("https://generativelanguage.googleapis.com/")) {
+    geminiCalls.push(u);
+    // 第一個模型 404（下架）→ 應退到下一個模型，不掉 OCR
+    if (geminiCalls.length === 1) {
+      return { ok: false, status: 404, text: async () => "not found" };
+    }
+    const vision = {
+      species_en: "Wooper", form_en: "Paldean", costume_en: "Santa Hat",
+      gender: "♂", weather: "sunny", cp: 513, level: 28,
+      iv_percent: 100, iv: [15, 15, 15],
+      pvp: [
+        { species_en: "Wooper", league: "GL", rank: 1 },
+        { species_en: "Wooper", league: "UL", rank: 1 },
+        { species_en: "Clodsire", league: "UL", rank: 1 },
+      ],
+    };
+    return { ok: true, status: 200, json: async () => ({
+      candidates: [{ content: { parts: [{ text: JSON.stringify(vision) }] } }],
+    }) };
   }
   if (u.startsWith("https://nominatim.openstreetmap.org/reverse")) {
     nominatimCalls++;
@@ -3071,6 +3102,10 @@ async function postEvent(text, replyToken, userId) {
     assert.strictEqual(fields.iv_percent, 100, "photo IV%");
     const report = _test.synthesizePhotoReport(fields);
     assert.ok(report.startsWith("Wooper\n"), "photo report: " + report);
+    assert.ok(report.includes("GL#1 as Clodsire"),
+      "photo PvP GL#1 as Clodsire not bare: " + report);
+    assert.ok(!report.includes("UL#1"), "photo PvP no duplicate UL#1: " + report);
+    assert.ok(!report.includes("Level"), "photo OCR no bogus level: " + report);
 
     const img = await _test.downloadLineImage({ id: "12345" });
     assert.strictEqual(img.mime, "image/jpeg", "LINE image download mime");
@@ -3096,11 +3131,82 @@ async function postEvent(text, replyToken, userId) {
     const reply2 = await postEvent("35.63116,139.79664",
                                    "token-photo-coord", "Uphoto");
     const out2 = reply2.messages[0].text;
-    assert.ok(out2.includes("🇯🇵"), "photo+coord flag: " + out2);
+    assert.ok(out2.includes("🇯🇵 Ariake, Tokyo"), "photo+coord place: " + out2);
     assert.ok(out2.includes("𝑼𝑻𝑪+9"), "photo+coord UTC: " + out2);
     assert.ok(out2.endsWith("35.63116,139.79664"),
       "photo+coord coord: " + out2);
     console.log("photo spawn OCR + coord follow-up ✓");
+  }
+
+  // 相片視覺辨識（Gemini 現行模型＋404 fallback）＋座標同批：
+  // 只輸出一次完整版，形態/裝扮/性別/天氣/等級/PvP 進化名/地名全對
+  {
+    // 欄位正規化：male/Sunny/字串等級/中文裝扮也收斂
+    const synth = _test.synthesizePhotoReport({
+      species_en: "Paldean Wooper", costume_zh: "聖誕帽", gender: "male",
+      weather: "Sunny", cp: "513", level: "28", iv_percent: 100,
+      iv: [15, 15, 15],
+      pvp: [{ species_en: "Wooper", league: "GL", rank: 1 },
+            { species_en: "Clodsire", league: "UL", rank: 1 }],
+    });
+    assert.ok(synth.startsWith("Paldean Wooper (Santa Hat)"),
+      "vision synth head: " + synth);
+    assert.ok(synth.includes("Level 28") && synth.includes("♂ ☀️"),
+      "vision synth level/gender/weather: " + synth);
+    assert.ok(synth.includes("GL#1 as Clodsire") && !synth.includes("UL#"),
+      "vision synth PvP: " + synth);
+
+    process.env.GEMINI_API_KEY = "test-gemini-key";
+    const obj = {
+      destination: "Utest",
+      events: [
+        { type: "message", replyToken: "token-photo-vision",
+          timestamp: Date.now(), webhookEventId: "evt-photo-vision-1",
+          source: { type: "user", userId: "UphotoVision" },
+          message: { type: "image", id: "img-vision-1" } },
+        { type: "message", replyToken: "token-photo-vision-coord",
+          timestamp: Date.now(), webhookEventId: "evt-photo-vision-2",
+          source: { type: "user", userId: "UphotoVision" },
+          message: { type: "text", id: "txt-vision-1",
+                     text: "34.85649,134.49451" } },
+      ],
+    };
+    const sig = crypto.createHmac("sha256", "test-secret")
+      .update(JSON.stringify(obj)).digest("base64");
+    const before = replies.length;
+    await postParsed(obj, sig);
+    assert.strictEqual(replies.length, before + 1,
+      "photo+coord combined single reply");
+    const msgs = replies[replies.length - 1].messages;
+    assert.strictEqual(msgs.length, 1, "photo+coord single message, no note");
+    const out = msgs[0].text;
+    console.log("--- photo vision+coord ---\n" + out);
+    assert.ok(out.includes("✨ #0194 帕底亞烏波（聖誕帽）"), "vision form+costume: " + out);
+    assert.ok(out.includes("♂ ☀️ ☠️🌍"), "vision gender+weather+types: " + out);
+    assert.ok(out.includes("𝑪𝑷 513   𝑳𝑽 28"), "vision cp/lv: " + out);
+    assert.ok(out.includes("GL#1 as 土王"), "vision PvP as Clodsire: " + out);
+    assert.ok(!/^GL#1$/m.test(out) && !out.includes("UL#1"),
+      "vision PvP not bare/duplicate: " + out);
+    assert.ok(out.includes("🇯🇵 Tatsuno, Hyogo  𝑼𝑻𝑪+9"),
+      "vision place Tatsuno, Hyogo: " + out);
+    assert.ok(out.endsWith("34.85649,134.49451"), "vision coord: " + out);
+    assert.ok(geminiCalls[0].includes("gemini-3.8-flash"),
+      "gemini current flash model: " + geminiCalls[0]);
+    assert.ok(geminiCalls.length >= 2 &&
+      geminiCalls[1].includes("gemini-flash-latest"),
+      "gemini 404 fallback: " + geminiCalls.join(" "));
+
+    // LINE 重送同一批事件 → 不重複輸出
+    await postParsed(obj, sig);
+    assert.strictEqual(replies.length, before + 1,
+      "duplicate photo+coord events deduped");
+    // 同座標再貼一次 → 已補過，不重複輸出
+    await postEvent("34.85649,134.49451", "token-photo-vision-again",
+                    "UphotoVision");
+    assert.strictEqual(replies.length, before + 1,
+      "consumed coord resend deduped");
+    delete process.env.GEMINI_API_KEY;
+    console.log("photo vision Gemini fallback + coord combine/dedupe ✓");
   }
 
   console.log("\nALL TESTS PASSED");
