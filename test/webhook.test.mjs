@@ -4622,6 +4622,64 @@ async function postEvent(text, replyToken, userId) {
     console.log("OCR gender by color blue/pink ✓");
   }
 
+
+  // 天氣加成圖示：白圓存在才加，圖騰顏色＋屬性一致性分類
+  {
+    // 合成 100x100：深色背景＋白圓＋圖騰色塊
+    const synth = (glyphRgb, glyphN) => {
+      const W = 100, H = 100, data = new Array(W * H * 3).fill(40);
+      const put = (x, y, rgb) => {
+        const i = (y * W + x) * 3;
+        data[i] = rgb[0]; data[i + 1] = rgb[1]; data[i + 2] = rgb[2];
+      };
+      for (let y = 20; y < 80; y++) {
+        for (let x = 20; x < 80; x++) put(x, y, [235, 235, 235]);
+      }
+      let n = 0;
+      for (let y = 35; y < 65 && n < glyphN; y++) {
+        for (let x = 35; x < 65 && n < glyphN; x++, n++) put(x, y, glyphRgb);
+      }
+      return _test.analyzeWeatherIconPixels(data, 3, W, H);
+    };
+    // 信使鳥（冰/飛行→雪/起風）青綠圖騰＝起風
+    const windy = synth([60, 170, 165], 500);
+    assert.strictEqual(windy.present, true);
+    assert.strictEqual(_test.weatherFromIconStats(windy,
+      { species_en: "Delibird" }), "windy");
+    // 淺藍圖騰＝雪
+    const snow = synth([170, 210, 240], 500);
+    assert.strictEqual(_test.weatherFromIconStats(snow,
+      { species_en: "Delibird" }), "snow");
+    // 黃圖騰＋蔓藤怪（草→晴單候選）＝晴
+    const sunny = synth([250, 200, 60], 500);
+    assert.strictEqual(_test.weatherFromIconStats(sunny,
+      { species_en: "Tangela" }), "sunny");
+    // 深藍圖騰＋鯉魚王（水→雨）＝雨；屬性不一致不硬套
+    const rainy = synth([40, 90, 220], 500);
+    assert.strictEqual(_test.weatherFromIconStats(rainy,
+      { species_en: "Magikarp" }), "rainy");
+    // 無白圓（烏波雨天背景）＝無加成不加
+    const none = _test.analyzeWeatherIconPixels(
+      new Array(100 * 100 * 3).fill(70), 3, 100, 100);
+    assert.strictEqual(none.present, false);
+    assert.strictEqual(_test.weatherFromIconStats(none,
+      { species_en: "Wooper", form_en: "Paldean" }), "");
+    // 帕底亞烏波毒/地面→陰/晴，非一般烏波的雨/晴
+    assert.deepStrictEqual(_test.speciesWeatherCandidates(
+      { species_en: "Wooper", form_en: "Paldean" }).sort(),
+      ["cloudy", "sunny"]);
+    assert.deepStrictEqual(_test.speciesWeatherCandidates(
+      { species_en: "Delibird" }).sort(), ["snow", "windy"]);
+    // 圖示存在但圖騰無色、雙候選分不出不猜
+    const blank = synth([235, 235, 235], 500);
+    assert.strictEqual(_test.weatherFromIconStats(blank,
+      { species_en: "Delibird" }), "");
+    assert.deepStrictEqual(_test.weatherIconRect(1000, 2000),
+      { left: 680, top: 510, width: 100, height: 110 });
+    assert.strictEqual(_test.weatherIconRect(0, 0), null);
+    console.log("OCR weather boost icon present/classify ✓");
+  }
+
   console.log("\nALL TESTS PASSED");
 })().catch((e) => {
   console.error(e);
