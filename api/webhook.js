@@ -739,19 +739,25 @@ const GEMINI_LOW_THINKING = new Set([
 async function visionExtract(buf, mime) {
   const b64 = buf.toString("base64");
   if (process.env.GEMINI_API_KEY) {
-    // 免費模型 9 台全部同時開跑（使用者指定，不對沖、不排隊）：
-    // Helium/Hydrogen/3.8/3.6/3 Flash Preview/Flash-Latest/3.5 Lite/3.1 Lite/2.5 Lite
-    // 同一時間全部發出，先回有效 species JSON 者勝，其餘 abort。
+    // 免費模型 9 台全部同時開跑（使用者指定，不對沖、不排隊），
+    // 但接受分級：強台先回有效 JSON 立刻勝；弱台先回先扣住，
+    // 強台全失敗、或強台期限（預設 6 秒）到仍無強台成功，
+    // 才用扣住的弱台結果。弱又快不能搶贏（13:48 Lite 1.7 秒
+    // 先回、把聖誕帽寫成聖誕帽＋聖誕花圈）。
+    // 2.5 Flash-Lite 已 404 下架，換 3.5 Flash（路由到 3.6）補滿 9 台。
     // GEMINI_MODEL 若與這 9 台不同，只當全失敗後的額外備援。
     const strongModels = [
       "gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash",
       "gemini-3.6-flash", "gemini-3-flash-preview",
-      "gemini-flash-latest", "gemini-3.5-flash-lite",
-      "gemini-3.1-flash-lite", "gemini-2.5-flash-lite",
     ];
+    const weakModels = [
+      "gemini-flash-latest", "gemini-3.5-flash-lite",
+      "gemini-3.1-flash-lite", "gemini-3.5-flash",
+    ];
+    const allModels = [...strongModels, ...weakModels];
     const fallbackModels = [...new Set([
       process.env.GEMINI_MODEL,
-    ].filter(Boolean))].filter((m) => !strongModels.includes(m));
+    ].filter(Boolean))].filter((m) => !allModels.includes(m));
     const deadline = Date.now() + envMs("GEMINI_TOTAL_TIMEOUT_MS", 15000);
     let lastStatus = null;
     let lastError = null;
@@ -827,25 +833,55 @@ async function visionExtract(buf, mime) {
       }
     };
 
-    const raceStrong = () => new Promise((resolve, reject) => {
-      let failures = 0;
+    const raceTiered = () => new Promise((resolve, reject) => {
+      let strongFailures = 0;
+      let weakFailures = 0;
+      let heldWeak = null;
+      let strongDeadlinePassed = false;
+      const accept = (fields) => {
+        if (winner) return;
+        winner = true;
+        clearTimeout(deadlineTimer);
+        for (const c of controllers) c.abort();
+        resolve(fields);
+      };
+      const maybeAcceptWeak = () => {
+        if (winner || !heldWeak) return;
+        if (strongFailures >= strongModels.length ||
+            strongDeadlinePassed) accept(heldWeak);
+      };
+      const maybeReject = () => {
+        if (!winner && !heldWeak &&
+            strongFailures >= strongModels.length &&
+            weakFailures >= weakModels.length) {
+          clearTimeout(deadlineTimer);
+          reject(lastError || new Error("Gemini models failed"));
+        }
+      };
+      const deadlineTimer = setTimeout(() => {
+        strongDeadlinePassed = true;
+        maybeAcceptWeak();
+      }, envMs("GEMINI_STRONG_DEADLINE_MS", 6000));
       for (const model of strongModels) {
+        attempt(model).then(accept, () => {
+          strongFailures++;
+          maybeAcceptWeak();
+          maybeReject();
+        });
+      }
+      for (const model of weakModels) {
         attempt(model).then((fields) => {
-          if (winner) return;
-          winner = true;
-          for (const c of controllers) c.abort();
-          resolve(fields);
+          if (!heldWeak) heldWeak = fields;
+          maybeAcceptWeak();
         }, () => {
-          failures++;
-          if (!winner && failures >= strongModels.length) {
-            reject(lastError || new Error("Gemini models failed"));
-          }
+          weakFailures++;
+          maybeReject();
         });
       }
     });
 
     try {
-      return await raceStrong();
+      return await raceTiered();
     } catch (e) {
       winner = false; // 9 台全失敗，換 GEMINI_MODEL 備援（log 恢復）
     }
@@ -1035,8 +1071,15 @@ function normalizeCostumeName(value) {
   const parts = raw.split(/\s+(?:and|with)\s+|\s*[+＋、]\s*/i)
     .map((part) => part.trim()).filter(Boolean);
   if (parts.length > 1) {
-    return [...new Set(parts.map((part) => normalizeCostumeName(part)))]
-      .join(" and ");
+    let normalized = [...new Set(
+      parts.map((part) => normalizeCostumeName(part)))];
+    // 頭部裝扮互斥：聖誕帽＋聖誕花圈同時出現是模型誤判，
+    // 只留聖誕帽（花圈單獨出現照舊，如蔓藤怪）
+    if (normalized.includes("Santa Hat") &&
+        normalized.includes("Holiday Wreath")) {
+      normalized = normalized.filter((c) => c !== "Holiday Wreath");
+    }
+    return normalized.join(" and ");
   }
   if (COSTUME_EN[raw]) return COSTUME_EN[raw];
   const key = raw.toLowerCase().replace(/['’]/g, "")
