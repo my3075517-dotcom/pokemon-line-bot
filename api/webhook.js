@@ -1024,6 +1024,37 @@ const WEATHER_WORD = {
   windy: "🪁", snow: "⛄️", fog: "🌫️",
 };
 
+// 體型橫幅 OCR 變體：超巨大常被讀成超巨太／超臣大／起巨大，
+// 超迷你常被讀成超述你／超迷爾；英文 It's huge/tiny 也認
+const SIZE_XXL_RE =
+  /(?:超|起|趙)[巨臣][大太犬天]|超大[!！]|it'?s\s*huge|its\s*huge|\bhuge\b/i;
+const SIZE_XXS_RE =
+  /(?:超|起|趙)[迷述谜][你妳尔兒爾]|it'?s\s*tiny|its\s*tiny|\btiny\b/i;
+
+// 性別符號 OCR 變體：♂ 常被讀成 σ/δ/↗/o7，♀ 常被讀成 우/o+
+function genderFromText(value) {
+  const g = String(value || "").trim().toLowerCase();
+  if (!g) return "";
+  if (/♀|우|雌性|女性|female|\(f\)|(?<![a-z0-9])o\+/.test(g) ||
+      g === "f" || g === "女") return "♀";
+  if (/♂|⚦|↗|σ|δ|雄性|男性|male|\(m\)|(?<![a-z0-9])o7/.test(g) ||
+      g === "m" || g === "男") return "♂";
+  if (/⚲|無性別|genderless/.test(g)) return "⚲";
+  return "";
+}
+
+// 中文物種名依字數分組（3–5 字、全中文）：OCR 把蔓藤怪讀成
+// 莫藤怪／瘟藤怪這種差 1 字的模糊比對用
+const ZH_SPECIES_BY_LENGTH = new Map();
+for (const sp of parser.species || []) {
+  if (!sp.zh || sp.zh.length < 3 || sp.zh.length > 5 ||
+      !/^[\u4e00-\u9fff]+$/.test(sp.zh)) continue;
+  if (!ZH_SPECIES_BY_LENGTH.has(sp.zh.length)) {
+    ZH_SPECIES_BY_LENGTH.set(sp.zh.length, []);
+  }
+  ZH_SPECIES_BY_LENGTH.get(sp.zh.length).push(sp);
+}
+
 // 從 OCR 文字抽欄位：名稱（中文或英文）、CP、IV、等級、性別、PvP。
 // Pokemod 覆蓋層形狀（2026-12-22 信使鳥實例）：
 //   信使鳥 / 100% LVL 11.0 / ATK 15 | DEF 15 | STA 15 /
@@ -1144,20 +1175,14 @@ function extractPhotoFields(ocrText) {
   // 取離主怪名最近的候選，避免 PvP 列或雜訊裡的符號搶走。
   const genderCandidates = [];
   for (const m of squashed.matchAll(
-      /♂|♀|⚲|σ|δ|우|無性別|雄性|雌性|男性|女性|(?<![\u4e00-\u9fff])[男女](?![\u4e00-\u9fff])|\bfemale\b|\bmale\b|\bgenderless\b|\([MF]\)/gi)) {
-    const tok = m[0].toLowerCase();
-    const g = tok === "♂" || tok === "σ" || tok === "δ" ||
-        tok === "男" || tok === "雄性" || tok === "男性" || tok === "male" || tok === "(m)"
-      ? "♂"
-      : tok === "♀" || tok === "우" || tok === "女" ||
-        tok === "雌性" || tok === "女性" || tok === "female" || tok === "(f)"
-      ? "♀" : "⚲";
-    genderCandidates.push({ gender: g, idx: m.index });
+      /♂|♀|⚲|⚦|↗|σ|δ|우|無性別|雄性|雌性|男性|女性|(?<![\u4e00-\u9fff])[男女](?![\u4e00-\u9fff])|\bfemale\b|\bmale\b|\bgenderless\b|\([MF]\)|(?<![A-Za-z0-9])[oO]7(?![0-9])|(?<![A-Za-z0-9])[oO]\+(?![A-Za-z0-9])/gi)) {
+    const g = genderFromText(m[0]);
+    if (g) genderCandidates.push({ gender: g, idx: m.index });
   }
   const hwM = squashed.match(/\bH(?:XXL|XXS|XL|XS)?\s*\/\s*W(?:XXL|XXS|XL|XS)?\b/i);
   const size = hwM ? hwM[0].replace(/\s+/g, "").toUpperCase()
-    : /超巨大|It'?s huge/i.test(squashed) ? "XXL"
-    : /超迷你|It'?s tiny/i.test(squashed) ? "XXS" : "";
+    : SIZE_XXL_RE.test(squashed) ? "XXL"
+    : SIZE_XXS_RE.test(squashed) ? "XXS" : "";
 
   // PvP 排名與該列標籤物種（信使鳥: LL#714…、土王: UL#1）：
   // 標籤在排名同一列、排名之前的那個物種名
@@ -1170,6 +1195,46 @@ function extractPhotoFields(ocrText) {
       while (idx !== -1) {
         speciesMentions.push({ sp, name, idx, end: idx + name.length });
         idx = squashed.indexOf(name, idx + 1);
+      }
+    }
+  }
+  // 模糊中文物種名（2026-12-22 實測）：蔓藤怪被 OCR 讀成莫藤怪／
+  // 瘟藤怪，只認 exact 時主怪消失、PvP 列的巨蔓藤被當主怪。
+  // 3–5 字中文候選與物種名差 exactly 1 字、且只有一隻物種符合
+  // 才認；候選必須是整段中文（前後不是中文字，或前面是地區形態
+  // 前綴、後面接裝扮／體型橫幅），避免一般中文詞被誤認成怪。
+  {
+    const isCjk = (c) => c >= "\u4e00" && c <= "\u9fff";
+    const costumeWords = Object.keys(COSTUME_EN);
+    for (let i = 0; i < squashed.length; i++) {
+      if (!isCjk(squashed[i])) continue;
+      for (let len = 3; len <= 5; len++) {
+        const cand = squashed.slice(i, i + len);
+        if (cand.length < len || ![...cand].every(isCjk)) continue;
+        const prev = squashed[i - 1] || "";
+        const next = squashed[i + len] || "";
+        const leftOk = !isCjk(prev) ||
+          /(帕底亞|阿羅拉|伽勒爾|洗翠)$/
+            .test(squashed.slice(Math.max(0, i - 3), i));
+        const rest = squashed.slice(i + len);
+        const rightOk = !isCjk(next) ||
+          costumeWords.some((w) => rest.startsWith(w)) ||
+          SIZE_XXL_RE.test(rest.slice(0, 4)) ||
+          SIZE_XXS_RE.test(rest.slice(0, 4));
+        if (!leftOk || !rightOk) continue;
+        if (speciesMentions.some((m) =>
+            i < m.end && i + len > m.idx)) continue;
+        const hits = (ZH_SPECIES_BY_LENGTH.get(len) || []).filter((sp) => {
+          let diff = 0;
+          for (let k = 0; k < len; k++) {
+            if (sp.zh[k] !== cand[k] && ++diff > 1) return false;
+          }
+          return diff === 1;
+        });
+        if (hits.length !== 1) continue;
+        speciesMentions.push({
+          sp: hits[0], name: cand, idx: i, end: i + len, fuzzy: true,
+        });
       }
     }
   }
@@ -1223,8 +1288,28 @@ function extractPhotoFields(ocrText) {
     (m) => !isPvpLabel(m) && !isPokedexLine(m)));
   if (!main) {
     // 只剩 PvP 列標籤（如 OCR 只讀到「信使鳥: LL#714 GL#1 UL#1」）：
-    // 有排名/體型等覆蓋層證據時仍是這隻怪
-    main = pickSpecies(speciesMentions.filter((m) => !isPokedexLine(m)));
+    // Pokemod PvP 框第一列是主怪、後面才是進化型，取最早的標籤，
+    // 絕不能讓進化標籤（巨蔓藤: UL#3059）搶成主怪。
+    // 只剩進化列、且 CP 與該物種公式對不上（CP1278 是蔓藤怪
+    // LV20、不是巨蔓藤的 1731）時寧可不認主怪，留給第二張
+    // 截圖合併補齊，也不要輸出錯誤的進化型。
+    const labelPool = speciesMentions
+      .filter((m) => !isPokedexLine(m))
+      .sort((a, b) => a.idx - b.idx);
+    const candidate = labelPool[0] || null;
+    if (candidate) {
+      const calcCp = cp != null && level != null && iv
+        ? calculatePhotoCp({
+            species_en: candidate.sp.en, level, iv,
+          })
+        : null;
+      const distinctLabels = new Set(
+        labelPool.map((m) => m.sp.en.toLowerCase()));
+      if (!(distinctLabels.size === 1 && calcCp != null &&
+            calcCp !== cp)) {
+        main = candidate;
+      }
+    }
   }
   // 沒有任何覆蓋層證據（CP/等級/三圍/%/PvP/體型全無）：
   // 只是圖鑑資訊行或物種名，不輸出成一隻怪
@@ -1621,8 +1706,8 @@ function normalizeSize(value) {
   if (!raw) return "";
   const hw = raw.match(/\bH(?:XXL|XXS|XL|XS)?\s*\/\s*W(?:XXL|XXS|XL|XS)?\b/i);
   if (hw) return hw[0].replace(/\s+/g, "").toUpperCase();
-  if (/超巨大|huge/i.test(raw)) return "XXL";
-  if (/超迷你|tiny/i.test(raw)) return "XXS";
+  if (SIZE_XXL_RE.test(raw)) return "XXL";
+  if (SIZE_XXS_RE.test(raw)) return "XXS";
   const m = raw.match(/\b(XXL|XXS|XL|XS)\b/i);
   return m ? m[1].toUpperCase() : "";
 }
@@ -1684,10 +1769,7 @@ function normalizePhotoFields(f) {
       costume = "Bow";
     }
   }
-  const g = String(f.gender || "").trim().toLowerCase();
-  const gender = g.includes("♂") || g === "male" || g === "m" ? "♂"
-    : g.includes("♀") || g === "female" || g === "f" ? "♀"
-    : g.includes("⚲") || g.includes("genderless") ? "⚲" : "";
+  const gender = genderFromText(f.gender);
   // 天氣只接受允許集合的 exact 值；clear/partly cloudy/sunny day
   // 等模型自創寫法一律拒絕（沒看到圖示就不該有天氣）
   const w = String(f.weather || "").trim().toLowerCase();
@@ -1766,21 +1848,54 @@ function mergePhotoFields(rawA, rawB) {
   const b = normalizePhotoFields(rawB);
   if (!a || !b) return null;
   if (!a.species_en && !b.species_en) return null;
+  // 一邊物種是另一邊 PvP 列的進化標籤（如一張認出蔓藤怪、另一張
+  // 只認到巨蔓藤標籤被當主怪）：以主怪那邊為準合併，不因物種
+  // 不同就拆成兩筆；誤認邊的 PvP 列重映射回主怪，避免 UL#8
+  // 被寫成進化型的排名。
+  let mainSide = null;
+  let evoSide = null;
   if (a.species_en && b.species_en &&
       a.species_en.toLowerCase() !== b.species_en.toLowerCase()) {
-    return null;
+    const isEvoOf = (side, other) => (side.pvp || []).some((p) =>
+      p.evolution_en &&
+      p.evolution_en.toLowerCase() === other.species_en.toLowerCase());
+    if (isEvoOf(a, b) && !isEvoOf(b, a)) {
+      mainSide = a; evoSide = b;
+    } else if (isEvoOf(b, a) && !isEvoOf(a, b)) {
+      mainSide = b; evoSide = a;
+    } else {
+      return null;
+    }
   }
   if (photoFieldsConflict(a, b)) return null;
-  const pick = (key) => (a[key] !== "" && a[key] != null ? a[key] : b[key]);
+  const pick = (key) => {
+    if (mainSide && mainSide[key] !== "" && mainSide[key] != null) {
+      return mainSide[key];
+    }
+    return a[key] !== "" && a[key] != null ? a[key] : b[key];
+  };
+  const remapPvp = (side) => (side.pvp || []).map((p) =>
+    side === evoSide && mainSide
+      ? { ...p, species_en: mainSide.species_en, evolution_en: "" }
+      : p);
   const pvpByKey = new Map();
-  for (const p of [...(a.pvp || []), ...(b.pvp || [])]) {
-    const key = [p.league, p.rank,
-                 (p.evolution_en || p.species_en || "").toLowerCase()]
-      .join("|");
-    if (!pvpByKey.has(key)) pvpByKey.set(key, p);
+  const pvpSides = mainSide ? [mainSide, evoSide] : [a, b];
+  const mainLeagueRanks = new Set(mainSide
+    ? (mainSide.pvp || []).map((p) => p.league + "|" + p.rank) : []);
+  for (const side of pvpSides) {
+    for (const p of remapPvp(side)) {
+      // 誤認邊與主怪邊同聯盟同名次是同一列，只留主怪邊的標籤
+      if (side === evoSide &&
+          mainLeagueRanks.has(p.league + "|" + p.rank)) continue;
+      const key = [p.league, p.rank,
+                   (p.evolution_en || p.species_en || "").toLowerCase()]
+        .join("|");
+      if (!pvpByKey.has(key)) pvpByKey.set(key, p);
+    }
   }
   return {
-    species_en: a.species_en || b.species_en,
+    species_en: mainSide ? mainSide.species_en
+      : a.species_en || b.species_en,
     form_en: pick("form_en"), costume_en: pick("costume_en"),
     gender: pick("gender"), weather: pick("weather"), size: pick("size"),
     cp: a.cp != null ? a.cp : b.cp,
@@ -2487,7 +2602,11 @@ async function handleSecondPhotoEvent(event, opts, signaturePromise) {
   }
   await setSecondPhoto(userId, {
     token,
-    status: fields && fields.species_en ? "fields" : "failed",
+    // 物種沒認出來但有 CP／等級／性別等欄位也要交給第一張合併
+    // （第二張只認到進化標籤時主怪留空，靠第一張補）
+    status: fields && (fields.species_en || fields.cp != null ||
+      fields.level != null || fields.iv || fields.gender ||
+      fields.size || (fields.pvp || []).length) ? "fields" : "failed",
     fields, usedVision,
     coord: opts && opts.coord ? String(opts.coord).trim() : "",
     ts: Date.now(),
