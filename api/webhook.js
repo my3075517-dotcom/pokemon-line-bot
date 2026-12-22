@@ -1107,15 +1107,47 @@ function ocrCropRects(width, height) {
     };
   });
 }
+// nameLeft 裁切的性別符號誤讀（2026-12-22 烏波 ♂ 實測）：
+// 名稱列左段開頭、物種名前的 ♂ 被 tesseract 讀成貨幣符號
+// ¥／¢／€（實例「¥ 馬波」「¢ 和」「¥miBwm30 CP550」）。
+// 只在 nameLeft 裁切、且符號位於開頭物種名前才認男，
+// 全圖/其他裁切出現 ¥¢€ 不算（可能是雜訊/金額）。
+// 雌性變體 ♀／우／o+ 明確出現時以雌性為準，不被貨幣符號蓋掉。
+function genderFromNameLeftCrop(text) {
+  const raw = String(text || "")
+    .replace(/￥/g, "¥").replace(/￠/g, "¢");
+  const firstLine = raw.split(/\n/)[0] || "";
+  if (/♀|우|(?<![A-Za-z0-9])[oO]\+(?![A-Za-z0-9])/.test(firstLine)) {
+    return "♀";
+  }
+  // 開頭（可帶少量圖示雜訊）貨幣符號/♂，後接物種名（中文或英文）
+  if (/^\s*[^\w\u4e00-\u9fff¥¢€♂♀]{0,3}\s*[¥¢€♂]\s*(?=[\u4e00-\u9fffA-Za-z])/
+      .test(firstLine)) {
+    return "♂";
+  }
+  // 符號不在最開頭、但緊貼中文物種名前（名稱列左段前 16 字內）
+  const head = firstLine.slice(0, 16);
+  if (/[¥¢€♂]\s*(?=[\u4e00-\u9fff]{2,})/.test(head)) return "♂";
+  return "";
+}
 // 裁切文字合併：banner 只補 size、nameLeft 補 gender 等空欄，
-// 不覆蓋全圖已讀到的值；物種衝突時只補空欄不硬合
+// 不覆蓋全圖已讀到的值；物種衝突時只補空欄不硬合。
+// cropTexts 可為字串（舊呼叫）或 {name, text}（標明裁切區，
+// ¥¢€ 誤讀性別只認 nameLeft）。
 function mergeOcrCropFields(baseFields, cropTexts) {
   let fields = normalizePhotoFields(baseFields) ||
     normalizePhotoFields({});
-  for (const text of cropTexts || []) {
+  for (const entry of cropTexts || []) {
+    const cropName = entry && typeof entry === "object"
+      ? String(entry.name || "") : "";
+    const text = entry && typeof entry === "object"
+      ? String(entry.text || "") : entry;
     const crop = extractPhotoFields(text);
+    if (cropName === "nameLeft" && !crop.gender) {
+      crop.gender = genderFromNameLeftCrop(text);
+    }
     const merged = mergePhotoFields(fields, crop);
-    if (merged) { fields = merged; continue; }
+    if (merged) { fields = normalizePhotoFields(merged); continue; }
     const c = normalizePhotoFields(crop);
     if (!c) continue;
     for (const key of ["species_en", "form_en", "costume_en", "gender",
@@ -1187,8 +1219,8 @@ async function ocrImageFields(buf) {
     for (const name of [...new Set(plan)]) {
       try {
         const cropText = await ocrCrop(buf, rects[name]);
-        cropTexts.push(cropText);
-        fields = mergeOcrCropFields(fields, [cropText]);
+        cropTexts.push({ name, text: cropText });
+        fields = mergeOcrCropFields(fields, [{ name, text: cropText }]);
       } catch (e) {
         console.error("ocr crop failed:", name, e && e.message);
       }
@@ -1198,8 +1230,9 @@ async function ocrImageFields(buf) {
     if (!fields.gender || fields.cp == null) {
       try {
         const cropText = await ocrCrop(buf, rects.nameBar);
-        cropTexts.push(cropText);
-        fields = mergeOcrCropFields(fields, [cropText]);
+        cropTexts.push({ name: "nameBar", text: cropText });
+        fields = mergeOcrCropFields(fields,
+          [{ name: "nameBar", text: cropText }]);
       } catch (e) {
         console.error("ocr crop failed: nameBar", e && e.message);
       }
@@ -1867,11 +1900,8 @@ function photoBaseStats(f) {
   }
   return BASE_STATS_BY_DEX[sp.dex - 1] || null;
 }
-function calculatePhotoCp(rawF) {
-  // 直接呼叫也先正規化：IV 只讀到 100%／0% 時推回 15/15/15、0/0/0，
-  // 物種中文名也認，公式才不會因欄位形狀不同就不補 CP
-  const f = rawF && (rawF.species_en || rawF.species)
-    ? normalizePhotoFields(rawF) : rawF;
+// 已正規化欄位的公式 CP（deriveLevelForFields 共用，避免遞迴正規化）
+function calculateCpForFields(f) {
   if (!f || f.level == null || !Array.isArray(f.iv)) return null;
   const level = Number(f.level);
   const idx = Math.round((level - 1) * 2);
@@ -1886,6 +1916,34 @@ function calculatePhotoCp(rawF) {
   return Math.max(10, Math.floor((base[0] + iv[0]) *
     Math.sqrt(base[1] + iv[1]) * Math.sqrt(base[2] + iv[2]) *
     cpm * cpm / 10));
+}
+function calculatePhotoCp(rawF) {
+  // 直接呼叫也先正規化：IV 只讀到 100%／0% 時推回 15/15/15、0/0/0，
+  // 物種中文名也認，公式才不會因欄位形狀不同就不補 CP
+  const f = rawF && (rawF.species_en || rawF.species)
+    ? normalizePhotoFields(rawF) : rawF;
+  return calculateCpForFields(f);
+}
+// 等級缺失時由 CP＋物種（含形態）＋IV 反推：逐半級算公式 CP，
+// 只有恰好一個等級 exact match 才認（例：帕底亞烏波 CP550
+// IV100 只有 LV30）。多個等級同 CP（低 CP 下限 10、相鄰半級
+// 同值）或無 exact match 一律不猜，維持等級缺失。
+function deriveLevelForFields(f) {
+  if (!f || f.level != null) return f ? f.level : null;
+  if (!f.species_en || !Number.isInteger(f.cp) || f.cp < 10 ||
+      !Array.isArray(f.iv)) return null;
+  const matches = [];
+  for (let idx = 0; idx < CP_MULTIPLIER.length; idx++) {
+    const level = 1 + idx / 2;
+    if (calculateCpForFields({ ...f, level }) === f.cp) {
+      matches.push(level);
+      if (matches.length > 1) return null;
+    }
+  }
+  return matches.length === 1 ? matches[0] : null;
+}
+function derivePhotoLevel(rawF) {
+  return deriveLevelForFields(normalizePhotoFields(rawF));
 }
 
 // 體型：截圖橫幅「超巨大！」=XXL、「超迷你！」=XXS（英文 It's huge!/tiny!），
@@ -2010,7 +2068,7 @@ function normalizePhotoFields(f) {
         /clodsire/i.test(p.species_en || "")))) {
     form = "Paldean";
   }
-  return {
+  const out = {
     species_en: species, form_en: form, costume_en: costume,
     gender, weather, size,
     cp: num(f.cp),
@@ -2020,6 +2078,10 @@ function normalizePhotoFields(f) {
     iv_percent: num(f.iv_percent ?? f.ivPercent),
     iv, pvp,
   };
+  // 等級沒讀到但 CP＋物種＋IV 齊全：exact match 唯一才反推等級
+  // （名稱列裁切只讀到「¥miBwm30 CP550」這種形狀靠這步補 LV30）
+  if (out.level == null) out.level = deriveLevelForFields(out);
+  return out;
 }
 
 // 兩張截圖合併（Pokemod 有時要分兩張：超巨大橫幅蓋住性別／CP，
@@ -2580,7 +2642,9 @@ async function recognizePhoto(event, opts) {
         if (ocr.cropTexts.length) {
           console.log("[photo-ocr] crops: " +
             JSON.stringify(ocr.cropTexts.map((t) =>
-              String(t || "").slice(0, 200))));
+              (t && typeof t === "object"
+                ? t.name + ": " + String(t.text || "")
+                : String(t || "")).slice(0, 200))));
         }
       }
     }
@@ -3438,6 +3502,8 @@ export const _test = {
   normalizeCostumeName,
   normalizeSize,
   calculatePhotoCp,
+  derivePhotoLevel,
+  genderFromNameLeftCrop,
   photoBaseStats,
   BASE_STATS_BY_DEX,
   CP_MULTIPLIER,
