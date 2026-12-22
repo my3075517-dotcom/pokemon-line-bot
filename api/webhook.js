@@ -686,48 +686,85 @@ function parseVisionJson(text) {
   try { return JSON.parse(m[0]); } catch (e) { return null; }
 }
 
+const envMs = (name, fallback) => {
+  const n = Number(process.env[name]);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+};
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 async function visionExtract(buf, mime) {
   const b64 = buf.toString("base64");
   if (process.env.GEMINI_API_KEY) {
-    // gemini-2.0-flash 已下架回 404；現行 Flash 為 gemini-3.8-flash，
-    // 404 時依序退到 flash-latest 別名與 flash-lite，不直接掉 OCR
+    // gemini-2.0-flash 已下架回 404；現行 Flash 為 gemini-3.8-flash。
+    // 404（模型下架）退下一個模型；503/429（暫時忙碌）同模型重試一次
+    // 再退下一個模型；其他 5xx 直接退下一個模型，不直接掉 OCR。
     const models = [...new Set([
       process.env.GEMINI_MODEL || "gemini-3.8-flash",
       "gemini-flash-latest",
       "gemini-3.5-flash-lite",
     ])];
     let lastStatus = null;
+    let lastError = null;
     for (const model of models) {
-      const res = await fetchWithTimeout(
-        "https://generativelanguage.googleapis.com/v1beta/models/" +
-          encodeURIComponent(model) + ":generateContent",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-goog-api-key": process.env.GEMINI_API_KEY,
-          },
-          body: JSON.stringify({
-            contents: [{ parts: [
-              { text: VISION_PROMPT },
-              { inline_data: { mime_type: mime, data: b64 } },
-            ] }],
-          }),
-        }, 30000);
-      if (!res.ok) {
-        lastStatus = res.status;
-        console.error("Gemini " + model + " " + res.status +
-          (res.status === 404 ? ", trying next model" : ""));
-        if (res.status === 404) continue;
-        throw new Error("Gemini " + res.status);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        let res;
+        try {
+          res = await fetchWithTimeout(
+            "https://generativelanguage.googleapis.com/v1beta/models/" +
+              encodeURIComponent(model) + ":generateContent",
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "x-goog-api-key": process.env.GEMINI_API_KEY,
+              },
+              body: JSON.stringify({
+                contents: [{ parts: [
+                  { text: VISION_PROMPT },
+                  { inline_data: { mime_type: mime, data: b64 } },
+                ] }],
+              }),
+            }, envMs("GEMINI_TIMEOUT_MS", 15000));
+        } catch (e) {
+          //逾時/網路錯誤：換下一個模型試，不直接掉 OCR
+          lastError = e;
+          console.error("Gemini " + model + " request failed, " +
+            "trying next model:", e && e.message);
+          break;
+        }
+        if (!res.ok) {
+          lastStatus = res.status;
+          const transient = res.status === 429 || res.status >= 500;
+          console.error("Gemini " + model + " " + res.status +
+            (res.status === 404 || transient
+              ? ", trying " + (attempt === 0 &&
+                  (res.status === 503 || res.status === 429)
+                  ? "same model again" : "next model")
+              : ""));
+          if (res.status === 404) break;
+          if (transient) {
+            if (attempt === 0 &&
+                (res.status === 503 || res.status === 429)) {
+              await sleep(envMs("GEMINI_RETRY_DELAY_MS", 1000));
+              continue;
+            }
+            break;
+          }
+          throw new Error("Gemini " + res.status);
+        }
+        const data = await res.json();
+        const text = data && data.candidates && data.candidates[0] &&
+          data.candidates[0].content && data.candidates[0].content.parts &&
+          data.candidates[0].content.parts.map((p) => p.text || "").join("");
+        const fields = parseVisionJson(text);
+        if (fields && fields.species_en) return fields;
+        console.error("Gemini " + model +
+          " returned no species, trying next model");
+        break;
       }
-      const data = await res.json();
-      const text = data && data.candidates && data.candidates[0] &&
-        data.candidates[0].content && data.candidates[0].content.parts &&
-        data.candidates[0].content.parts.map((p) => p.text || "").join("");
-      return parseVisionJson(text);
     }
-    throw new Error("Gemini " + lastStatus);
+    throw new Error(lastStatus ? "Gemini " + lastStatus
+      : "Gemini request failed: " + (lastError && lastError.message));
   }
   if (process.env.OPENAI_API_KEY) {
     const model = process.env.OPENAI_MODEL || "gpt-4o-mini";
@@ -975,18 +1012,62 @@ async function getPhotoPending(userId) {
   }
   return null;
 }
-function markPhotoCoordConsumed(userId, coord) {
+// 原子取走 pending report：兩個座標 webhook 同時到也只有一個能合併輸出
+async function takePhotoPending(userId) {
+  if (!userId) return null;
+  const mem = photoMemory.get(userId);
+  photoMemory.delete(userId);
+  if (redisConfig()) {
+    try {
+      const value = await redisCmd(["GETDEL", photoKey(userId)]);
+      if (value) return String(value);
+      if (mem && mem.expiry > Date.now()) return mem.report;
+      return null;
+    } catch (e) { /* GETDEL 不可用就退回記憶體/GET+DEL */ }
+    try {
+      const value = await redisCmd(["GET", photoKey(userId)]);
+      if (value) {
+        await redisCmd(["DEL", photoKey(userId)]).catch(() => {});
+        return String(value);
+      }
+    } catch (e) {}
+  }
+  return mem && mem.expiry > Date.now() ? mem.report : null;
+}
+const normalizeCoord = (coord) => String(coord || "").replace(/\s+/g, "");
+const photoConsumedKey = (userId) => "photo-consumed:" + userId;
+async function markPhotoCoordConsumed(userId, coord) {
   if (!userId || !coord) return;
   photoCoordConsumed.set(userId, {
-    coord: String(coord).replace(/\s+/g, ""),
+    coord: normalizeCoord(coord),
     expiry: Date.now() + PHOTO_PENDING_TTL_SECONDS * 1000,
   });
+  if (redisConfig()) {
+    try {
+      await redisCmd(["SET", photoConsumedKey(userId), normalizeCoord(coord),
+                      "EX", String(PHOTO_PENDING_TTL_SECONDS)]);
+    } catch (e) {}
+  }
 }
-function isPhotoCoordConsumed(userId, coord) {
-  const hit = userId && photoCoordConsumed.get(userId);
-  if (!hit) return false;
-  if (hit.expiry <= Date.now()) { photoCoordConsumed.delete(userId); return false; }
-  return hit.coord === String(coord).replace(/\s+/g, "");
+async function isPhotoCoordConsumed(userId, coord) {
+  if (!userId || !coord) return false;
+  const hit = photoCoordConsumed.get(userId);
+  if (hit && hit.expiry > Date.now() &&
+      hit.coord === normalizeCoord(coord)) return true;
+  if (hit && hit.expiry <= Date.now()) photoCoordConsumed.delete(userId);
+  if (redisConfig()) {
+    try {
+      const value = await redisCmd(["GET", photoConsumedKey(userId)]);
+      if (value && normalizeCoord(value) === normalizeCoord(coord)) {
+        photoCoordConsumed.set(userId, {
+          coord: normalizeCoord(coord),
+          expiry: Date.now() + PHOTO_PENDING_TTL_SECONDS * 1000,
+        });
+        return true;
+      }
+    } catch (e) {}
+  }
+  return false;
 }
 async function clearPhotoPending(userId) {
   if (!userId) return;
@@ -996,58 +1077,322 @@ async function clearPhotoPending(userId) {
   }
 }
 
+// ---- 相片 claim 鎖（跨 webhook 合併相片＋座標，只輸出一次）----
+// 相片 webhook 慢（下載/視覺/OCR），座標常是另一個 webhook 先處理完：
+// 相片一進來、辨識前先在 Redis SET NX claim；座標 webhook 看到 claim
+// 就先登記座標等待，不自己輸出；相片辨識完取走等待中的座標合併，
+// 只轉一筆完整版。座標先到（相片還沒 claim）也先登記等待，
+// 相片隨後 claim 並在辨識完合併，先後順序沒差。
+const PHOTO_CLAIM_TTL_SECONDS = 180;
+const photoClaimMemory = new Map(); // userId -> {token, expiry}
+const photoCoordMemory = new Map(); // userId -> {coord, expiry} 等待合併的座標
+const photoDoneMemory = new Map(); // userId -> {coord, status, expiry}
+const photoClaimKey = (userId) => "photo-claim:" + userId;
+const photoCoordKey = (userId) => "photo-coord:" + userId;
+const photoDoneKey = (userId) => "photo-done:" + userId;
+
+async function getPhotoClaim(userId) {
+  if (!userId) return null;
+  // Redis 為準：座標 webhook 在別台 instance 快取到舊 claim 時，
+  // 相片那台釋放後這裡要看得到，不能拿記憶體舊值一直等
+  if (redisConfig()) {
+    try {
+      const value = await redisCmd(["GET", photoClaimKey(userId)]);
+      if (!value) {
+        photoClaimMemory.delete(userId);
+        return null;
+      }
+      const claim = { token: String(value),
+        expiry: Date.now() + PHOTO_CLAIM_TTL_SECONDS * 1000 };
+      photoClaimMemory.set(userId, claim);
+      return claim;
+    } catch (e) { /* Redis 掛了退回記憶體 */ }
+  }
+  const mem = photoClaimMemory.get(userId);
+  if (mem && mem.expiry > Date.now()) return mem;
+  if (mem) photoClaimMemory.delete(userId);
+  return null;
+}
+async function tryClaimPhoto(userId, token) {
+  if (redisConfig()) {
+    try {
+      const result = await redisCmd(
+        ["SET", photoClaimKey(userId), token, "NX",
+         "EX", String(PHOTO_CLAIM_TTL_SECONDS)]);
+      if (!result) return false; // 別的 webhook 已 claim
+      photoClaimMemory.set(userId, {
+        token, expiry: Date.now() + PHOTO_CLAIM_TTL_SECONDS * 1000 });
+      return true;
+    } catch (e) { /* Redis 掛了退回記憶體 claim */ }
+  }
+  const mem = photoClaimMemory.get(userId);
+  if (mem && mem.expiry > Date.now() && mem.token !== token) return false;
+  photoClaimMemory.set(userId, {
+    token, expiry: Date.now() + PHOTO_CLAIM_TTL_SECONDS * 1000 });
+  return true;
+}
+// 同一使用者同時兩張相片：等前一張處理完再 claim，逐張合併不串
+async function acquirePhotoClaim(userId) {
+  const token = crypto.randomUUID();
+  const deadline = Date.now() + envMs("PHOTO_CLAIM_WAIT_MS", 55000);
+  for (;;) {
+    if (await tryClaimPhoto(userId, token)) return token;
+    if (Date.now() >= deadline) return null; // 等太久照常處理，不卡死
+    await sleep(envMs("PHOTO_COORD_POLL_MS", 250));
+  }
+}
+async function releasePhotoClaim(userId, token) {
+  if (!userId || !token) return;
+  const mem = photoClaimMemory.get(userId);
+  if (mem && mem.token === token) photoClaimMemory.delete(userId);
+  if (redisConfig()) {
+    try {
+      const value = await redisCmd(["GET", photoClaimKey(userId)]);
+      if (value && String(value) === token) {
+        await redisCmd(["DEL", photoClaimKey(userId)]);
+      }
+    } catch (e) {}
+  }
+}
+async function setWaitingCoord(userId, coord) {
+  if (!userId || !coord) return;
+  photoCoordMemory.set(userId, {
+    coord: String(coord).trim(),
+    expiry: Date.now() + PHOTO_CLAIM_TTL_SECONDS * 1000,
+  });
+  if (redisConfig()) {
+    try {
+      await redisCmd(["SET", photoCoordKey(userId), String(coord).trim(),
+                      "EX", String(PHOTO_CLAIM_TTL_SECONDS)]);
+    } catch (e) {}
+  }
+}
+async function takeWaitingCoord(userId) {
+  if (!userId) return null;
+  const mem = photoCoordMemory.get(userId);
+  photoCoordMemory.delete(userId);
+  if (redisConfig()) {
+    try {
+      const value = await redisCmd(["GETDEL", photoCoordKey(userId)]);
+      if (value) return String(value);
+      if (mem && mem.expiry > Date.now()) return mem.coord;
+      return null;
+    } catch (e) {}
+    try {
+      const value = await redisCmd(["GET", photoCoordKey(userId)]);
+      if (value) {
+        await redisCmd(["DEL", photoCoordKey(userId)]).catch(() => {});
+        return String(value);
+      }
+    } catch (e) {}
+  }
+  return mem && mem.expiry > Date.now() ? mem.coord : null;
+}
+async function clearWaitingCoord(userId, coord) {
+  if (!userId) return;
+  const mem = photoCoordMemory.get(userId);
+  if (mem && (!coord || normalizeCoord(mem.coord) === normalizeCoord(coord))) {
+    photoCoordMemory.delete(userId);
+  }
+  if (redisConfig()) {
+    try {
+      if (!coord) {
+        await redisCmd(["DEL", photoCoordKey(userId)]);
+      } else {
+        const value = await redisCmd(["GET", photoCoordKey(userId)]);
+        if (value && normalizeCoord(value) === normalizeCoord(coord)) {
+          await redisCmd(["DEL", photoCoordKey(userId)]);
+        }
+      }
+    } catch (e) {}
+  }
+}
+async function setPhotoDone(userId, coord, status) {
+  if (!userId) return;
+  const done = { coord: normalizeCoord(coord), status: status || "merged" };
+  photoDoneMemory.set(userId, {
+    ...done, expiry: Date.now() + PHOTO_PENDING_TTL_SECONDS * 1000 });
+  if (redisConfig()) {
+    try {
+      await redisCmd(["SET", photoDoneKey(userId), JSON.stringify(done),
+                      "EX", String(PHOTO_PENDING_TTL_SECONDS)]);
+    } catch (e) {}
+  }
+}
+async function getPhotoDone(userId) {
+  if (!userId) return null;
+  const mem = photoDoneMemory.get(userId);
+  if (mem && mem.expiry > Date.now()) return mem;
+  if (mem) photoDoneMemory.delete(userId);
+  if (redisConfig()) {
+    try {
+      const value = await redisCmd(["GET", photoDoneKey(userId)]);
+      if (value) {
+        const done = JSON.parse(value);
+        photoDoneMemory.set(userId, {
+          ...done,
+          expiry: Date.now() + PHOTO_PENDING_TTL_SECONDS * 1000 });
+        return done;
+      }
+    } catch (e) {}
+  }
+  return null;
+}
+// 相片辨識完、輸出前等一下座標：座標 webhook 可能還在路上，
+// 等到就合併只出一筆；等不到才出無座標版並記 pending 等後補
+async function waitForWaitingCoord(userId) {
+  const deadline = Date.now() + envMs("PHOTO_COORD_GRACE_MS", 3000);
+  for (;;) {
+    const coord = await takeWaitingCoord(userId);
+    if (coord) return coord;
+    if (Date.now() >= deadline) return null;
+    await sleep(Math.min(envMs("PHOTO_COORD_POLL_MS", 250),
+                         Math.max(0, deadline - Date.now())));
+  }
+}
+
 async function handleImageEvent(event, opts) {
   const userId = event.source && event.source.userId;
-  let fields = null;
-  let usedVision = false;
+  // 辨識前先 claim：座標 webhook 在辨識期間到達時會登記等待合併，
+  // 不會自己先轉一筆、相片再轉一筆重複兩次
+  const claimToken = userId ? await acquirePhotoClaim(userId) : null;
   try {
-    const { buf, mime } = opts && opts.image
-      ? opts.image : await downloadLineImage(event.message);
-    if (process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY) {
-      try {
-        fields = await visionExtract(buf, mime);
-        usedVision = Boolean(fields && fields.species_en);
-      } catch (e) {
-        console.error("vision extract failed, OCR fallback:", e && e.message);
+    let fields = null;
+    let usedVision = false;
+    try {
+      const { buf, mime } = opts && opts.image
+        ? opts.image : await downloadLineImage(event.message);
+      if (process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY) {
+        try {
+          fields = await visionExtract(buf, mime);
+          usedVision = Boolean(fields && fields.species_en);
+        } catch (e) {
+          console.error("vision extract failed, OCR fallback:", e && e.message);
+        }
+      }
+      if (!usedVision) {
+        const text = opts && opts.ocrText != null
+          ? opts.ocrText : await ocrImage(buf);
+        fields = extractPhotoFields(text);
+      }
+    } catch (e) {
+      console.error("photo download/OCR failed:", e && e.message);
+    }
+    const report = synthesizePhotoReport(fields);
+    if (!report) {
+      // 等待中的座標一起結案，座標 webhook 不再另外輸出
+      const waiting = userId ? await takeWaitingCoord(userId) : null;
+      await replyOrPush(event, textReply(PHOTO_FAIL), opts);
+      if (waiting) await setPhotoDone(userId, waiting, "failed");
+      return;
+    }
+    const signature = userId ? await getSavedSignature(userId) : null;
+    // 座標來源：同批事件 opts.coord，或座標 webhook 先登記等待的座標
+    // （相片慢、座標先到／座標先貼、相片後到都合併，只轉一次完整版）
+    let coord = opts && opts.coord ? String(opts.coord).trim() : "";
+    if (coord && userId) await clearWaitingCoord(userId);
+    if (!coord && userId) coord = (await waitForWaitingCoord(userId)) || "";
+    const { texts, mismatched, borderRescueNote } = await parseSpawnText(
+      coord ? report + "\n" + coord : report,
+      event.timestamp || Date.now(), signature || DEFAULT_SIGNATURE);
+    if (!texts.length) {
+      await replyOrPush(event, textReply(PHOTO_FAIL), opts);
+      if (coord) await setPhotoDone(userId, coord, "failed");
+      return;
+    }
+    const note = coord
+      ? (usedVision ? null : PHOTO_OCR_NOTE_WITH_COORD)
+      : (usedVision ? PHOTO_VISION_NOTE : PHOTO_OCR_NOTE);
+    await sendSpawnMessages(event, texts, mismatched, note, opts,
+                            borderRescueNote);
+    if (coord) {
+      await clearPhotoPending(userId);
+      await markPhotoCoordConsumed(userId, coord);
+      // done 標記在釋放 claim 前寫好，等待中的座標 webhook 看到就收工
+      await setPhotoDone(userId, coord, "merged");
+    } else {
+      // 回覆成功才記 pending（replyOnly 偽造 payload 改不了狀態）；
+      // claim 釋放前先寫 pending，座標 webhook 才接得到後補流程
+      await setPhotoPending(userId, report);
+    }
+    logParse(userId, (coord ? "[photo+coord] " : "[photo] ") + report, texts);
+  } finally {
+    await releasePhotoClaim(userId, claimToken);
+  }
+}
+
+// 只貼一組座標：
+// - 相片處理中（claim 存在）：登記座標等待相片合併，自己不輸出
+// - 相片已出無座標版（pending report）：取走 pending 合併輸出完整版
+// - 座標先到、相片還沒 claim：先登記等待，相片隨後合併；
+//   等不到相片 claim 才回 false 走一般流程（使用說明），
+//   登記的座標保留一陣子，慢到的相片仍可合併
+// 回傳 true=已處理（已輸出或已登記等待），false=交回一般流程
+async function handleCoordOnlyEvent(event, opts, coord) {
+  const userId = event.source && event.source.userId;
+  if (!userId) return false;
+  if (await isPhotoCoordConsumed(userId, coord)) return true;
+  await setWaitingCoord(userId, coord);
+  const started = Date.now();
+  const orphanWaitMs = envMs("PHOTO_COORD_ORPHAN_WAIT_MS", 8000);
+  const totalWaitMs = envMs("PHOTO_COORD_WAIT_MS", 55000);
+  const pollMs = envMs("PHOTO_COORD_POLL_MS", 250);
+  let sawClaim = false;
+  let claimGoneSince = null;
+  for (;;) {
+    const claim = await getPhotoClaim(userId);
+    if (claim) {
+      // 相片處理中：座標已登記等待合併，這裡不輸出、只等 claim 結束
+      sawClaim = true;
+      claimGoneSince = null;
+    } else {
+      if (await isPhotoCoordConsumed(userId, coord)) {
+        await clearWaitingCoord(userId, coord);
+        return true;
+      }
+      const done = await getPhotoDone(userId);
+      if (done && done.coord === normalizeCoord(coord)) {
+        await clearWaitingCoord(userId, coord);
+        return true;
+      }
+      const pendingReport = await getPhotoPending(userId);
+      if (pendingReport) {
+        const taken = await takePhotoPending(userId);
+        if (taken) {
+          const signature = await getSavedSignature(userId);
+          const { texts, mismatched, borderRescueNote } =
+            await parseSpawnText(
+              taken + "\n" + coord,
+              event.timestamp || Date.now(),
+              signature || DEFAULT_SIGNATURE);
+          await sendSpawnMessages(event, texts, mismatched, null, opts,
+                                  borderRescueNote);
+          await clearWaitingCoord(userId, coord);
+          await markPhotoCoordConsumed(userId, coord);
+          await setPhotoDone(userId, coord, "merged");
+          if (texts.length) logParse(userId, "[photo+coord] " + coord, texts);
+          return true;
+        }
+        // pending 被別的座標 webhook 取走：等它寫 done/consumed
+      }
+      if (sawClaim) {
+        // 相片已結束：合併成功會有 done/consumed；給一點時間寫入，
+        // 逾時就收工不另外輸出（相片那筆就是唯一輸出）
+        if (claimGoneSince == null) claimGoneSince = Date.now();
+        if (Date.now() - claimGoneSince >=
+            envMs("PHOTO_COORD_SETTLE_MS", 1500)) {
+          return true;
+        }
+      } else if (Date.now() - started >= orphanWaitMs) {
+        return false; // 等不到相片：交回一般流程，座標登記保留
       }
     }
-    if (!usedVision) {
-      const text = opts && opts.ocrText != null
-        ? opts.ocrText : await ocrImage(buf);
-      fields = extractPhotoFields(text);
+    if (Date.now() - started >= totalWaitMs) {
+      // 相片還在處理：座標已登記，相片辨識完會合併，這裡不另外輸出
+      return true;
     }
-  } catch (e) {
-    console.error("photo download/OCR failed:", e && e.message);
+    await sleep(pollMs);
   }
-  const report = synthesizePhotoReport(fields);
-  if (!report) {
-    await replyOrPush(event, textReply(PHOTO_FAIL), opts);
-    return;
-  }
-  const signature = userId ? await getSavedSignature(userId) : null;
-  // 相片與座標一起來（同批事件或 opts.coord）：只轉一次完整版，
-  // 不要先轉無座標版、再轉補座標版重複兩次
-  const coord = opts && opts.coord ? String(opts.coord).trim() : "";
-  const { texts, mismatched, borderRescueNote } = await parseSpawnText(
-    coord ? report + "\n" + coord : report,
-    event.timestamp || Date.now(), signature || DEFAULT_SIGNATURE);
-  if (!texts.length) {
-    await replyOrPush(event, textReply(PHOTO_FAIL), opts);
-    return;
-  }
-  const note = coord
-    ? (usedVision ? null : PHOTO_OCR_NOTE_WITH_COORD)
-    : (usedVision ? PHOTO_VISION_NOTE : PHOTO_OCR_NOTE);
-  await sendSpawnMessages(event, texts, mismatched, note, opts,
-                          borderRescueNote);
-  if (coord) {
-    await clearPhotoPending(userId);
-    markPhotoCoordConsumed(userId, coord);
-  } else {
-    // 回覆成功才記 pending（replyOnly 偽造 payload 改不了狀態）
-    await setPhotoPending(userId, report);
-  }
-  logParse(userId, (coord ? "[photo+coord] " : "[photo] ") + report, texts);
 }
 
 async function handleEvent(event, opts) {
@@ -1150,25 +1495,10 @@ async function handleEvent(event, opts) {
     return;
   }
 
-  // 相片報怪後補座標：只貼一組座標 → 補上剛剛那隻的完整版
-  if (userId && /^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$/.test(raw)) {
-    // 同一組座標已補過（相片+座標一起轉完又重送）→ 不重複輸出
-    if (isPhotoCoordConsumed(userId, raw)) return;
-    const pendingReport = await getPhotoPending(userId);
-    if (pendingReport) {
-      const signature = await getSavedSignature(userId);
-      const { texts, mismatched, borderRescueNote } = await parseSpawnText(
-        pendingReport + "\n" + raw,
-        event.timestamp || Date.now(),
-        signature || DEFAULT_SIGNATURE
-      );
-      await sendSpawnMessages(event, texts, mismatched, null, opts,
-                              borderRescueNote);
-      await clearPhotoPending(userId);
-      markPhotoCoordConsumed(userId, raw);
-      if (texts.length) logParse(userId, "[photo+coord] " + raw, texts);
-      return;
-    }
+  // 相片＋座標：只貼一組座標 → 相片處理中就登記等待合併（只出一筆），
+  // 相片已出無座標版就補完整版，座標先到就等相片 claim 後合併
+  if (userId && COORD_ONLY_RE.test(raw)) {
+    if (await handleCoordOnlyEvent(event, opts, raw)) return;
   }
 
   // 等待輸入署名中：這一則存為署名（「取消」除外；怪訊除外，見下）
@@ -1470,6 +1800,15 @@ export const _test = {
   processedEvents,
   photoCoordConsumed,
   handleImageEvent,
+  handleCoordOnlyEvent,
+  acquirePhotoClaim,
+  releasePhotoClaim,
+  getPhotoClaim,
+  setWaitingCoord,
+  takeWaitingCoord,
+  photoClaimMemory,
+  photoCoordMemory,
+  photoDoneMemory,
   downloadLineImage,
   photoMemory,
   PHOTO_OCR_NOTE,
