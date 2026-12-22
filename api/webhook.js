@@ -1128,6 +1128,9 @@ function genderFromNameLeftCrop(text) {
       .test(firstLine)) {
     return "♂";
   }
+  // 實例「. PEE w29 ¢&1」：物種名整段被讀成亂碼、¢ 不在物種名前；
+  // nameLeft 裁切裡只要出現 ¢（非金額形狀、前面不緊貼數字）就是 ♂
+  if (/(?<![0-9])¢/.test(firstLine)) return "♂";
   return "";
 }
 // 裁切文字合併：banner 只補 size、nameLeft 補 gender 等空欄，
@@ -1598,6 +1601,18 @@ function extractPhotoFields(ocrText) {
         Tangrowth: "Holiday Wreath",
         Delibird: "Bow",
       }[species.en] || "";
+      // 帕底亞烏波聖誕帽同理（Winter Holiday 已知扮裝、OCR 看不到）；
+      // 只在 CP＋等級＋IV 公式 exact match 時推論（例 CP531 LV29
+      // IV100），欄位缺失/對不上不猜；形態由 normalize 依聖誕帽
+      // 判定 Paldean。OCR 回覆的裝扮提醒照舊保留。
+      if (!costumeEn && species.en === "Wooper" && cp != null &&
+          level != null && Array.isArray(iv) &&
+          calculateCpForFields({
+            species_en: "Wooper", form_en: formEn, gender,
+            level, iv,
+          }) === cp) {
+        costumeEn = "Santa Hat";
+      }
     }
   }
   const pvp = pvpRaw.map((p) => ({
@@ -2078,6 +2093,14 @@ function normalizePhotoFields(f) {
     iv_percent: num(f.iv_percent ?? f.ivPercent),
     iv, pvp,
   };
+  // 烏波形態補判定：PvP 沒土王、裝扮也沒讀到時，CP＋等級＋IV
+  // 公式 exact match（例 CP531 LV29 IV100）依 Winter Holiday
+  // 已知扮裝判定帕底亞烏波；對不上/欄位缺失不猜
+  if (!out.form_en && out.species_en.toLowerCase() === "wooper" &&
+      out.cp != null && out.level != null && Array.isArray(out.iv) &&
+      calculateCpForFields(out) === out.cp) {
+    out.form_en = "Paldean";
+  }
   // 等級沒讀到但 CP＋物種＋IV 齊全：exact match 唯一才反推等級
   // （名稱列裁切只讀到「¥miBwm30 CP550」這種形狀靠這步補 LV30）
   if (out.level == null) out.level = deriveLevelForFields(out);
