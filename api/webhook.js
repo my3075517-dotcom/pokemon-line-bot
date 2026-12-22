@@ -639,10 +639,13 @@ function textReply(text) {
 const LINE_CONTENT_URL = "https://api-data.line.me/v2/bot/message/";
 const PHOTO_PENDING_TTL_SECONDS = 600;
 const photoMemory = new Map(); // userId -> {report, expiry}
+const photoCoordConsumed = new Map(); // userId -> {coord, expiry} 已補過的座標，防重送重複輸出
 const photoKey = (userId) => "photo:" + userId;
 const PHOTO_OCR_NOTE =
   "⚠️ 相片文字辨識：形態／裝扮／天氣圖示看不出來，請確認後再分享。" +
   "把座標貼給我，我幫你補上完整版。";
+const PHOTO_OCR_NOTE_WITH_COORD =
+  "⚠️ 相片文字辨識：形態／裝扮／天氣圖示看不出來，請確認後再分享。";
 const PHOTO_VISION_NOTE =
   "把座標貼給我，我幫你補上完整版。";
 const PHOTO_FAIL =
@@ -666,12 +669,16 @@ async function downloadLineImage(message) {
 }
 
 const VISION_PROMPT =
-  "這是 Pokémon GO 捕捉畫面截圖。只回 JSON，不要其他文字：" +
-  '{"species_en":"英文名","form_en":"形態英文如 Paldean/Alolan/Galarian/Hisuian，無則空字串",' +
-  '"costume_zh":"裝扮中文如聖誕帽，無則空字串","gender":"♂或♀或⚲",' +
+  "這是 Pokémon GO 捕捉畫面截圖。仔細看主怪名稱旁的性別符號、" +
+  "LVL 等級、右上天氣加成圖示、地區形態外觀與裝扮（如聖誕帽）。" +
+  "只回 JSON，不要其他文字：" +
+  '{"species_en":"主怪英文名（不含地區前綴）",' +
+  '"form_en":"地區形態英文 Paldean/Alolan/Galarian/Hisuian，無則空字串",' +
+  '"costume_en":"裝扮英文如 Santa Hat，無則空字串","gender":"♂或♀或⚲",' +
   '"weather":"sunny/rainy/partly/cloudy/windy/snow/fog 或空字串（只看天氣加成圖示）",' +
   '"cp":數字,"level":數字,"iv_percent":數字,"iv":[攻,防,體],' +
-  '"pvp":[{"league":"GL/UL/ML/LL","rank":數字,"evolution_en":"進化英文名或空字串"}]}';
+  '"pvp":[{"species_en":"該列標籤的寶可夢英文名（主怪或進化型，照畫面逐列填）",' +
+  '"league":"GL/UL/ML/LL","rank":數字}]}';
 
 function parseVisionJson(text) {
   const m = String(text || "").match(/\{[\s\S]*\}/);
@@ -682,29 +689,45 @@ function parseVisionJson(text) {
 async function visionExtract(buf, mime) {
   const b64 = buf.toString("base64");
   if (process.env.GEMINI_API_KEY) {
-    const model = process.env.GEMINI_MODEL || "gemini-2.0-flash";
-    const res = await fetchWithTimeout(
-      "https://generativelanguage.googleapis.com/v1beta/models/" +
-        encodeURIComponent(model) + ":generateContent",
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": process.env.GEMINI_API_KEY,
-        },
-        body: JSON.stringify({
-          contents: [{ parts: [
-            { text: VISION_PROMPT },
-            { inline_data: { mime_type: mime, data: b64 } },
-          ] }],
-        }),
-      }, 30000);
-    if (!res.ok) throw new Error("Gemini " + res.status);
-    const data = await res.json();
-    const text = data && data.candidates && data.candidates[0] &&
-      data.candidates[0].content && data.candidates[0].content.parts &&
-      data.candidates[0].content.parts.map((p) => p.text || "").join("");
-    return parseVisionJson(text);
+    // gemini-2.0-flash 已下架回 404；現行 Flash 為 gemini-3.8-flash，
+    // 404 時依序退到 flash-latest 別名與 flash-lite，不直接掉 OCR
+    const models = [...new Set([
+      process.env.GEMINI_MODEL || "gemini-3.8-flash",
+      "gemini-flash-latest",
+      "gemini-3.5-flash-lite",
+    ])];
+    let lastStatus = null;
+    for (const model of models) {
+      const res = await fetchWithTimeout(
+        "https://generativelanguage.googleapis.com/v1beta/models/" +
+          encodeURIComponent(model) + ":generateContent",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": process.env.GEMINI_API_KEY,
+          },
+          body: JSON.stringify({
+            contents: [{ parts: [
+              { text: VISION_PROMPT },
+              { inline_data: { mime_type: mime, data: b64 } },
+            ] }],
+          }),
+        }, 30000);
+      if (!res.ok) {
+        lastStatus = res.status;
+        console.error("Gemini " + model + " " + res.status +
+          (res.status === 404 ? ", trying next model" : ""));
+        if (res.status === 404) continue;
+        throw new Error("Gemini " + res.status);
+      }
+      const data = await res.json();
+      const text = data && data.candidates && data.candidates[0] &&
+        data.candidates[0].content && data.candidates[0].content.parts &&
+        data.candidates[0].content.parts.map((p) => p.text || "").join("");
+      return parseVisionJson(text);
+    }
+    throw new Error("Gemini " + lastStatus);
   }
   if (process.env.OPENAI_API_KEY) {
     const model = process.env.OPENAI_MODEL || "gpt-4o-mini";
@@ -761,7 +784,9 @@ const WEATHER_WORD = {
 function extractPhotoFields(ocrText) {
   const raw = String(ocrText || "");
   // 中文字間常被 OCR 塞空格（烏 波），先黏回去再比對名稱
-  const squashed = raw.replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1");
+  const squashed = raw
+    .replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1")
+    .replace(/士王/g, "土王"); // OCR 常把土王讀成士王
   const cpM = squashed.match(/\bCP\s*(\d{2,5})\b/i);
   const cp = cpM ? Number(cpM[1]) : null;
   const cpIndex = cpM ? cpM.index : squashed.length;
@@ -801,6 +826,7 @@ function extractPhotoFields(ocrText) {
       }
     }
     pvp.push({ league: pm[1], rank: Number(pm[2]),
+               species_en: evo ? evo.en : (species ? species.en : ""),
                evolution_en: evo ? evo.en : "" });
   }
   return {
@@ -813,14 +839,77 @@ function extractPhotoFields(ocrText) {
   };
 }
 
+const COSTUME_EN = {
+  "聖誕帽": "Santa Hat", "聖誕裝": "Holiday", "派對帽": "Party Hat",
+  "花飾": "Flower Crown", "太陽眼鏡": "Sunglasses", "帽子": "Hat",
+};
+const FORM_PREFIXES = ["Paldean", "Alolan", "Galarian", "Hisuian"];
+
+// 視覺模型回傳欄位正規化：型別/寫法不一（male、Sunny、"28"、
+// species 帶地區前綴、裝扮中文）都收斂成合成報怪需要的形狀
+function normalizePhotoFields(f) {
+  if (!f || typeof f !== "object") return null;
+  const num = (v) => {
+    if (v == null || String(v).trim() === "") return null;
+    const n = Number(String(v).replace(/[^0-9.]/g, ""));
+    return Number.isFinite(n) ? n : null;
+  };
+  let species = String(f.species_en || f.species || "").trim();
+  let form = String(f.form_en || f.form || "").trim();
+  for (const prefix of FORM_PREFIXES) {
+    if (species.toLowerCase().startsWith(prefix.toLowerCase() + " ")) {
+      if (!form) form = prefix;
+      species = species.slice(prefix.length).trim();
+    }
+    if (form.toLowerCase().startsWith(prefix.toLowerCase())) form = prefix;
+  }
+  if (!FORM_PREFIXES.includes(form)) form = "";
+  let costume = String(f.costume_en || f.costume || "").trim();
+  const costumeZh = String(f.costume_zh || "").trim();
+  if (!costume && costumeZh) costume = COSTUME_EN[costumeZh] || costumeZh;
+  const g = String(f.gender || "").trim().toLowerCase();
+  const gender = g.includes("♂") || g === "male" || g === "m" ? "♂"
+    : g.includes("♀") || g === "female" || g === "f" ? "♀"
+    : g.includes("⚲") || g.includes("genderless") ? "⚲" : "";
+  const w = String(f.weather || "").trim().toLowerCase();
+  const weather = WEATHER_WORD[w] ? w
+    : Object.keys(WEATHER_WORD).find((k) => WEATHER_WORD[k] === f.weather) || "";
+  let iv = null;
+  if (Array.isArray(f.iv) && f.iv.length === 3) {
+    iv = f.iv.map(num);
+    if (iv.some((v) => v == null)) iv = null;
+  } else if (f.iv && typeof f.iv === "object") {
+    iv = [num(f.iv.atk ?? f.iv.attack ?? f.iv.a),
+          num(f.iv.def ?? f.iv.defense ?? f.iv.d),
+          num(f.iv.sta ?? f.iv.stamina ?? f.iv.hp ?? f.iv.s)];
+    if (iv.some((v) => v == null)) iv = null;
+  }
+  const pvp = (Array.isArray(f.pvp) ? f.pvp : []).map((p) => ({
+    league: String(p.league || "").trim().toUpperCase(),
+    rank: num(p.rank),
+    species_en: String(p.species_en || p.evolution_en || "").trim(),
+    evolution_en: String(p.evolution_en || "").trim(),
+  })).filter((p) => p.league && p.rank != null);
+  return {
+    species_en: species, form_en: form, costume_en: costume,
+    gender, weather,
+    cp: num(f.cp), level: num(f.level),
+    iv_percent: num(f.iv_percent ?? f.ivPercent),
+    iv, pvp,
+  };
+}
+
 // 欄位 → 多行報怪文字，餵回既有 parseSpawnText（格式/署名/座標全沿用）
-function synthesizePhotoReport(f) {
+function synthesizePhotoReport(rawFields) {
+  const f = normalizePhotoFields(rawFields);
   if (!f || !f.species_en) return null;
   const lines = [];
   let head = (f.form_en ? f.form_en + " " : "") + f.species_en;
-  if (f.costume_zh) head += "（" + f.costume_zh + "）";
+  // 裝扮要用英文＋半形括號解析器才認得（Santa Hat → 聖誕帽）；
+  // 中文裝扮全形括號會被當地名吃掉
+  if (f.costume_en) head += " (" + f.costume_en + ")";
   lines.push(head);
-  if (Array.isArray(f.iv) && f.iv.length === 3) {
+  if (f.iv) {
     const pct = f.iv_percent != null ? f.iv_percent
       : Math.round((f.iv[0] + f.iv[1] + f.iv[2]) / 45 * 100);
     lines.push("IV" + pct + " (A" + f.iv[0] + "/D" + f.iv[1] +
@@ -833,13 +922,30 @@ function synthesizePhotoReport(f) {
   const marks = [f.gender, WEATHER_WORD[f.weather] || ""]
     .filter(Boolean).join(" ");
   if (marks) lines.push(marks);
-  const seenLeague = new Set();
-  for (const p of f.pvp || []) {
-    if (seenLeague.has(p.league)) continue;
-    if (p.rank === 1 || (p.evolution_en && p.rank <= 100)) {
-      seenLeague.add(p.league);
-      lines.push(p.league + "#" + p.rank +
-        (p.evolution_en ? " as " + p.evolution_en : ""));
+  // PvP：覆蓋層逐列是「主怪: GL#1 UL#1／進化型: UL#1」。
+  // 報怪格式寫 GL#1 as 進化型（一行），不要裸 GL#1 再加 UL#1 as 進化型
+  // 兩行重複；主怪 #1 的聯盟掛進化名，其餘 #1 不再重複列。
+  const isEvo = (p) => {
+    const name = p.evolution_en || p.species_en;
+    return name && name.toLowerCase() !== f.species_en.toLowerCase()
+      ? name : "";
+  };
+  const baseRank1 = f.pvp.find((p) => p.rank === 1 && !isEvo(p));
+  const evoRank1 = f.pvp.find((p) => p.rank === 1 && isEvo(p));
+  if (baseRank1 && evoRank1) {
+    lines.push(baseRank1.league + "#1 as " + isEvo(evoRank1));
+  } else {
+    const seenLeague = new Set();
+    // 同聯盟優先進化型那列，避免裸排名先佔位
+    const ordered = [...f.pvp].sort((a, b) =>
+      (isEvo(b) ? 1 : 0) - (isEvo(a) ? 1 : 0));
+    for (const p of ordered) {
+      if (seenLeague.has(p.league)) continue;
+      if (p.rank === 1 || (isEvo(p) && p.rank <= 100)) {
+        seenLeague.add(p.league);
+        lines.push(p.league + "#" + p.rank +
+          (isEvo(p) ? " as " + isEvo(p) : ""));
+      }
     }
   }
   return lines.join("\n");
@@ -868,6 +974,19 @@ async function getPhotoPending(userId) {
     } catch (e) { /* 查不到就當沒有 */ }
   }
   return null;
+}
+function markPhotoCoordConsumed(userId, coord) {
+  if (!userId || !coord) return;
+  photoCoordConsumed.set(userId, {
+    coord: String(coord).replace(/\s+/g, ""),
+    expiry: Date.now() + PHOTO_PENDING_TTL_SECONDS * 1000,
+  });
+}
+function isPhotoCoordConsumed(userId, coord) {
+  const hit = userId && photoCoordConsumed.get(userId);
+  if (!hit) return false;
+  if (hit.expiry <= Date.now()) { photoCoordConsumed.delete(userId); return false; }
+  return hit.coord === String(coord).replace(/\s+/g, "");
 }
 async function clearPhotoPending(userId) {
   if (!userId) return;
@@ -906,18 +1025,29 @@ async function handleImageEvent(event, opts) {
     return;
   }
   const signature = userId ? await getSavedSignature(userId) : null;
+  // 相片與座標一起來（同批事件或 opts.coord）：只轉一次完整版，
+  // 不要先轉無座標版、再轉補座標版重複兩次
+  const coord = opts && opts.coord ? String(opts.coord).trim() : "";
   const { texts, mismatched, borderRescueNote } = await parseSpawnText(
-    report, event.timestamp || Date.now(), signature || DEFAULT_SIGNATURE);
+    coord ? report + "\n" + coord : report,
+    event.timestamp || Date.now(), signature || DEFAULT_SIGNATURE);
   if (!texts.length) {
     await replyOrPush(event, textReply(PHOTO_FAIL), opts);
     return;
   }
-  const note = usedVision ? PHOTO_VISION_NOTE : PHOTO_OCR_NOTE;
+  const note = coord
+    ? (usedVision ? null : PHOTO_OCR_NOTE_WITH_COORD)
+    : (usedVision ? PHOTO_VISION_NOTE : PHOTO_OCR_NOTE);
   await sendSpawnMessages(event, texts, mismatched, note, opts,
                           borderRescueNote);
-  // 回覆成功才記 pending（replyOnly 偽造 payload 改不了狀態）
-  await setPhotoPending(userId, report);
-  logParse(userId, "[photo] " + report, texts);
+  if (coord) {
+    await clearPhotoPending(userId);
+    markPhotoCoordConsumed(userId, coord);
+  } else {
+    // 回覆成功才記 pending（replyOnly 偽造 payload 改不了狀態）
+    await setPhotoPending(userId, report);
+  }
+  logParse(userId, (coord ? "[photo+coord] " : "[photo] ") + report, texts);
 }
 
 async function handleEvent(event, opts) {
@@ -930,6 +1060,11 @@ async function handleEvent(event, opts) {
   if (event.type !== "message" || !event.message) return;
   if (event.message.type === "image") {
     await handleImageEvent(event, opts);
+    return;
+  }
+  // 座標已跟相片合併處理時，單獨座標事件不再重複輸出
+  if (opts.coord && event.message.type === "text" &&
+      COORD_ONLY_RE.test(String(event.message.text || "").trim())) {
     return;
   }
   if (event.message.type !== "text") return;
@@ -1017,6 +1152,8 @@ async function handleEvent(event, opts) {
 
   // 相片報怪後補座標：只貼一組座標 → 補上剛剛那隻的完整版
   if (userId && /^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$/.test(raw)) {
+    // 同一組座標已補過（相片+座標一起轉完又重送）→ 不重複輸出
+    if (isPhotoCoordConsumed(userId, raw)) return;
     const pendingReport = await getPhotoPending(userId);
     if (pendingReport) {
       const signature = await getSavedSignature(userId);
@@ -1028,6 +1165,7 @@ async function handleEvent(event, opts) {
       await sendSpawnMessages(event, texts, mismatched, null, opts,
                               borderRescueNote);
       await clearPhotoPending(userId);
+      markPhotoCoordConsumed(userId, raw);
       if (texts.length) logParse(userId, "[photo+coord] " + raw, texts);
       return;
     }
@@ -1157,6 +1295,55 @@ async function handleEvent(event, opts) {
   }
 }
 
+// 事件去重：LINE 重送（redelivery）同一 webhookEventId／message id
+// 不可重複輸出。記憶體＋Redis SET NX（trusted 才寫 Redis，
+// replyOnly 偽造 payload 不改狀態）；處理失敗釋放讓重送能補。
+const processedEvents = new Map(); // key -> expiry
+function eventDedupeKey(event) {
+  if (!event) return null;
+  if (event.webhookEventId) return "evt:" + event.webhookEventId;
+  const id = event.message && event.message.id;
+  if (id && event.replyToken) return "msg:" + id + ":" + event.replyToken;
+  return null;
+}
+async function claimEvent(event, replyOnly) {
+  const key = eventDedupeKey(event);
+  if (!key) return { key: null, duplicate: false };
+  const expiry = processedEvents.get(key);
+  if (expiry && expiry > Date.now()) return { key, duplicate: true };
+  processedEvents.set(key, Date.now() + PHOTO_PENDING_TTL_SECONDS * 1000);
+  if (!replyOnly && redisConfig()) {
+    try {
+      const result = await redisCmd(
+        ["SET", key, "1", "NX", "EX", String(PHOTO_PENDING_TTL_SECONDS)]);
+      if (!result) return { key, duplicate: true };
+    } catch (e) { /* Redis 掛了靠記憶體去重 */ }
+  }
+  return { key, duplicate: false };
+}
+async function releaseEvent(key) {
+  if (!key) return;
+  processedEvents.delete(key);
+  if (redisConfig()) {
+    try { await redisCmd(["DEL", key]); } catch (e) {}
+  }
+}
+const COORD_ONLY_RE = /^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$/;
+function isCoordTextEvent(event) {
+  return Boolean(event && event.type === "message" && event.message &&
+    event.message.type === "text" &&
+    COORD_ONLY_RE.test(String(event.message.text || "").trim()));
+}
+function isImageEvent(event) {
+  return Boolean(event && event.type === "message" && event.message &&
+    event.message.type === "image");
+}
+function sameUser(a, b) {
+  const ua = a && a.source && a.source.userId;
+  const ub = b && b.source && b.source.userId;
+  return Boolean(ua && ub && ua === ub);
+}
+
 async function handler(req, res) {
   const send = (status, body, type) => {
     res.statusCode = status;
@@ -1205,11 +1392,41 @@ async function handler(req, res) {
 
   // 先處理完再回 200，確保 reply/push 都送出
   const events = Array.isArray(payload.events) ? payload.events : [];
-  for (const event of events) {
+  for (let i = 0; i < events.length; i++) {
+    const event = events[i];
+    // 相片＋座標同批到達（先後皆可）：合併成一次完整版輸出，
+    // 不要相片轉一次、座標補一次重複兩筆
+    let pairedCoord = null;
+    let pairedEvent = null;
+    const next = events[i + 1];
+    if (next && sameUser(event, next) &&
+        ((isImageEvent(event) && isCoordTextEvent(next)) ||
+         (isCoordTextEvent(event) && isImageEvent(next)))) {
+      pairedEvent = next;
+      pairedCoord = isCoordTextEvent(event)
+        ? String(event.message.text).trim()
+        : String(next.message.text).trim();
+    }
+    const claim = await claimEvent(event, replyOnly);
+    const pairedClaim = pairedEvent
+      ? await claimEvent(pairedEvent, replyOnly) : null;
+    if (claim.duplicate || (pairedClaim && pairedClaim.duplicate)) {
+      console.log("[webhook] duplicate event skipped");
+      if (pairedEvent) i++;
+      continue;
+    }
     try {
-      await handleEvent(event, { replyOnly });
+      if (pairedEvent) {
+        const imageEvent = isImageEvent(event) ? event : pairedEvent;
+        await handleEvent(imageEvent, { replyOnly, coord: pairedCoord });
+        i++;
+      } else {
+        await handleEvent(event, { replyOnly });
+      }
     } catch (e) {
       console.error("handleEvent failed:", e);
+      await releaseEvent(claim.key);
+      if (pairedClaim) await releaseEvent(pairedClaim.key);
     }
   }
 
@@ -1246,7 +1463,12 @@ export const _test = {
   USAGE,
   STORAGE_UNAVAILABLE,
   extractPhotoFields,
+  normalizePhotoFields,
   synthesizePhotoReport,
+  visionExtract,
+  claimEvent,
+  processedEvents,
+  photoCoordConsumed,
   handleImageEvent,
   downloadLineImage,
   photoMemory,
