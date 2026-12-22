@@ -3300,6 +3300,48 @@ async function postEvent(text, replyToken, userId) {
     assert.ok(delibirdParsed.texts[0].includes("𝑼𝑻𝑪+7"),
       "Delibird UTC+7: " + delibirdParsed.texts[0]);
 
+    // 體型：截圖橫幅超巨大！=XXL、超迷你！=XXS，H/W 標記照原樣
+    for (const word of ["超巨大！/It's huge! 是 XXL",
+                        "超迷你！/It's tiny! 是 XXS",
+                        "HXXL/WXXL", '"size"']) {
+      assert.ok(_test.VISION_PROMPT.includes(word),
+        "vision prompt size banner: " + word);
+    }
+    assert.strictEqual(_test.normalizeSize("超巨大！"), "XXL");
+    assert.strictEqual(_test.normalizeSize("It's huge!"), "XXL");
+    assert.strictEqual(_test.normalizeSize("超迷你！"), "XXS");
+    assert.strictEqual(_test.normalizeSize("It's tiny!"), "XXS");
+    assert.strictEqual(_test.normalizeSize("hxxl / wxxl"), "HXXL/WXXL");
+    assert.strictEqual(_test.normalizeSize(""), "");
+    const xxlReport = _test.synthesizePhotoReport({
+      species_en: "Wooper", form_en: "Paldean",
+      costume_en: "Santa Hat", size: "XXL",
+      cp: 596, level: 33, iv: [15, 15, 15],
+      pvp: [{ species_en: "Wooper", league: "GL", rank: 1 },
+            { species_en: "Clodsire", league: "UL", rank: 1 }],
+    });
+    assert.ok(xxlReport.includes("Size: XXL"),
+      "vision size XXL in synth: " + xxlReport);
+    const xxlParsed = await _test.parseSpawnText(xxlReport, Date.now(), "");
+    assert.ok(/^XXL$/m.test(xxlParsed.texts[0]),
+      "vision size XXL in output: " + xxlParsed.texts[0]);
+    assert.ok(!xxlParsed.texts[0].includes("📏"),
+      "vision size no ruler when source has none: " + xxlParsed.texts[0]);
+    const hwReport = _test.synthesizePhotoReport({
+      species_en: "Wooper", size: "HXXL/WXXL",
+      cp: 596, level: 33, iv: [15, 15, 15], pvp: [],
+    });
+    const hwParsed = await _test.parseSpawnText(hwReport, Date.now(), "");
+    assert.ok(hwParsed.texts[0].includes("HXXL/WXXL"),
+      "vision H/W size in output: " + hwParsed.texts[0]);
+    // OCR fallback 也認橫幅
+    assert.strictEqual(
+      _test.extractPhotoFields("烏波 CP 596 超巨大！ 100% 15/15/15").size,
+      "XXL", "OCR 超巨大 XXL");
+    assert.strictEqual(
+      _test.extractPhotoFields("烏波 CP 596 超迷你！ 100% 15/15/15").size,
+      "XXS", "OCR 超迷你 XXS");
+
     // 裝扮目錄：相似裝扮要分清（花冠/花圈/花環、蝴蝶結/緞帶/領結、
     // 墨鏡/眼鏡/護目鏡、圍巾/披風），中文名都要翻出來
     for (const word of ["Flower Crown", "Flower Lei", "Bow Tie", "Ribbon",
