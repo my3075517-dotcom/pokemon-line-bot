@@ -1000,7 +1000,7 @@ async function visionExtract(buf, mime) {
 // tesseract worker 單例（warm lambda 重用）；語言資料下載到 /tmp 快取，
 // 冷啟動第一次會慢，reply token 過期就走 push 補送（sendSpawnMessages）
 let ocrWorkerPromise = null;
-async function ocrImage(buf) {
+async function getOcrWorker() {
   if (!ocrWorkerPromise) {
     ocrWorkerPromise = (async () => {
       const Tesseract = (await import("tesseract.js")).default;
@@ -1010,13 +1010,202 @@ async function ocrImage(buf) {
     })();
     ocrWorkerPromise.catch(() => { ocrWorkerPromise = null; });
   }
-  const worker = await ocrWorkerPromise;
+  return ocrWorkerPromise;
+}
+async function ocrRecognize(buf, opts) {
+  const worker = await getOcrWorker();
+  const o = opts || {};
+  try {
+    if (o.psm && worker.setParameters) {
+      await worker.setParameters({ tessedit_pageseg_mode: String(o.psm) });
+    }
+    const options = o.rectangle ? { rectangle: o.rectangle } : undefined;
+    const result = await raceTimeout(worker.recognize(buf, options),
+      envMs("PHOTO_OCR_TIMEOUT_MS", o.timeoutMs || 12000));
+    const data = result && result.data;
+    return data && data.text ? data.text : "";
+  } finally {
+    if (o.psm && worker.setParameters) {
+      try {
+        await worker.setParameters({ tessedit_pageseg_mode: "3" });
+      } catch (e) {}
+    }
+  }
+}
+async function ocrImage(buf) {
   // OCR 冷啟動/辨識太慢就放棄（worker 背景繼續，下次 warm 就快），
   // 不要讓使用者等一分鐘才收到失敗訊息
-  const result = await raceTimeout(worker.recognize(buf),
-    envMs("PHOTO_OCR_TIMEOUT_MS", 12000));
-  const data = result && result.data;
-  return data && data.text ? data.text : "";
+  return ocrRecognize(buf);
+}
+
+// 圖片尺寸（PNG/JPEG/WebP/GIF header）：裁切座標換算用，不需影像函式庫
+function imageSize(buf) {
+  if (!buf || buf.length < 10) return null;
+  const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
+  if (b.length >= 24 && b[0] === 0x89 && b.toString("ascii", 1, 4) === "PNG") {
+    return { width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
+  }
+  if (b.toString("ascii", 0, 3) === "GIF") {
+    return { width: b.readUInt16LE(6), height: b.readUInt16LE(8) };
+  }
+  if (b.toString("ascii", 0, 4) === "RIFF" &&
+      b.toString("ascii", 8, 12) === "WEBP") {
+    const kind = b.toString("ascii", 12, 16);
+    if (kind === "VP8X") {
+      return { width: 1 + b.readUIntLE(24, 3),
+               height: 1 + b.readUIntLE(27, 3) };
+    }
+    if (kind === "VP8L") {
+      const bits = b.readUInt32LE(21);
+      return { width: 1 + (bits & 0x3fff),
+               height: 1 + ((bits >> 14) & 0x3fff) };
+    }
+    if (kind === "VP8 ") {
+      return { width: b.readUInt16LE(26) & 0x3fff,
+               height: b.readUInt16LE(28) & 0x3fff };
+    }
+    return null;
+  }
+  if (b[0] === 0xff && b[1] === 0xd8) {
+    let i = 2;
+    while (i + 9 < b.length) {
+      if (b[i] !== 0xff) { i++; continue; }
+      const marker = b[i + 1];
+      if (marker >= 0xc0 && marker <= 0xcf &&
+          marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+        return { height: b.readUInt16BE(i + 5),
+                 width: b.readUInt16BE(i + 7) };
+      }
+      const len = b.readUInt16BE(i + 2);
+      if (len < 2) break;
+      i += 2 + len;
+    }
+  }
+  return null;
+}
+
+// Pokemod 截圖裁切區（比例座標，2026-12-22 烏波兩張實測版面）：
+// 全圖 OCR 讀不到超巨大橫幅／♂／帕底亞（文字根本沒進 raw），
+// 裁小區＋單行/區塊 PSM 重讀：banner=畫面中央體型橫幅、
+// nameLeft=名稱列左段（性別符號＋物種名＋等級）、
+// nameBar=名稱列整條（CP/IV）、overlay=上方覆蓋層（物種/等級/三圍/PvP）
+const OCR_CROP_DEFS = [
+  { name: "banner", psm: "7", x0: 0.12, x1: 0.88, y0: 0.26, y1: 0.44 },
+  { name: "nameLeft", psm: "6", x0: 0.12, x1: 0.62, y0: 0.30, y1: 0.42 },
+  { name: "nameBar", psm: "6", x0: 0.03, x1: 0.97, y0: 0.29, y1: 0.44 },
+  { name: "overlay", psm: "6", x0: 0.15, x1: 0.85, y0: 0.04, y1: 0.27 },
+];
+function ocrCropRects(width, height) {
+  if (!width || !height) return [];
+  return OCR_CROP_DEFS.map((d) => {
+    const left = Math.max(0, Math.floor(d.x0 * width));
+    const top = Math.max(0, Math.floor(d.y0 * height));
+    return {
+      name: d.name, psm: d.psm, left, top,
+      width: Math.min(width - left, Math.ceil((d.x1 - d.x0) * width)),
+      height: Math.min(height - top, Math.ceil((d.y1 - d.y0) * height)),
+    };
+  });
+}
+// 裁切文字合併：banner 只補 size、nameLeft 補 gender 等空欄，
+// 不覆蓋全圖已讀到的值；物種衝突時只補空欄不硬合
+function mergeOcrCropFields(baseFields, cropTexts) {
+  let fields = normalizePhotoFields(baseFields) ||
+    normalizePhotoFields({});
+  for (const text of cropTexts || []) {
+    const crop = extractPhotoFields(text);
+    const merged = mergePhotoFields(fields, crop);
+    if (merged) { fields = merged; continue; }
+    const c = normalizePhotoFields(crop);
+    if (!c) continue;
+    for (const key of ["species_en", "form_en", "costume_en", "gender",
+                       "weather", "size"]) {
+      if (!fields[key] && c[key]) fields[key] = c[key];
+    }
+    for (const key of ["cp", "level", "iv_percent", "iv"]) {
+      if (fields[key] == null && c[key] != null) fields[key] = c[key];
+    }
+    if (!(fields.pvp || []).length && (c.pvp || []).length) {
+      fields.pvp = c.pvp;
+    }
+    fields = normalizePhotoFields(fields);
+  }
+  return fields;
+}
+// sharp 有裝就裁切＋放大 3 倍＋灰階正規化再 OCR（性別符號小、
+// 橫幅白字壓綠地，放大預處理讀得到）；沒裝就用 tesseract
+// rectangle 原圖裁切＋PSM，不讓部署因缺套件壞掉
+let sharpPromise = null;
+async function loadSharp() {
+  if (!sharpPromise) {
+    sharpPromise = import("sharp")
+      .then((m) => m.default || m)
+      .catch(() => null);
+  }
+  return sharpPromise;
+}
+async function ocrCrop(buf, rect) {
+  const sharp = await loadSharp();
+  if (sharp) {
+    try {
+      const cropped = await sharp(buf)
+        .extract({ left: rect.left, top: rect.top,
+                   width: rect.width, height: rect.height })
+        .resize({ width: rect.width * 3 })
+        .grayscale().normalize().sharpen()
+        .png().toBuffer();
+      return await ocrRecognize(cropped,
+        { psm: rect.psm, timeoutMs: 8000 });
+    } catch (e) {
+      console.error("sharp crop failed, rectangle fallback:",
+        e && e.message);
+    }
+  }
+  return ocrRecognize(buf, {
+    psm: rect.psm, timeoutMs: 8000,
+    rectangle: { left: rect.left, top: rect.top,
+                 width: rect.width, height: rect.height },
+  });
+}
+// 全圖 OCR＋缺欄裁切重讀：size/gender 缺跑 banner+nameLeft，
+// 物種/等級/IV 缺跑 overlay，CP/gender 仍缺跑 nameBar。
+// 兩張截圖是特尺，但 XXL/XXS 必須由橫幅裁切讀出來，不用張數猜；
+// 一張截圖橫幅區讀不到字就維持非特尺。
+async function ocrImageFields(buf) {
+  const text = await ocrImage(buf);
+  let fields = extractPhotoFields(text);
+  const size = imageSize(buf);
+  const cropTexts = [];
+  if (size) {
+    const rects = Object.fromEntries(
+      ocrCropRects(size.width, size.height).map((r) => [r.name, r]));
+    const plan = [];
+    if (!fields.size || !fields.gender) plan.push("banner", "nameLeft");
+    if (!fields.species_en || fields.level == null || !fields.iv) {
+      plan.push("overlay");
+    }
+    for (const name of [...new Set(plan)]) {
+      try {
+        const cropText = await ocrCrop(buf, rects[name]);
+        cropTexts.push(cropText);
+        fields = mergeOcrCropFields(fields, [cropText]);
+      } catch (e) {
+        console.error("ocr crop failed:", name, e && e.message);
+      }
+      if (fields.size && fields.gender && fields.species_en &&
+          fields.level != null && fields.iv) break;
+    }
+    if (!fields.gender || fields.cp == null) {
+      try {
+        const cropText = await ocrCrop(buf, rects.nameBar);
+        cropTexts.push(cropText);
+        fields = mergeOcrCropFields(fields, [cropText]);
+      } catch (e) {
+        console.error("ocr crop failed: nameBar", e && e.message);
+      }
+    }
+  }
+  return { fields, text, cropTexts };
 }
 
 const WEATHER_WORD = {
@@ -1812,6 +2001,15 @@ function normalizePhotoFields(f) {
   })).filter((p) => p.league && p.rank != null);
   const size = normalizeSize(f.size || f.size_en || f.size_banner ||
     f.banner || f.size_text);
+  // 烏波形態判定：文字只寫「烏波」沒寫帕底亞，但 PvP 列有土王
+  // （只有帕底亞烏波進化土王）或聖誕帽扮裝（只有帕底亞版）時
+  // 就是帕底亞烏波，屬性 ☠️🌍 不能當一般烏波 💧🌍
+  if (!form && species.toLowerCase() === "wooper" &&
+      (costume === "Santa Hat" || pvp.some((p) =>
+        /clodsire/i.test(p.evolution_en || "") ||
+        /clodsire/i.test(p.species_en || "")))) {
+    form = "Paldean";
+  }
   return {
     species_en: species, form_en: form, costume_en: costume,
     gender, weather, size,
@@ -2370,10 +2568,21 @@ async function recognizePhoto(event, opts) {
       }
     }
     if (!usedVision) {
-      const text = opts && opts.ocrText != null
-        ? opts.ocrText : await ocrImage(buf);
-      fields = extractPhotoFields(text);
-      if (!opts || opts.ocrText == null) logOcrDebug(text, fields);
+      if (opts && opts.ocrText != null) {
+        fields = extractPhotoFields(opts.ocrText);
+        if (Array.isArray(opts.ocrCropTexts)) {
+          fields = mergeOcrCropFields(fields, opts.ocrCropTexts);
+        }
+      } else {
+        const ocr = await ocrImageFields(buf);
+        fields = ocr.fields;
+        logOcrDebug(ocr.text, fields);
+        if (ocr.cropTexts.length) {
+          console.log("[photo-ocr] crops: " +
+            JSON.stringify(ocr.cropTexts.map((t) =>
+              String(t || "").slice(0, 200))));
+        }
+      }
     }
   } catch (e) {
     console.error("photo download/OCR failed:", e && e.message);
@@ -3203,6 +3412,9 @@ export const _test = {
   USAGE,
   STORAGE_UNAVAILABLE,
   extractPhotoFields,
+  imageSize,
+  ocrCropRects,
+  mergeOcrCropFields,
   logOcrDebug,
   normalizePhotoFields,
   mergePhotoFields,

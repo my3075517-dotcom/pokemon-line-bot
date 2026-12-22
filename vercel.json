@@ -1,1 +1,1 @@
-{"functions":{"api/webhook.js":{"includeFiles":"node_modules/{tesseract.js,tesseract.js-core}/**","maxDuration":60}}}
+{"functions": {"api/webhook.js": {"includeFiles": "node_modules/{tesseract.js,tesseract.js-core,sharp,@img}/**", "maxDuration": 60}}}

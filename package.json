@@ -1,1 +1,17 @@
-{"dependencies":{"tesseract.js":"^6.0.1"},"description":"LINE 機器人：Pokémon GO 報怪解析 webhook","engines":{"node":">=18"},"name":"pokemon-spawn-parser-line-bot","private":true,"scripts":{"test":"node test/webhook.test.mjs"},"type":"module","version":"1.0.0"}
+{
+  "dependencies": {
+    "tesseract.js": "^6.0.1",
+    "sharp": "^0.33.5"
+  },
+  "description": "LINE 機器人：Pokémon GO 報怪解析 webhook",
+  "engines": {
+    "node": ">=18"
+  },
+  "name": "pokemon-spawn-parser-line-bot",
+  "private": true,
+  "scripts": {
+    "test": "node test/webhook.test.mjs"
+  },
+  "type": "module",
+  "version": "1.0.0"
+}
