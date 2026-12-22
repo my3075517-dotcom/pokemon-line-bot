@@ -6,6 +6,13 @@ process.env.LINE_CHANNEL_SECRET = "test-secret";
 process.env.LINE_CHANNEL_ACCESS_TOKEN = "test-token";
 process.env.UPSTASH_REDIS_REST_URL = "https://redis.test";
 process.env.UPSTASH_REDIS_REST_TOKEN = "test-redis-token";
+// 相片＋座標合併等待時間縮短，測試不拖
+process.env.PHOTO_COORD_GRACE_MS = "300";
+process.env.PHOTO_COORD_ORPHAN_WAIT_MS = "3000";
+process.env.PHOTO_COORD_WAIT_MS = "15000";
+process.env.PHOTO_COORD_POLL_MS = "50";
+process.env.PHOTO_COORD_SETTLE_MS = "300";
+process.env.GEMINI_RETRY_DELAY_MS = "0";
 
 // mock Upstash Redis REST（記憶體版）
 const redisStore = new Map();
@@ -22,6 +29,8 @@ let searchFail = false;
 let replyShouldFail = false;
 let redisGetPendingShouldFail = false;
 const geminiCalls = [];
+let geminiStatusQueue = []; // 指定接下來幾次 Gemini 回應狀態（503 重試測試）
+let geminiGate = null; // Promise：卡住 Gemini 回應，模擬相片 webhook 慢
 const GEO = {
   // San Marcos, California
   "33.14340,-117.16610": {
@@ -304,6 +313,9 @@ global.fetch = async (url, opts) => {
     let result = null;
     if (cmd === "GET") {
       result = redisStore.has(args[1]) ? redisStore.get(args[1]) : null;
+    } else if (cmd === "GETDEL") {
+      result = redisStore.has(args[1]) ? redisStore.get(args[1]) : null;
+      redisStore.delete(args[1]);
     } else if (cmd === "SET") {
       if (args.includes("NX") && redisStore.has(args[1])) {
         result = null;
@@ -341,8 +353,14 @@ global.fetch = async (url, opts) => {
   }
   if (u.startsWith("https://generativelanguage.googleapis.com/")) {
     geminiCalls.push(u);
-    // 第一個模型 404（下架）→ 應退到下一個模型，不掉 OCR
-    if (geminiCalls.length === 1) {
+    if (geminiGate) await geminiGate;
+    if (geminiStatusQueue.length) {
+      const status = geminiStatusQueue.shift();
+      if (status !== 200) {
+        return { ok: false, status, text: async () => "gemini " + status };
+      }
+    } else if (geminiCalls.length === 1) {
+      // 第一個模型 404（下架）→ 應退到下一個模型，不掉 OCR
       return { ok: false, status: 404, text: async () => "not found" };
     }
     const vision = {
@@ -3207,6 +3225,122 @@ async function postEvent(text, replyToken, userId) {
       "consumed coord resend deduped");
     delete process.env.GEMINI_API_KEY;
     console.log("photo vision Gemini fallback + coord combine/dedupe ✓");
+  }
+
+  // 相片與座標分開兩個 webhook（相片慢、座標先處理完）：
+  // claim 在辨識前就寫進 Redis，座標登記等待合併，只輸出一次完整版
+  {
+    const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+    const signedPost = (obj) => postParsed(obj,
+      crypto.createHmac("sha256", "test-secret")
+        .update(JSON.stringify(obj)).digest("base64"));
+    const photoObj = (userId, evtId, token) => ({
+      destination: "Utest",
+      events: [{ type: "message", replyToken: token,
+        timestamp: Date.now(), webhookEventId: evtId,
+        source: { type: "user", userId },
+        message: { type: "image", id: "img-" + evtId } }],
+    });
+    const coordObj = (userId, evtId, token) => ({
+      destination: "Utest",
+      events: [{ type: "message", replyToken: token,
+        timestamp: Date.now(), webhookEventId: evtId,
+        source: { type: "user", userId },
+        message: { type: "text", id: "txt-" + evtId,
+                   text: "34.85649,134.49451" } }],
+    });
+    process.env.GEMINI_API_KEY = "test-gemini-key";
+
+    // 1) 相片 webhook 卡在 Gemini，座標 webhook 先到 → 等待合併
+    geminiStatusQueue = [200];
+    let releaseGate;
+    geminiGate = new Promise((r) => { releaseGate = r; });
+    const beforeSep = replies.length;
+    const photoPromise = signedPost(
+      photoObj("UsepPhoto", "evt-sep-photo-1", "token-sep-photo"));
+    // claim 必須在 OCR/視覺辨識完成前就存在 Redis
+    for (let i = 0; i < 100 && !redisStore.has("photo-claim:UsepPhoto"); i++) {
+      await sleepMs(20);
+    }
+    assert.ok(redisStore.has("photo-claim:UsepPhoto"),
+      "photo claim in Redis before vision completes");
+    const coordPromise = signedPost(
+      coordObj("UsepPhoto", "evt-sep-coord-1", "token-sep-coord"));
+    await sleepMs(400);
+    assert.strictEqual(replies.length, beforeSep,
+      "coord webhook waits, no output while photo processing");
+    assert.ok(redisStore.has("photo-coord:UsepPhoto"),
+      "waiting coord registered in Redis");
+    releaseGate();
+    geminiGate = null;
+    await Promise.all([photoPromise, coordPromise]);
+    assert.strictEqual(replies.length, beforeSep + 1,
+      "separate webhooks: exactly one reply");
+    const sepMsgs = replies[replies.length - 1].messages;
+    assert.strictEqual(sepMsgs.length, 1, "separate webhooks: one message");
+    assert.ok(sepMsgs[0].text.includes("帕底亞烏波（聖誕帽）"),
+      "separate webhooks form: " + sepMsgs[0].text);
+    assert.ok(sepMsgs[0].text.includes("🇯🇵 Tatsuno, Hyogo"),
+      "separate webhooks place: " + sepMsgs[0].text);
+    assert.ok(sepMsgs[0].text.endsWith("34.85649,134.49451"),
+      "separate webhooks coord merged: " + sepMsgs[0].text);
+    assert.ok(!redisStore.has("photo-claim:UsepPhoto"), "claim released");
+    assert.ok(!redisStore.has("photo-coord:UsepPhoto"),
+      "waiting coord consumed");
+    console.log("photo slow + coord separate webhook -> one merged output ✓");
+
+    // 2) 座標先到、相片後到（分開 webhook）→ 一樣只輸出一次完整版
+    geminiStatusQueue = [200];
+    const beforeFirst = replies.length;
+    const coordFirstPromise = signedPost(
+      coordObj("UsepCoordFirst", "evt-sep-coord-2", "token-sep-coord2"));
+    await sleepMs(200);
+    assert.strictEqual(replies.length, beforeFirst,
+      "coord-first webhook waits for photo");
+    const photoSecondPromise = signedPost(
+      photoObj("UsepCoordFirst", "evt-sep-photo-2", "token-sep-photo2"));
+    await Promise.all([coordFirstPromise, photoSecondPromise]);
+    assert.strictEqual(replies.length, beforeFirst + 1,
+      "coord-first separate webhooks: exactly one reply");
+    const firstOut = replies[replies.length - 1].messages[0].text;
+    assert.ok(firstOut.includes("🇯🇵 Tatsuno, Hyogo") &&
+      firstOut.endsWith("34.85649,134.49451"),
+      "coord-first merged output: " + firstOut);
+    console.log("coord first + photo separate webhook -> one merged output ✓");
+
+    // 3) Gemini 503：同模型重試一次成功，不掉 OCR
+    geminiStatusQueue = [503, 200];
+    const callsBefore503 = geminiCalls.length;
+    const before503 = replies.length;
+    await signedPost(photoObj("Usep503", "evt-503-1", "token-503"));
+    const retryCalls = geminiCalls.slice(callsBefore503);
+    assert.strictEqual(retryCalls.length, 2, "503 retried once: " + retryCalls);
+    assert.ok(retryCalls[0].includes("gemini-3.8-flash") &&
+      retryCalls[1].includes("gemini-3.8-flash"),
+      "503 retry same model: " + retryCalls.join(" "));
+    assert.strictEqual(replies.length, before503 + 1, "503 retry one reply");
+    const out503 = replies[replies.length - 1].messages
+      .map((m) => m.text).join("\n");
+    assert.ok(out503.includes("帕底亞烏波（聖誕帽）") &&
+      out503.includes("♂ ☀️"),
+      "503 retry vision result, no OCR fallback: " + out503);
+    console.log("Gemini 503 retry same model ✓");
+
+    // 4) Gemini 503 重試仍失敗 → 退下一個模型成功
+    geminiStatusQueue = [503, 503, 200];
+    const callsBeforeFb = geminiCalls.length;
+    await signedPost(photoObj("Usep503fb", "evt-503-2", "token-503fb"));
+    const fbCalls = geminiCalls.slice(callsBeforeFb);
+    assert.strictEqual(fbCalls.length, 3,
+      "503 retry then fallback: " + fbCalls.join(" "));
+    assert.ok(fbCalls[2].includes("gemini-flash-latest"),
+      "503 fallback model: " + fbCalls.join(" "));
+    const outFb = replies[replies.length - 1].messages
+      .map((m) => m.text).join("\n");
+    assert.ok(outFb.includes("帕底亞烏波（聖誕帽）"),
+      "503 fallback vision result: " + outFb);
+    delete process.env.GEMINI_API_KEY;
+    console.log("Gemini 503 retry + fallback model ✓");
   }
 
   console.log("\nALL TESTS PASSED");
