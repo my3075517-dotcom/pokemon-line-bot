@@ -804,8 +804,10 @@ const GEMINI_PLAIN_CONFIG = new Set([
 async function visionExtract(buf, mime) {
   const b64 = buf.toString("base64");
   if (process.env.GEMINI_API_KEY) {
-    // 免費強台 10 台分兩批開跑（多台同時打曾全被免費額度擋）：
-    // 先 5 台，0.5 秒後再其餘 5 台；第一批先回有效 JSON 者勝，
+    // 免費頂尖 16 次呼叫分兩批開跑（多台同時打曾全被免費額度擋）：
+    // 10 台強台＋最強 6 台各再打一次（Helium、Hydrogen、3.8、
+    // 3.6、3 Flash Preview、Robotics ER 2 第二份），全部頂尖、
+    // 不湊弱台。先 8 次，0.3 秒後再其餘 8 次；第一批先回有效 JSON 者勝，
     // 後批直接取消不打，省額度。全部都要強的，不放弱備援
     // （Flash Latest、3.5 Flash-Lite 都不用；3.1 Flash-Lite、
     // Flash-Lite Latest、2.5 Flash、Gemma 3 27B 也不用）。
@@ -813,14 +815,18 @@ async function visionExtract(buf, mime) {
     // Robotics Streaming（400）、Decision 1/2（零輸出、回不了
     // JSON）、Live（WebSocket）都不放。3.7 Flash 路由到 3.8
     // Flash、3.5 Flash 路由到 3.6 Flash，都是強台等效。
-    // 第一波 10 台全失敗 → 自動再打第二波一次（同樣先 5 台、
-    // 0.5 秒後其餘 5 台），還失敗才掉 OCR。
+    // 第一波 16 次全失敗 → 自動再打第二波一次（同樣先 8 次、
+    // 0.3 秒後其餘 8 次），還失敗才掉 OCR。
     // GEMINI_MODEL 若與這 10 台不同，只當兩波全失敗後的額外備援。
     const strongModels = [
       "gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash",
       "gemini-3.6-flash", "gemini-3-flash-preview",
       "gemini-robotics-er-2-preview", "gemma-4-31b-it",
       "gemma-4-26b-a4b-it", "gemini-3.7-flash", "gemini-3.5-flash",
+      // 最強 6 台第二份，湊滿 16 次全頂尖
+      "gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash",
+      "gemini-3.6-flash", "gemini-3-flash-preview",
+      "gemini-robotics-er-2-preview",
     ];
     const fallbackModels = [...new Set([
       process.env.GEMINI_MODEL,
@@ -902,7 +908,7 @@ async function visionExtract(buf, mime) {
       }
     };
 
-    // 一波搶答，分兩批啟動：先 5 台強台，0.5 秒後其餘 5 台。
+    // 一波搶答，分兩批啟動：先 8 次，0.3 秒後其餘 8 次。
     // 先回有效 JSON 者勝、其餘取消、後批未啟動也取消。
     // 任一台 400/403/404/429/5xx／no-species／逾時只是該台
     // 失敗、繼續等其他台，不直接掉 OCR；全失敗（後批也要
@@ -911,8 +917,8 @@ async function visionExtract(buf, mime) {
       let failures = 0;
       let settled = false;
       let staggerTimer = null;
-      const firstBatch = models.slice(0, 5);
-      const secondBatch = models.slice(5);
+      const firstBatch = models.slice(0, 8);
+      const secondBatch = models.slice(8);
       let secondBatchLaunched = secondBatch.length === 0;
       const accept = (fields) => {
         if (settled) return;
@@ -939,7 +945,7 @@ async function visionExtract(buf, mime) {
           if (settled) return;
           secondBatchLaunched = true;
           for (const model of secondBatch) launch(model);
-        }, envMs("GEMINI_STAGGER_MS", 500));
+        }, envMs("GEMINI_STAGGER_MS", 300));
       }
       if (!models.length) {
         settled = true;
