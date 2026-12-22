@@ -8,6 +8,7 @@ process.env.UPSTASH_REDIS_REST_URL = "https://redis.test";
 process.env.UPSTASH_REDIS_REST_TOKEN = "test-redis-token";
 // 相片＋座標合併等待時間縮短，測試不拖
 process.env.PHOTO_COORD_GRACE_MS = "300";
+process.env.PHOTO_MERGE_INCOMPLETE_GRACE_MS = "300";
 process.env.PHOTO_COORD_ORPHAN_WAIT_MS = "3000";
 process.env.PHOTO_COORD_WAIT_MS = "15000";
 process.env.PHOTO_COORD_POLL_MS = "50";
@@ -3889,6 +3890,153 @@ async function postEvent(text, replyToken, userId) {
       "no weak backup models ever: " + geminiCalls.join(" "));
     console.log("Gemini 16 top-tier only, no weak backups ✓");
     delete process.env.GEMINI_API_KEY;
+  }
+
+  // 兩張截圖合併（Pokemod：超巨大橫幅蓋住性別／CP，要分兩張）：
+  // 第一張 XXL 無性別／CP，第二張性別＋CP 無體型 → 只出一筆完整版
+  {
+    const mergedUnit = _test.mergePhotoFields(
+      { species_en: "Tangela", size: "XXL", level: 8,
+        iv: [15, 15, 15], iv_percent: 100, pvp: [] },
+      { species_en: "Tangela", gender: "♀", cp: 504, level: 8,
+        iv: [15, 15, 15], iv_percent: 100, pvp: [] });
+    assert.strictEqual(mergedUnit.size, "XXL", "merge keeps XXL");
+    assert.strictEqual(mergedUnit.gender, "♀", "merge fills gender");
+    assert.strictEqual(mergedUnit.cp, 504, "merge fills CP");
+    // 第二張只補空欄，不覆蓋第一張已有值
+    assert.strictEqual(_test.mergePhotoFields(
+      { species_en: "Tangela", cp: 504, level: 8, iv: [15, 15, 15] },
+      { species_en: "Tangela", cp: 999, level: 8, iv: [15, 15, 15] }).cp,
+      504, "merge does not overwrite CP");
+    // 不同物種／性別衝突不是同一隻，不硬合
+    assert.strictEqual(_test.mergePhotoFields(
+      { species_en: "Tangela", size: "XXL" },
+      { species_en: "Wooper", gender: "♀" }), null,
+      "different species no merge");
+    assert.strictEqual(_test.mergePhotoFields(
+      { species_en: "Tangela", gender: "♀" },
+      { species_en: "Tangela", gender: "♂" }), null,
+      "gender conflict no merge");
+
+    const img = { buf: Buffer.from([0xff, 0xd8, 0xff]), mime: "image/jpeg" };
+    const ocrXxl = "蔓藤怪 超巨大！ LVL 8 100% 15/15/15";
+    const ocrGenderCp = "蔓藤怪 ♀ CP 504 LVL 8 100% 15/15/15";
+    const photoEvent = (userId, token, id) => ({
+      type: "message", replyToken: token, timestamp: Date.now(),
+      source: { type: "user", userId },
+      message: { type: "image", id },
+    });
+
+    // 同批兩張＋座標：只回一筆，XXL＋性別＋CP＋座標全齊
+    const beforeBatch = replies.length;
+    await _test.handleImageEvent(
+      photoEvent("UtwoBatch", "token-two-batch-1", "img-two-1"),
+      { image: img, ocrText: ocrXxl, coord: "35.63116,139.79664",
+        extraPhotos: [{
+          event: photoEvent("UtwoBatch", "token-two-batch-2", "img-two-2"),
+          image: img, ocrText: ocrGenderCp,
+        }] });
+    assert.strictEqual(replies.length, beforeBatch + 1,
+      "two screenshots same batch: one reply");
+    const batchOut = replies[replies.length - 1].messages
+      .map((m) => m.text).join("\n");
+    assert.ok(batchOut.includes("蔓藤怪") && batchOut.includes("♀"),
+      "two screenshots gender merged: " + batchOut);
+    assert.ok(/^XXL$/m.test(batchOut),
+      "two screenshots XXL merged: " + batchOut);
+    assert.ok(batchOut.includes("𝑪𝑷 504"),
+      "two screenshots CP merged: " + batchOut);
+    assert.ok(batchOut.endsWith("35.63116,139.79664"),
+      "two screenshots coord merged: " + batchOut);
+    console.log("two screenshots same batch + coord -> one output ✓");
+
+    // 分開 webhook 同時到（第一張處理中第二張＋座標到達）：
+    // 第二張登記合併不自己輸出，總共只出一筆完整版
+    const beforeSep = replies.length;
+    await Promise.all([
+      _test.handleImageEvent(
+        photoEvent("UtwoSep", "token-two-sep-1", "img-two-3"),
+        { image: img, ocrText: ocrXxl }),
+      _test.handleImageEvent(
+        photoEvent("UtwoSep", "token-two-sep-2", "img-two-4"),
+        { image: img, ocrText: ocrGenderCp }),
+      _test.handleEvent({
+        type: "message", replyToken: "token-two-sep-coord",
+        timestamp: Date.now(),
+        source: { type: "user", userId: "UtwoSep" },
+        message: { type: "text", id: "txt-two-sep",
+                   text: "35.63116,139.79664" },
+      }, {}),
+    ]);
+    assert.strictEqual(replies.length, beforeSep + 1,
+      "two screenshots separate webhooks: one reply, got " +
+      (replies.length - beforeSep));
+    const sepOut = replies[replies.length - 1].messages
+      .map((m) => m.text).join("\n");
+    assert.ok(sepOut.includes("♀") && /^XXL$/m.test(sepOut) &&
+      sepOut.includes("𝑪𝑷 504") &&
+      sepOut.endsWith("35.63116,139.79664"),
+      "two screenshots separate merged complete: " + sepOut);
+    console.log("two screenshots separate webhooks + coord -> one output ✓");
+
+    // 第二張晚到（第一張已輸出、2 分鐘內）：跟 pending 欄位合併補齊，
+    // 座標沿用第一張；再貼一張沒新增資訊的不重複輸出
+    const beforeLate = replies.length;
+    await _test.handleImageEvent(
+      photoEvent("UtwoLate", "token-two-late-1", "img-two-5"),
+      { image: img, ocrText: ocrXxl, coord: "35.63116,139.79664" });
+    assert.strictEqual(replies.length, beforeLate + 1, "late: first reply");
+    await _test.handleImageEvent(
+      photoEvent("UtwoLate", "token-two-late-2", "img-two-6"),
+      { image: img, ocrText: ocrGenderCp });
+    assert.strictEqual(replies.length, beforeLate + 2,
+      "late second screenshot merged update");
+    const lateOut = replies[replies.length - 1].messages
+      .map((m) => m.text).join("\n");
+    assert.ok(lateOut.includes("♀") && /^XXL$/m.test(lateOut) &&
+      lateOut.includes("𝑪𝑷 504") &&
+      lateOut.endsWith("35.63116,139.79664"),
+      "late second merged with pending fields+coord: " + lateOut);
+    await _test.handleImageEvent(
+      photoEvent("UtwoLate", "token-two-late-3", "img-two-7"),
+      { image: img, ocrText: ocrGenderCp });
+    assert.strictEqual(replies.length, beforeLate + 2,
+      "duplicate screenshot no new fields: suppressed");
+    console.log("late second screenshot merges pending, duplicate suppressed ✓");
+
+    // 同批三事件（圖＋座標＋圖）走完整 webhook 分組：只回一筆
+    process.env.GEMINI_API_KEY = "test-gemini-key";
+    geminiStatusQueue = [200];
+    const batchObj = {
+      destination: "Utest",
+      events: [
+        { type: "message", replyToken: "token-two-wh-1",
+          timestamp: Date.now(), webhookEventId: "evt-two-wh-1",
+          source: { type: "user", userId: "UtwoWebhook" },
+          message: { type: "image", id: "img-two-wh-1" } },
+        { type: "message", replyToken: "token-two-wh-coord",
+          timestamp: Date.now(), webhookEventId: "evt-two-wh-2",
+          source: { type: "user", userId: "UtwoWebhook" },
+          message: { type: "text", id: "txt-two-wh",
+                     text: "34.85649,134.49451" } },
+        { type: "message", replyToken: "token-two-wh-2",
+          timestamp: Date.now(), webhookEventId: "evt-two-wh-3",
+          source: { type: "user", userId: "UtwoWebhook" },
+          message: { type: "image", id: "img-two-wh-2" } },
+      ],
+    };
+    const beforeWh = replies.length;
+    await postParsed(batchObj, crypto.createHmac("sha256", "test-secret")
+      .update(JSON.stringify(batchObj)).digest("base64"));
+    assert.strictEqual(replies.length, beforeWh + 1,
+      "two images + coord same webhook: one reply");
+    const whOut = replies[replies.length - 1].messages
+      .map((m) => m.text).join("\n");
+    assert.ok(whOut.includes("帕底亞烏波（聖誕帽）") &&
+      whOut.endsWith("34.85649,134.49451"),
+      "two images + coord webhook merged: " + whOut);
+    delete process.env.GEMINI_API_KEY;
+    console.log("two images + coord same webhook -> one output ✓");
   }
 
   console.log("\nALL TESTS PASSED");
