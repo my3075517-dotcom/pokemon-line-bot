@@ -21,7 +21,8 @@ const DEFAULT_SIGNATURE =
   "🌈彩虹巨星阿仁的經紀人🌈\n🐬鄭阿仁男神粉絲後援會🐬";
 const USAGE =
   "把報怪文字貼給我，我會解析成可複製的格式回你。\n" +
-  "支援 Discord 報怪、:flag_xx: 格式、暴力攻格式，可一次貼多隻。\n\n" +
+  "支援 Discord 報怪、:flag_xx: 格式、暴力攻格式，可一次貼多隻。\n" +
+  "也可以傳捕捉截圖相片，我讀出來轉報怪，再貼座標補完整版。\n\n" +
   "署名指令：\n" +
   "・打「署名」登記自己的署名（下一則訊息就是署名，可多行）\n" +
   "・打「我的署名」查看目前署名\n" +
@@ -624,6 +625,301 @@ function textReply(text) {
   return [{ type: "text", text }];
 }
 
+// ---- 相片報怪（截圖 OCR／視覺辨識）----
+// LINE 圖片訊息只帶 message.id，內容要另外下載：
+//   GET https://api-data.line.me/v2/bot/message/{id}/content
+//   Authorization: Bearer LINE_CHANNEL_ACCESS_TOKEN（與回覆同一把）
+// 辨識優先序（環境變數，有設才用，勿把 key 寫進程式碼）：
+//   GEMINI_API_KEY / OPENAI_API_KEY：視覺模型，看得到形態／裝扮／
+//     天氣圖示／性別，準確度最高（需使用者在 Vercel 自行設定）
+//   都沒設：tesseract.js（chi_tra+eng）本機 OCR，只讀得到文字欄位
+//     （名稱/CP/IV/等級/PvP），形態與天氣看不出來 → 回覆加提醒確認
+// 截圖通常沒有座標：先回解析文並記住這筆（10 分鐘），
+// 使用者下一則只貼座標就自動補上完整版。
+const LINE_CONTENT_URL = "https://api-data.line.me/v2/bot/message/";
+const PHOTO_PENDING_TTL_SECONDS = 600;
+const photoMemory = new Map(); // userId -> {report, expiry}
+const photoKey = (userId) => "photo:" + userId;
+const PHOTO_OCR_NOTE =
+  "⚠️ 相片文字辨識：形態／裝扮／天氣圖示看不出來，請確認後再分享。" +
+  "把座標貼給我，我幫你補上完整版。";
+const PHOTO_VISION_NOTE =
+  "把座標貼給我，我幫你補上完整版。";
+const PHOTO_FAIL =
+  "這張相片讀不出寶可夢資料，請改貼報怪文字，或換一張清楚一點的截圖。";
+
+async function downloadLineImage(message) {
+  const token = process.env.LINE_CHANNEL_ACCESS_TOKEN;
+  if (!token) throw new Error("LINE_CHANNEL_ACCESS_TOKEN not set");
+  const provider = message.contentProvider || {};
+  const url = provider.type === "external" && provider.originalContentUrl
+    ? provider.originalContentUrl
+    : LINE_CONTENT_URL + encodeURIComponent(message.id) + "/content";
+  const res = await fetchWithTimeout(url, {
+    headers: { Authorization: "Bearer " + token },
+  }, 15000);
+  if (!res.ok) throw new Error("LINE content " + res.status);
+  const buf = Buffer.from(await res.arrayBuffer());
+  const mime = (res.headers.get("content-type") || "image/jpeg")
+    .split(";")[0].trim();
+  return { buf, mime: mime.startsWith("image/") ? mime : "image/jpeg" };
+}
+
+const VISION_PROMPT =
+  "這是 Pokémon GO 捕捉畫面截圖。只回 JSON，不要其他文字：" +
+  '{"species_en":"英文名","form_en":"形態英文如 Paldean/Alolan/Galarian/Hisuian，無則空字串",' +
+  '"costume_zh":"裝扮中文如聖誕帽，無則空字串","gender":"♂或♀或⚲",' +
+  '"weather":"sunny/rainy/partly/cloudy/windy/snow/fog 或空字串（只看天氣加成圖示）",' +
+  '"cp":數字,"level":數字,"iv_percent":數字,"iv":[攻,防,體],' +
+  '"pvp":[{"league":"GL/UL/ML/LL","rank":數字,"evolution_en":"進化英文名或空字串"}]}';
+
+function parseVisionJson(text) {
+  const m = String(text || "").match(/\{[\s\S]*\}/);
+  if (!m) return null;
+  try { return JSON.parse(m[0]); } catch (e) { return null; }
+}
+
+async function visionExtract(buf, mime) {
+  const b64 = buf.toString("base64");
+  if (process.env.GEMINI_API_KEY) {
+    const model = process.env.GEMINI_MODEL || "gemini-2.0-flash";
+    const res = await fetchWithTimeout(
+      "https://generativelanguage.googleapis.com/v1beta/models/" +
+        encodeURIComponent(model) + ":generateContent",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": process.env.GEMINI_API_KEY,
+        },
+        body: JSON.stringify({
+          contents: [{ parts: [
+            { text: VISION_PROMPT },
+            { inline_data: { mime_type: mime, data: b64 } },
+          ] }],
+        }),
+      }, 30000);
+    if (!res.ok) throw new Error("Gemini " + res.status);
+    const data = await res.json();
+    const text = data && data.candidates && data.candidates[0] &&
+      data.candidates[0].content && data.candidates[0].content.parts &&
+      data.candidates[0].content.parts.map((p) => p.text || "").join("");
+    return parseVisionJson(text);
+  }
+  if (process.env.OPENAI_API_KEY) {
+    const model = process.env.OPENAI_MODEL || "gpt-4o-mini";
+    const res = await fetchWithTimeout(
+      "https://api.openai.com/v1/chat/completions",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + process.env.OPENAI_API_KEY,
+        },
+        body: JSON.stringify({
+          model,
+          messages: [{ role: "user", content: [
+            { type: "text", text: VISION_PROMPT },
+            { type: "image_url",
+              image_url: { url: "data:" + mime + ";base64," + b64 } },
+          ] }],
+        }),
+      }, 30000);
+    if (!res.ok) throw new Error("OpenAI " + res.status);
+    const data = await res.json();
+    const text = data && data.choices && data.choices[0] &&
+      data.choices[0].message && data.choices[0].message.content;
+    return parseVisionJson(text);
+  }
+  return null;
+}
+
+// tesseract worker 單例（warm lambda 重用）；語言資料下載到 /tmp 快取，
+// 冷啟動第一次會慢，reply token 過期就走 push 補送（sendSpawnMessages）
+let ocrWorkerPromise = null;
+async function ocrImage(buf) {
+  if (!ocrWorkerPromise) {
+    ocrWorkerPromise = (async () => {
+      const Tesseract = (await import("tesseract.js")).default;
+      return Tesseract.createWorker(["chi_tra", "eng"], 1, {
+        cachePath: "/tmp",
+      });
+    })();
+    ocrWorkerPromise.catch(() => { ocrWorkerPromise = null; });
+  }
+  const worker = await ocrWorkerPromise;
+  const { data } = await worker.recognize(buf);
+  return data && data.text ? data.text : "";
+}
+
+const WEATHER_WORD = {
+  sunny: "☀️", rainy: "☔️", partly: "⛅", cloudy: "☁️",
+  windy: "🪁", snow: "⛄️", fog: "🌫️",
+};
+
+// 從 OCR 文字抽欄位：名稱（中文或英文）、CP、IV、等級、性別、PvP
+function extractPhotoFields(ocrText) {
+  const raw = String(ocrText || "");
+  // 中文字間常被 OCR 塞空格（烏 波），先黏回去再比對名稱
+  const squashed = raw.replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1");
+  const cpM = squashed.match(/\bCP\s*(\d{2,5})\b/i);
+  const cp = cpM ? Number(cpM[1]) : null;
+  const cpIndex = cpM ? cpM.index : squashed.length;
+  // 主怪名稱：取 CP 之前最靠近 CP 的物種名（PvP 覆蓋層的進化名在更前面）
+  let species = null;
+  let bestDist = Infinity;
+  for (const sp of parser.species || []) {
+    for (const name of [sp.zh, sp.en]) {
+      if (!name || name.length < 2) continue;
+      let idx = squashed.indexOf(name);
+      while (idx !== -1) {
+        const dist = cpIndex - idx;
+        if (dist >= 0 && dist < bestDist) {
+          bestDist = dist;
+          species = sp;
+        }
+        idx = squashed.indexOf(name, idx + 1);
+      }
+    }
+  }
+  const ivM = squashed.match(/(\d{1,2})\s*\/\s*(\d{1,2})\s*\/\s*(\d{1,2})/);
+  const pctM = squashed.match(/(\d{1,3})\s*%/);
+  const lvM = squashed.match(/\bLVL?\s*(\d+(?:\.\d+)?)/i);
+  const gender = squashed.includes("♂") ? "♂"
+    : squashed.includes("♀") ? "♀" : "";
+  const pvp = [];
+  const pvpRe = /(LL|GL|UL|ML)\s*#\s*(\d+)/g;
+  let pm;
+  while ((pm = pvpRe.exec(squashed)) !== null) {
+    // 排名前面的中文名是進化型（如 土王: GL#3357）
+    const before = squashed.slice(Math.max(0, pm.index - 12), pm.index);
+    let evo = null;
+    for (const sp of parser.species || []) {
+      if (sp.zh && before.includes(sp.zh) &&
+          (!species || sp.dex !== species.dex)) {
+        if (!evo || sp.zh.length > evo.zh.length) evo = sp;
+      }
+    }
+    pvp.push({ league: pm[1], rank: Number(pm[2]),
+               evolution_en: evo ? evo.en : "" });
+  }
+  return {
+    species_en: species ? species.en : "",
+    form_en: "", costume_zh: "", gender, weather: "",
+    cp, level: lvM ? Number(lvM[1]) : null,
+    iv_percent: pctM ? Number(pctM[1]) : null,
+    iv: ivM ? [Number(ivM[1]), Number(ivM[2]), Number(ivM[3])] : null,
+    pvp,
+  };
+}
+
+// 欄位 → 多行報怪文字，餵回既有 parseSpawnText（格式/署名/座標全沿用）
+function synthesizePhotoReport(f) {
+  if (!f || !f.species_en) return null;
+  const lines = [];
+  let head = (f.form_en ? f.form_en + " " : "") + f.species_en;
+  if (f.costume_zh) head += "（" + f.costume_zh + "）";
+  lines.push(head);
+  if (Array.isArray(f.iv) && f.iv.length === 3) {
+    const pct = f.iv_percent != null ? f.iv_percent
+      : Math.round((f.iv[0] + f.iv[1] + f.iv[2]) / 45 * 100);
+    lines.push("IV" + pct + " (A" + f.iv[0] + "/D" + f.iv[1] +
+               "/S" + f.iv[2] + ")");
+  } else if (f.iv_percent != null) {
+    lines.push("IV" + f.iv_percent);
+  }
+  if (f.cp != null) lines.push("CP " + f.cp);
+  if (f.level != null) lines.push("Level " + f.level);
+  const marks = [f.gender, WEATHER_WORD[f.weather] || ""]
+    .filter(Boolean).join(" ");
+  if (marks) lines.push(marks);
+  const seenLeague = new Set();
+  for (const p of f.pvp || []) {
+    if (seenLeague.has(p.league)) continue;
+    if (p.rank === 1 || (p.evolution_en && p.rank <= 100)) {
+      seenLeague.add(p.league);
+      lines.push(p.league + "#" + p.rank +
+        (p.evolution_en ? " as " + p.evolution_en : ""));
+    }
+  }
+  return lines.join("\n");
+}
+
+async function setPhotoPending(userId, report) {
+  if (!userId) return;
+  photoMemory.set(userId,
+    { report, expiry: Date.now() + PHOTO_PENDING_TTL_SECONDS * 1000 });
+  if (redisConfig()) {
+    try {
+      await redisCmd(["SET", photoKey(userId), report,
+                      "EX", String(PHOTO_PENDING_TTL_SECONDS)]);
+    } catch (e) { /* 記憶體備援即可 */ }
+  }
+}
+async function getPhotoPending(userId) {
+  if (!userId) return null;
+  const mem = photoMemory.get(userId);
+  if (mem && mem.expiry > Date.now()) return mem.report;
+  if (mem) photoMemory.delete(userId);
+  if (redisConfig()) {
+    try {
+      const value = await redisCmd(["GET", photoKey(userId)]);
+      if (value) return String(value);
+    } catch (e) { /* 查不到就當沒有 */ }
+  }
+  return null;
+}
+async function clearPhotoPending(userId) {
+  if (!userId) return;
+  photoMemory.delete(userId);
+  if (redisConfig()) {
+    try { await redisCmd(["DEL", photoKey(userId)]); } catch (e) {}
+  }
+}
+
+async function handleImageEvent(event, opts) {
+  const userId = event.source && event.source.userId;
+  let fields = null;
+  let usedVision = false;
+  try {
+    const { buf, mime } = opts && opts.image
+      ? opts.image : await downloadLineImage(event.message);
+    if (process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY) {
+      try {
+        fields = await visionExtract(buf, mime);
+        usedVision = Boolean(fields && fields.species_en);
+      } catch (e) {
+        console.error("vision extract failed, OCR fallback:", e && e.message);
+      }
+    }
+    if (!usedVision) {
+      const text = opts && opts.ocrText != null
+        ? opts.ocrText : await ocrImage(buf);
+      fields = extractPhotoFields(text);
+    }
+  } catch (e) {
+    console.error("photo download/OCR failed:", e && e.message);
+  }
+  const report = synthesizePhotoReport(fields);
+  if (!report) {
+    await replyOrPush(event, textReply(PHOTO_FAIL), opts);
+    return;
+  }
+  const signature = userId ? await getSavedSignature(userId) : null;
+  const { texts, mismatched, borderRescueNote } = await parseSpawnText(
+    report, event.timestamp || Date.now(), signature || DEFAULT_SIGNATURE);
+  if (!texts.length) {
+    await replyOrPush(event, textReply(PHOTO_FAIL), opts);
+    return;
+  }
+  const note = usedVision ? PHOTO_VISION_NOTE : PHOTO_OCR_NOTE;
+  await sendSpawnMessages(event, texts, mismatched, note, opts,
+                          borderRescueNote);
+  // 回覆成功才記 pending（replyOnly 偽造 payload 改不了狀態）
+  await setPhotoPending(userId, report);
+  logParse(userId, "[photo] " + report, texts);
+}
+
 async function handleEvent(event, opts) {
   opts = opts || {};
   if (!event || !event.replyToken) return;
@@ -631,9 +927,12 @@ async function handleEvent(event, opts) {
     await replyOrPush(event, textReply(USAGE), opts);
     return;
   }
-  if (event.type !== "message" || !event.message || event.message.type !== "text") {
+  if (event.type !== "message" || !event.message) return;
+  if (event.message.type === "image") {
+    await handleImageEvent(event, opts);
     return;
   }
+  if (event.message.type !== "text") return;
   const rawText = String(event.message.text || "");
   const raw = rawText.trim();
   if (!raw) return;
@@ -714,6 +1013,24 @@ async function handleEvent(event, opts) {
   if (raw === "說明" || raw.toLowerCase() === "help") {
     await replyOrPush(event, textReply(USAGE), opts);
     return;
+  }
+
+  // 相片報怪後補座標：只貼一組座標 → 補上剛剛那隻的完整版
+  if (userId && /^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$/.test(raw)) {
+    const pendingReport = await getPhotoPending(userId);
+    if (pendingReport) {
+      const signature = await getSavedSignature(userId);
+      const { texts, mismatched, borderRescueNote } = await parseSpawnText(
+        pendingReport + "\n" + raw,
+        event.timestamp || Date.now(),
+        signature || DEFAULT_SIGNATURE
+      );
+      await sendSpawnMessages(event, texts, mismatched, null, opts,
+                              borderRescueNote);
+      await clearPhotoPending(userId);
+      if (texts.length) logParse(userId, "[photo+coord] " + raw, texts);
+      return;
+    }
   }
 
   // 等待輸入署名中：這一則存為署名（「取消」除外；怪訊除外，見下）
@@ -928,4 +1245,11 @@ export const _test = {
   DEFAULT_SIGNATURE,
   USAGE,
   STORAGE_UNAVAILABLE,
+  extractPhotoFields,
+  synthesizePhotoReport,
+  handleImageEvent,
+  downloadLineImage,
+  photoMemory,
+  PHOTO_OCR_NOTE,
+  PHOTO_FAIL,
 };
