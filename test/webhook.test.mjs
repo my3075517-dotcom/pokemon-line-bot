@@ -4591,6 +4591,37 @@ async function postEvent(text, replyToken, userId) {
     console.log("OCR costume catalog 317 inference ✓");
   }
 
+  // 性別顏色判定：♂ 亮藍、♀ 粉紅（使用者參考圖實測男藍187/粉0、
+  // 女藍0/粉338）；合成像素計數驗證，判不出 fallback OCR 文字
+  {
+    const px = (rgb, n) => Array.from({ length: n }, () => rgb).flat();
+    const male = _test.countGenderColorPixels(
+      [...px([107, 180, 212], 187), ...px([60, 88, 74], 500)], 3);
+    assert.deepStrictEqual(male, { blue: 187, pink: 0 });
+    assert.strictEqual(
+      _test.genderFromColorCounts(male.blue, male.pink), "♂");
+    const female = _test.countGenderColorPixels(
+      [...px([224, 130, 214], 338), ...px([21, 37, 86], 500)], 3);
+    assert.deepStrictEqual(female, { blue: 0, pink: 338 },
+      "dark blue name-bar background not counted blue");
+    assert.strictEqual(
+      _test.genderFromColorCounts(female.blue, female.pink), "♀");
+    // RGBA channels、太少/接近不判（fallback OCR）
+    assert.deepStrictEqual(_test.countGenderColorPixels(
+      [107, 180, 212, 255, 224, 130, 214, 255], 4),
+      { blue: 1, pink: 1 });
+    assert.strictEqual(_test.genderFromColorCounts(10, 0), "",
+      "too few blue pixels, not guessed");
+    assert.strictEqual(_test.genderFromColorCounts(100, 60), "",
+      "blue/pink close, not guessed");
+    assert.strictEqual(_test.genderFromColorCounts(0, 0), "");
+    // 採樣區 x18-24% y31-35%
+    assert.deepStrictEqual(_test.genderColorRect(1000, 2000),
+      { left: 180, top: 620, width: 60, height: 80 });
+    assert.strictEqual(_test.genderColorRect(0, 0), null);
+    console.log("OCR gender by color blue/pink ✓");
+  }
+
   console.log("\nALL TESTS PASSED");
 })().catch((e) => {
   console.error(e);
