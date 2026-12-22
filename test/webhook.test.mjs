@@ -3158,7 +3158,10 @@ async function postEvent(text, replyToken, userId) {
       "photo PvP Clodsire UL#1: " + report);
     assert.ok(!report.includes("GL#1 as Clodsire"),
       "photo PvP must not fold GL#1 onto Clodsire: " + report);
-    assert.ok(!report.includes("Level"), "photo OCR no bogus level: " + report);
+    // 等級沒讀到但 CP476＋帕底亞烏波＋IV100 exact match 唯一 LV26
+    // （已知截圖等級），反推補上，不是亂猜
+    assert.ok(report.includes("Level 26"),
+      "photo OCR CP476 derives LV26 exact: " + report);
 
     const img = await _test.downloadLineImage({ id: "12345" });
     assert.strictEqual(img.mime, "image/jpeg", "LINE image download mime");
@@ -4419,6 +4422,67 @@ async function postEvent(text, replyToken, userId) {
     assert.strictEqual(noBanner.size, "",
       "one screenshot no banner text stays non-size, not guessed");
     console.log("OCR crop passes Wooper banner/gender/Paldean ✓");
+  }
+
+  // nameLeft 性別符號誤讀 ¥/¢/€（2026-12-22 烏波 ♂ 實測 crop 原文）：
+  // 只認 nameLeft 開頭物種名前；雌性變體 ♀/우/o+ 不被蓋掉；
+  // 等級缺失由 CP＋物種＋IV exact match 唯一反推（CP550→LV30）
+  {
+    const baseNoLv = _test.extractPhotoFields(
+      "烏波 100% 15/15/15 烏波: GL#1 UL#1 土王: UL#1");
+    assert.strictEqual(baseNoLv.level, null, "base level missing");
+    for (const text of ["¥ 馬波", "¢ 和", "€ 烏波", "¥miBwm30 CP550"]) {
+      const merged = _test.mergeOcrCropFields(baseNoLv,
+        [{ name: "nameLeft", text }]);
+      assert.strictEqual(merged.gender, "♂",
+        "nameLeft currency glyph is male: " + text);
+    }
+    const cp550 = _test.mergeOcrCropFields(baseNoLv,
+      [{ name: "nameLeft", text: "¥miBwm30 CP550" }]);
+    assert.strictEqual(cp550.form_en, "Paldean", "CP550 Paldean form");
+    assert.strictEqual(cp550.cp, 550, "CP550 crop CP");
+    assert.strictEqual(cp550.level, 30,
+      "Paldean Wooper CP550 IV100 derives LV30 exact");
+    const report550 = _test.synthesizePhotoReport(cp550);
+    assert.ok(report550.includes("♂") && report550.includes("CP 550") &&
+      report550.includes("Level 30"),
+      "CP550 report gender/level: " + report550);
+    // 非 nameLeft 裁切 / 無標籤字串：¥¢€ 不認性別
+    for (const crops of [
+      [{ name: "banner", text: "¥ 馬波" }],
+      [{ name: "overlay", text: "¢ 和" }],
+      [{ name: "nameBar", text: "€ 烏波 CP550" }],
+      ["¥ 馬波"],
+    ]) {
+      assert.strictEqual(
+        _test.mergeOcrCropFields(baseNoLv, crops).gender, "",
+        "currency glyph outside nameLeft not gender: " +
+          JSON.stringify(crops));
+    }
+    // 雌性變體優先：明確 ♀/우/o+ 不被貨幣符號誤判成男
+    for (const text of ["♀ 烏波", "우烏波", "o+烏波", "¥ ♀ 烏波"]) {
+      assert.strictEqual(_test.mergeOcrCropFields(baseNoLv,
+        [{ name: "nameLeft", text }]).gender, "♀",
+        "nameLeft female variant: " + text);
+    }
+    // 反推只認 exact match 唯一：無對應 CP 不猜、CP 下限多解不猜、
+    // 已有等級不覆蓋
+    assert.strictEqual(_test.derivePhotoLevel({
+      species_en: "Wooper", form_en: "Paldean", cp: 551,
+      iv: [15, 15, 15],
+    }), null, "CP551 no exact level, not guessed");
+    assert.strictEqual(_test.derivePhotoLevel({
+      species_en: "Magikarp", cp: 10, iv: [0, 0, 0],
+    }), null, "CP10 many levels, not guessed");
+    assert.strictEqual(_test.normalizePhotoFields({
+      species_en: "Wooper", form_en: "Paldean", cp: 550, level: 29,
+      iv: [15, 15, 15],
+    }).level, 29, "existing level not overwritten by CP derive");
+    assert.strictEqual(_test.normalizePhotoFields({
+      species_en: "Wooper", form_en: "Paldean", cp: 550,
+      iv_percent: 100,
+    }).level, 30, "IV100%-only CP550 derives LV30");
+    console.log("OCR nameLeft gender glyphs + CP level derive ✓");
   }
 
   console.log("\nALL TESTS PASSED");
