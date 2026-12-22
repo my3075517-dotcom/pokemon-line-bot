@@ -699,38 +699,61 @@ const COSTUME_CATALOG =
   "看不出種類才寫Hat/Cap。顏色重要時加顏色如 Red Bow、Blue Scarf。"+
   "多件裝扮用 and 連接，如 Santa Hat and Red Scarf。";
 
-// 全部已知扮裝（Bulbapedia Event Pokémon／9db，約330種）依物種分組，
-// 讓模型先對照該物種真的有的裝扮，不要亂猜。
+// 全部已知扮裝＋造型描述（逐隻對照遊戲 sprite：PokeMiners pogo_assets、
+// Pokémon GO Wiki、Pokémon Database、GogoRaid、Leek Duck、官方 Winter Holiday 圖；
+// PokéXciting Yellow 無 sprite 為名稱推測）。約317種組合。
 const KNOWN_COSTUMES =
-  "Known costumed forms by species: "+
-  "Bulbasaur/Ivysaur/Venusaur:Pikachu Visor,Party Hat;Bulbasaur:Shedinja costume;Venusaur:Clone;"+
-  "Charmander/Charmeleon/Charizard:Friede's Goggles,Pikachu Visor,Party Hat;Charmander:Cubone costume;Charizard:Clone;"+
-  "Squirtle/Wartortle/Blastoise:Pikachu Visor,Party Hat,Sunglasses;Squirtle:Halloween;Blastoise:Clone;"+
-  "Caterpie:Poké Ball Hat;Butterfree:Fashionable;Raticate:Party Hat;"+
-  "Pikachu:Selene hat,Elio hat,Selene beanie,Elio cap,PokéXciting Yellow/Blue/Red/Pink/Turquoise,Hat and Capelet,Astronaut,Orange Hanbok,World Championships 2026,Cosmog Spacesuit,Professor Willow Assistant,Marathon Visor,Fossil,Team Valor/Instinct/Mystic Hat,Baseball Shirt,Lyra/Ethan/Leaf/Red/Serena/Calem hat,Varsity Jacket,Indonesia 2025,Formal/Dapper Yellow/Red/Blue Accents,Kurta,Saree,Rosa/Nate Visor,Hilda/Hilbert hat,WCS 2022/2023/2024,Sun/Moon Crown,Horizons,Batik Shirt,Flying balloons,Akari Kerchief,Rei Cap,Holiday 2023,Dawn/Lucas Hat,Fall 2023,Amethyst/Aquamarine/Malachite/Pyrite/Quartz Crown,Berry Shirt,Cherry Blossoms,May Bow,Brendan Hat,Party Top Hat,Shaymin Scarf,Cake Costume,TCG Hat,Gracidea,Flying Okinawa,Halloween Mischief,GO Fest 2021,New Year Hat,Winter Carnival,Explorer,World Cap,Lucario/Rayquaza/Umbreon/Charizard Hat,Flower Hat,Safari,Party Hat 2020,Clone,Straw Hat,Mimikyu Costume,Beanie,Detective,Fragment Hat,Flower Crown,Summer,Original Cap,Party Hat,Witch Hat,Santa Hat;"+
-  "Raichu:Holiday 2023,Cherry Blossoms,New Year,World Cap,Beanie,Detective,Fragment Cap,Flower Crown,Summer,Original Cap,Party/Witch/Santa Hat;"+
-  "Nidorino:Party Hat;Nidoqueen/Nidoking:Crown;Vulpix/Ninetales:Spooky Festival;Jigglypuff/Wigglytuff:Ribbon;"+
-  "Zubat/Golbat/Crobat:Top Hat;Diglett/Dugtrio:Fashionable Hat;Psyduck:Swim Ring,Holiday Attire;Golduck:Holiday;"+
-  "Machamp:Modern Jacket;Ponyta/Rapidash:Candela motif;Ponyta Galarian:GO Fest;Slowpoke:Hat,2020/2021 glasses;Slowking:2022;"+
-  "Grimer/Muk:Party Hat;Gengar:Fall,Halloween,Spooky Festival,Party Hat;Cubone/Marowak:Cempasúchil Crown;"+
-  "Chansey/Blissey/Happiny:Flower Crown;Tangela/Tangrowth:Holiday Wreath;Electabuzz/Elekid/Electivire:Spark motif;"+
-  "Lapras:Blanche motif,Scarf;Ditto:Cap,Hat;Snorlax:Studded Jacket,Night Cap,Cowboy Hat;Dragonite:Fashionable;"+
-  "Eevee:Sun/Moon Crown,Explorer Hat,Cherry Blossoms,Holiday,Party Hat,Flower Crown;"+
-  "Vaporeon/Jolteon/Flareon/Leafeon/Glaceon/Sylveon:Explorer Hat,Cherry Blossoms,Holiday,Flower Crown;"+
-  "Espeon:Day Scarf,Explorer Hat,Cherry Blossoms,Holiday,Flower Crown;Umbreon:Night Scarf,Explorer Hat,Cherry Blossoms,Holiday,Flower Crown;"+
-  "Aerodactyl:Satchel;Hoothoot/Noctowl:New Year;Pichu:Cherry Blossoms,New Year,Flower Crown,Summer,Beanie,Original Cap,Party/Witch/Santa Hat;"+
-  "Togepi/Togetic/Togekiss:Flower Crown;Sudowoodo:Holiday;Wooper:Fashionable;Paldean Wooper:Santa Hat;Clodsire:Holiday;Quagsire:Fashionable;"+
-  "Wobbuffet:Party Hat;Sneasel:Fashion;Teddiursa/Ursaring/Ursaluna:Witch Hat;Galarian Corsola:Pink Sunglasses;"+
-  "Delibird:Bow;Stantler:Holiday;Smoochum:Bow;Zigzagoon Galarian:GO Fest;Wurmple:Party Hat;Kirlia:Top Hat;"+
-  "Gardevoir/Flygon:GO Fest;Slakoth/Vigoroth/Slaking:Visor;Sableye:Halloween;Duskull/Dusclops/Dusknoir:Cempasúchil Crown;"+
-  "Absol/Minccino/Cinccino:Fashionable;Spheal:Holiday;Turtwig/Chimchar/Piplup:Dawn/Lucas Hat;Piplup/Drifblim:Halloween Mischief;"+
-  "Shinx:Top Hat;Buneary/Lopunny:Flower Crown;Croagunk/Toxicroak:Backwards Cap;Blitzle:Fashionable;"+
-  "Cottonee/Whimsicott:Flower Crown;Cubchoo/Beartic:Holiday;Froakie/Frogadier/Greninja:Witch Hat;"+
-  "Dedenne:Holiday Attire;Noibat/Noivern:Headband;Rowlet/Dartrix/Decidueye:Halloween;Charjabug/Vikavolt:Holiday;"+
-  "Bewear:Wilderness Cape;Wooloo/Dubwool:Holiday Attire;Sinistea/Polteageist:Bow;Falinks:Train;"+
-  "Floragato:Hat with Liko Pin;Gimmighoul:Anniversary Coin. "+
-  "If the Pokémon wears a costume, costume_en must match one known form for that species; "+
-  "choose the closest visual match; if none match, describe the item plainly. ";
+  "Known costumed forms by species (Costume=visual look, checked vs game sprites): Nidorino/Grimer/Muk/Gengar:Party Hat=red cone white dots;Nidoqueen/Nidoking:Crown=gold;Vulpix/Nineta"+
+  "les:Spooky Festival=black bat-wing;Jigglypuff/Wigglytuff:Ribbon=light-blue gingham bow;Zubat:Top Hat=black tophat+purple;Golbat/Crobat:Top Hat=black tophat+purple bow;Diglett:Fashi"+
+  "onable Hat=black bowler;Dugtrio:Fashionable Hat=black bowler only on;Psyduck:Swim Ring=blue-and-white inflatable,Holiday Attire=red Santahat+red-green;Golduck:Holiday=red Santahat+"+
+  "red-green;Machamp:Modern Jacket=brown-white open draped;Ponyta/Rapidash:Candela motif=red bandana neck;Galarian Ponyta/Galarian Zigzagoon/Gardevoir:GO Fest=white Meloetta;Slowpoke:"+
+  "Hat=brown cowboy,2020 glasses=red novelty shaped 2020;Slowbro:2021 glasses=red-white novelty shaped;Slowking:2022 glasses=red novelty shaped;Gengar:Fall=white mini tophat+orange,Ha"+
+  "lloween=black-gold witchhat and,Spooky Festival=black;Cubone/Marowak:Cempasúchil Crown=orange-red marigolds atop;Chansey/Blissey/Happiny/Togepi/Togetic/Togekiss:Flower Crown=pink-w"+
+  "hite-yellow;Tangela:Holiday Wreath=white garland ring+yellow star+candy cane,NO red hat;Tangrowth:Holiday Wreath=two white garlands+star+candy cane,NO red hat;Electabuzz/Elekid:Spa"+
+  "rk motif=yellow-black;Electivire:Spark motif=yellow-black armband+one;Lapras:Blanche motif=pink star hairpin beside,Scarf=blue striped bow neck;Ditto:Cap=white blue circular logo,H"+
+  "at=white-yellow bucket grey;Snorlax:Studded Jacket=black leather silver,Night Cap=blue nightcap+white,Cowboy Hat=brown;Dragonite:Fashionable=black shades+black bowtie;Aerodactyl:Sa"+
+  "tchel=brown strap neck;Hoothoot:New Year=gold tophat+gold bowtie;Noctowl:New Year=gold tophat;Sudowoodo:Holiday=teal light garland;Wooper/Quagsire:Fashionable=dark grey knit beanie"+
+  ";Paldean Wooper:Santa Hat=red pointed+white fur trim;Clodsire:Holiday=red Santahat+white fur;Wobbuffet/Wurmple:Party Hat=teal-green striped cone;Sneasel:Fashion=black knit beanie+b"+
+  "lack;Teddiursa/Ursaring:Witch Hat=floppy purple-pink;Ursaluna:Witch Hat=purple witchhat;Galarian Corsola:Pink Sunglasses=round shades over eyes;Delibird:Bow=tiny red-green bow on c"+
+  "rest only;Stantler:Holiday=red collar with gold bells;Smoochum:Bow=black atop blonde hair;Kirlia:Top Hat=black bowler black bowtie;Flygon:GO Fest=white Meloetta hat;Slakoth/Vigorot"+
+  "h/Slaking:Visor=light-blue white cap;Sableye:Halloween=purple pointed;Duskull:Cempasúchil Crown=orange marigold atop skull;Dusclops/Dusknoir:Cempasúchil Crown=orange marigolds;Abso"+
+  "l:Fashionable=black shades over eyes;Minccino/Cinccino:Fashionable=black round glasses+black;Spheal:Holiday=red-green-white striped;Shinx:Top Hat=black bowler bowtie+black;Buneary:"+
+  "Flower Crown=pink on ear;Lopunny:Flower Crown=pink-white on ear;Croagunk/Toxicroak:Backwards Cap=black;Blitzle:Fashionable=gold-blue necklace with;Cottonee:Flower Crown=orange-pink"+
+  " flowers atop;Whimsicott:Flower Crown=orange-pink-yellow;Cubchoo/Beartic:Holiday=light-blue neck;Dedenne:Holiday Attire=red-white scarf cape+red;Eevee/Vaporeon/Jolteon/Flareon/Espe"+
+  "on/Umbreon/Leafeon/Glaceon/Sylveon:Explorer Hat=cream pith-helmet safari,Cherry Blossoms=two big pink sakura,Holiday=green cap+red holly,NOT Santa,Flower Crown=many tiny pastel flo"+
+  "wers;Eevee:Sun Crown=gold tiara+round,Moon Crown=blue-silver tiara+bright,Party Hat=tall red cone pale;Espeon:Day Scarf=orange-yellow neck brown;Umbreon:Night Scarf=dark-blue neck "+
+  "tail+white;Noibat:Headband=dark grey across;Noivern:Headband=same dark between;Charjabug:Holiday=red ribbon bow +gift-wrap;Vikavolt:Holiday=red ribbon bow on back;Bewear:Wilderness"+
+  " Cape=tan scarf-cape flowing;Wooloo:Holiday Attire=red Santa;Dubwool:Holiday Attire=red cap between;Sinistea:Bow (Phony)=dark purple beneath,Bow (Antique)=same dark purple beneath;"+
+  "Polteageist:Bow (Phony)=dark purple front center,Bow (Antique)=same dark purple front;Falinks:Train=black locomotive and;Gimmighoul:9th Anniversary Coin=yellow behind back+number,1"+
+  "0th Anniversary Coin=yellow behind back+number;Mewtwo:Armored=full dark grey-black;Pumpkaboo:Spooky Festival (all sizes)=black tophat+pink bowtie;Gourgeist:Spooky Festival (all siz"+
+  "es)=black tophat+pink bow at;Pikachu:Selene hat=yellow wide-brim teal,Elio hat=red bucket black side,Selene beanie=red knit white,Elio cap=black white C logo+teal,PokéXciting Yello"+
+  "w=curly afro wig+black,PokéXciting Blue=curly afro wig+black,PokéXciting Red=red-orange curly afro,PokéXciting Pink=pale curly afro wig+black,PokéXciting Turquoise=curly afro wig+b"+
+  "lack,Hat and Capelet=black-pink frilly,Astronaut=white spacesuit+clear,Orange Hanbok=long skirt+peach,World Championships 2026=tall crown+ball,Cosmog Spacesuit=purple-blue hood+blu"+
+  "e,Professor Willow Assistant=white lab,Marathon Visor=black-white-red athletic,Fossil=tan explorer hat+red,Team Valor Hat=dark gray cap+red Moltres,Team Instinct Hat=dark gray cap+"+
+  "yellow,Team Mystic Hat=dark gray cap+blue,Baseball Shirt=black jersey+white,Lyra hat=white cap+red band+red,Ethan hat=black-yellow backwards,Leaf hat=white red band+red ball,Red ha"+
+  "t=red-white cap+white ball,Serena hat=pink black band+shades,Calem hat=pink-red cap+black shades,Varsity Jacket=red white sleeves+blue,Indonesia 2025=red football jersey+white,Form"+
+  "al Yellow Accents=black suit+tall,Formal Red Accents=black suit+tall,Formal Blue Accents=black suit+tall,Dapper Yellow Accents=black,Dapper Red Accents=black,Dapper Blue Accents=bl"+
+  "ack,Kurta=blue long tunic+gold vest,Saree=pink drape+gold,Rosa Visor=white-pink headband+pink,Nate Visor=red headband+white ball,Hilda hat=white-pink cap+pink,Hilbert hat=red-black"+
+  " cap+black,WCS 2022=blue tophat+red band+blue,WCS 2023=pale short shirt+Pikachu,WCS 2024=blue snorkel,Sun Crown=gold orange medallion,Moon Crown=blue crescent forehead,Horizons=whi"+
+  "te captain cap+black,Batik Shirt=brown-black-cream diagonal,Flying balloons=below multicolored pastel,Akari Kerchief=white headscarf+tied,Rei Cap=red flat rounded top+no,Dawn Hat=w"+
+  "hite beanie cap+pink,Lucas Hat=red flat cap+blue-white,Fall 2023=orange pumpkin-pattern,Amethyst Crown=tiara purple-pink gem,Aquamarine Crown=tiara cyan-blue gem,Malachite Crown=ti"+
+  "ara green gem forehead,Pyrite Crown=tiara gold-yellow gem,Quartz Crown=tiara pink gem forehead,Berry Shirt=green T-shirt+yellow-pink,May Bow=red-white bandana bowtied,Brendan Hat=b"+
+  "lack-white bandana,Party Top Hat=black tophat+gold,Shaymin Scarf=red-pink neck+brown,Cake Costume=white layered,TCG Hat=blue cap+white card-game,Gracidea=single pink flower beside,"+
+  "Flying Okinawa=below red-orange-yellow,Halloween Mischief=purple tophat+ghost,GO Fest 2021=white Meloetta,Winter Carnival=black tophat+white,Explorer=gray pith helmet+brown,Lucario"+
+  " Hat=blue-black hood+tall blue,Rayquaza Hat=green hood+yellow,Umbreon Hat=black hood+yellow-ringed,Charizard Hat=orange hood+horns+blue,Flower Hat=flat colorful,Safari=dark olive f"+
+  "lat cap,Party Hat 2020=red cone cone+white stars,Clone=no clothing; jagged black,Straw Hat=tan wide brim+red band,Mimikyu Costume=cream rag scribbled;Pikachu/Raichu:Holiday 2023=Sa"+
+  "ntahat+holly+wreath,World Cap=red-black black,Detective=brown deerstalker cap+ear,Fragment Hat=black cap+white circled;Pichu/Pikachu/Raichu:Cherry Blossoms=pink clustered beside he"+
+  "ad,New Year Hat=purple tophat+pink,Beanie=maroon-white snowflake,Flower Crown=pastel pink-purple,Summer=wide brown sun hat+black,Original Cap=red-white green stylized,Party Hat=pur"+
+  "ple-pink striped cone,Witch Hat=purple pointed,Santa Hat=red Santahat+white;Bulbasaur/Ivysaur/Venusaur:Pikachu Visor=yellow Pikachu-face left;Charmander/Charizard/Squirtle/Wartortl"+
+  "e/Blastoise:Pikachu Visor=yellow Pikachu-face;Charmeleon:Pikachu Visor=yellow Pikachu-face crest,Party Hat=red white-dot cone crest;Bulbasaur/Charmander/Charizard/Squirtle/Wartortl"+
+  "e/Blastoise:Party Hat=red white-dot cone;Ivysaur:Party Hat=red dot cone right under;Venusaur:Party Hat=red dot cone right atop,Clone=no costume; white diamond;Raticate:Party Hat=ta"+
+  "ll teal striped;Squirtle/Wartortle/Blastoise:Sunglasses=black round shades on eyes;Charmander/Charmeleon:Friede's Goggles=blue-lens yellow-black;Charizard:Friede's Goggles=blue-len"+
+  "s on eyes forehead,Clone=no costume; dark-orange;Blastoise:Clone=no costume; dark-blue;Bulbasaur:Shedinja costume=tan hood hood+pointed;Charmander:Cubone costume=white skull helmet"+
+  ";Squirtle:Halloween=tall dark-grey tophat+red;Caterpie:Poké Ball Hat=black cap+red-white;Butterfree:Fashionable=black-white striped bow;Turtwig:Dawn Hat=white cap pink logo+under,L"+
+  "ucas Hat=red flat cap tilted+under;Chimchar/Piplup:Dawn Hat=white cap pink logo,Lucas Hat=red flat cap tilted;Piplup:Halloween Mischief=orange pumpkin hat white;Drifblim:Halloween "+
+  "Mischief=purple flat hat striped;Froakie:Witch Hat=black pointed witchhat;Frogadier:Witch Hat=black witchhat orange band;Greninja:Witch Hat=black witchhat orange;Rowlet/Dartrix:Hal"+
+  "loween=black tophat purple band;;Decidueye:Halloween=black tophat; orange;Floragato:Hat with Liko Pin=cream straw blue band;. If costume worn, costume_en must match one known form for "+
+  "that species by visual look; if none match, describe plainly. ";
 const VISION_PROMPT =
   "這是 Pokémon GO 捕捉畫面截圖。仔細看主怪名稱旁的性別符號、" +
   "LVL 等級、右上天氣加成圖示、地區形態外觀與裝扮。" +
