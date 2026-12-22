@@ -364,7 +364,7 @@ global.fetch = async (url, opts) => {
       return { ok: false, status: 404, text: async () => "not found" };
     }
     const vision = {
-      species_en: "Wooper", form_en: "Paldean", costume_en: "Santa Hat",
+      species_en: "Wooper", form_en: "Paldea", costume_en: "Holiday Hat",
       gender: "♂", weather: "sunny", cp: 513, level: 28,
       iv_percent: 100, iv: [15, 15, 15],
       pvp: [
@@ -3178,6 +3178,23 @@ async function postEvent(text, replyToken, userId) {
       synth.includes("UL#1 as Clodsire") &&
       !synth.includes("GL#1 as Clodsire"),
       "vision synth PvP per-league species: " + synth);
+    // Holiday Hat → Santa Hat（聖誕帽，不是假日帽）；Paldea → Paldean
+    for (const costume of ["Holiday Hat", "holiday hat", "Christmas Hat",
+                           "假日帽"]) {
+      const h = _test.synthesizePhotoReport({
+        species_en: "Wooper", form_en: "Paldea", costume_en: costume,
+        gender: "♂", weather: "sunny", cp: 513, level: 28,
+        iv: [15, 15, 15], pvp: [],
+      });
+      assert.ok(h.startsWith("Paldean Wooper (Santa Hat)"),
+        "Holiday Hat normalized (" + costume + "): " + h);
+    }
+    const paren = _test.synthesizePhotoReport({
+      species_en: "Wooper (Holiday Hat)", form_en: "Paldean",
+      cp: 513, level: 28, iv: [15, 15, 15], pvp: [],
+    });
+    assert.ok(paren.startsWith("Paldean Wooper (Santa Hat)"),
+      "species parenthetical Holiday Hat: " + paren);
 
     process.env.GEMINI_API_KEY = "test-gemini-key";
     const obj = {
@@ -3214,8 +3231,15 @@ async function postEvent(text, replyToken, userId) {
     assert.ok(out.includes("🇯🇵 Tatsuno, Hyogo  𝑼𝑻𝑪+9"),
       "vision place Tatsuno, Hyogo: " + out);
     assert.ok(out.endsWith("34.85649,134.49451"), "vision coord: " + out);
-    assert.ok(geminiCalls[0].includes("gemini-3.8-flash"),
-      "gemini current flash model: " + geminiCalls[0]);
+    assert.ok(!out.includes("假日帽") && !out.includes("💧🌍"),
+      "vision Holiday Hat/Paldean not 假日帽/water type: " + out);
+    assert.ok(out.includes("फ़्रॉम：🌈彩虹巨星阿仁的經紀人🌈"),
+      "vision signature fullwidth colon: " + out);
+    assert.ok(!out.includes("फ़्रॉम:"),
+      "vision signature no halfwidth colon: " + out);
+    // 速度優先順序：Flash-Lite 先試，404 立刻退 Flash-Latest
+    assert.ok(geminiCalls[0].includes("gemini-3.5-flash-lite"),
+      "gemini fastest model first: " + geminiCalls[0]);
     assert.ok(geminiCalls.length >= 2 &&
       geminiCalls[1].includes("gemini-flash-latest"),
       "gemini 404 fallback: " + geminiCalls.join(" "));
@@ -3314,39 +3338,92 @@ async function postEvent(text, replyToken, userId) {
       "coord-first merged output: " + firstOut);
     console.log("coord first + photo separate webhook -> one merged output ✓");
 
-    // 3) Gemini 503：同模型重試一次成功，不掉 OCR
+    // 3) Gemini 503：不重試同一台，立刻換下一個模型（速度）
     geminiStatusQueue = [503, 200];
     const callsBefore503 = geminiCalls.length;
     const before503 = replies.length;
     await signedPost(photoObj("Usep503", "evt-503-1", "token-503"));
     const retryCalls = geminiCalls.slice(callsBefore503);
-    assert.strictEqual(retryCalls.length, 2, "503 retried once: " + retryCalls);
-    assert.ok(retryCalls[0].includes("gemini-3.8-flash") &&
-      retryCalls[1].includes("gemini-3.8-flash"),
-      "503 retry same model: " + retryCalls.join(" "));
-    assert.strictEqual(replies.length, before503 + 1, "503 retry one reply");
+    assert.strictEqual(retryCalls.length, 2, "503 next model: " + retryCalls);
+    assert.ok(retryCalls[0].includes("gemini-3.5-flash-lite") &&
+      retryCalls[1].includes("gemini-flash-latest"),
+      "503 immediate next model, no same-model retry: " +
+      retryCalls.join(" "));
+    assert.strictEqual(replies.length, before503 + 1, "503 one reply");
     const out503 = replies[replies.length - 1].messages
       .map((m) => m.text).join("\n");
     assert.ok(out503.includes("帕底亞烏波（聖誕帽）") &&
-      out503.includes("♂ ☀️"),
-      "503 retry vision result, no OCR fallback: " + out503);
-    console.log("Gemini 503 retry same model ✓");
+      out503.includes("♂ ☀️ ☠️🌍"),
+      "503 fallback vision result, no OCR: " + out503);
+    console.log("Gemini 503 immediate next model ✓");
 
-    // 4) Gemini 503 重試仍失敗 → 退下一個模型成功
+    // 4) Gemini 連續 503 → 逐模型退到大模型成功，總共只打 3 次
     geminiStatusQueue = [503, 503, 200];
     const callsBeforeFb = geminiCalls.length;
     await signedPost(photoObj("Usep503fb", "evt-503-2", "token-503fb"));
     const fbCalls = geminiCalls.slice(callsBeforeFb);
     assert.strictEqual(fbCalls.length, 3,
-      "503 retry then fallback: " + fbCalls.join(" "));
-    assert.ok(fbCalls[2].includes("gemini-flash-latest"),
-      "503 fallback model: " + fbCalls.join(" "));
+      "503 fallback chain: " + fbCalls.join(" "));
+    assert.ok(fbCalls[0].includes("gemini-3.5-flash-lite") &&
+      fbCalls[1].includes("gemini-flash-latest") &&
+      fbCalls[2].includes("gemini-3.8-flash"),
+      "503 fallback order lite->latest->3.8: " + fbCalls.join(" "));
     const outFb = replies[replies.length - 1].messages
       .map((m) => m.text).join("\n");
     assert.ok(outFb.includes("帕底亞烏波（聖誕帽）"),
       "503 fallback vision result: " + outFb);
+    console.log("Gemini 503 fallback chain ✓");
+
+    // 5) 重貼同一張相片＋同一組座標（舊 consumed/done 還在）：
+    // 座標先到也不能被舊標記擋掉，要等新相片合併只出一筆完整版
+    geminiStatusQueue = [200];
+    const beforeRe = replies.length;
+    const coordRePromise = signedPost(
+      coordObj("UsepPhoto", "evt-re-coord-1", "token-re-coord"));
+    await sleepMs(300);
+    assert.strictEqual(replies.length, beforeRe,
+      "stale consumed coord waits for new photo, no output yet");
+    const photoRePromise = signedPost(
+      photoObj("UsepPhoto", "evt-re-photo-1", "token-re-photo"));
+    await Promise.all([coordRePromise, photoRePromise]);
+    assert.strictEqual(replies.length, beforeRe + 1,
+      "re-paste same photo+coord: exactly one reply");
+    const reOut = replies[replies.length - 1].messages[0].text;
+    assert.ok(reOut.includes("帕底亞烏波（聖誕帽）") &&
+      reOut.includes("♂ ☀️ ☠️🌍") &&
+      reOut.includes("🇯🇵 Tatsuno, Hyogo") &&
+      reOut.endsWith("34.85649,134.49451"),
+      "re-paste merged complete output: " + reOut);
+    assert.ok(reOut.includes("फ़्रॉम：") && !reOut.includes("फ़्रॉम:"),
+      "re-paste signature fullwidth: " + reOut);
+    console.log("re-paste same coord + new photo merged ✓");
+
+    // 6) 相片先到（卡 Gemini）、同座標後到，舊 consumed 也不擋
+    geminiStatusQueue = [200];
+    let releaseGate2;
+    geminiGate = new Promise((r) => { releaseGate2 = r; });
+    const beforeRe2 = replies.length;
+    const photoRe2Promise = signedPost(
+      photoObj("UsepPhoto", "evt-re-photo-2", "token-re-photo2"));
+    for (let i = 0; i < 100 && !redisStore.has("photo-claim:UsepPhoto"); i++) {
+      await sleepMs(20);
+    }
+    const coordRe2Promise = signedPost(
+      coordObj("UsepPhoto", "evt-re-coord-2", "token-re-coord2"));
+    await sleepMs(300);
+    assert.strictEqual(replies.length, beforeRe2,
+      "photo-first re-paste: coord waits, no output yet");
+    releaseGate2();
+    geminiGate = null;
+    await Promise.all([photoRe2Promise, coordRe2Promise]);
+    assert.strictEqual(replies.length, beforeRe2 + 1,
+      "photo-first re-paste: exactly one reply");
+    const re2Out = replies[replies.length - 1].messages[0].text;
+    assert.ok(re2Out.endsWith("34.85649,134.49451") &&
+      !re2Out.includes("座標未提供"),
+      "photo-first re-paste coord merged: " + re2Out);
     delete process.env.GEMINI_API_KEY;
-    console.log("Gemini 503 retry + fallback model ✓");
+    console.log("photo-first same coord re-paste merged ✓");
   }
 
   console.log("\nALL TESTS PASSED");
