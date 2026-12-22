@@ -668,6 +668,35 @@ async function downloadLineImage(message) {
   return { buf, mime: mime.startsWith("image/") ? mime : "image/jpeg" };
 }
 
+const COSTUME_CATALOG =
+  "裝扮目錄（照實際物品選最貼切的英文，不要用節日猜）："+
+  "帽類 Santa Hat聖誕帽(紅尖頂白毛邊)、Party Hat派對帽(彩色尖錐)、"+
+  "Witch Hat巫師帽(黑寬簷尖頂)、Detective Hat偵探帽、Straw Hat草帽、"+
+  "Flower Crown花冠(小花繞頭頂一圈)、Top Hat高禮帽、Cowboy Hat牛仔帽、"+
+  "Explorer Hat探險帽、Chef Hat廚師帽、Sailor Hat水手帽、Beanie毛帽、"+
+  "Baseball Cap棒球帽(前帽簷)、Ash/Original/Hoenn/Sinnoh/Unova/Kalos/"+
+  "Alola/Galar/Paldea/World Cap小智各世代帽子、Rayquaza/Umbreon/Charizard/"+
+  "Mimikyu/Slowpoke/Magikarp/Ditto/Eevee/Pikachu Hat寶可夢造型帽；"+
+  "頭飾 Holiday Wreath聖誕花圈(白蓬鬆環+星星/彩球/拐杖糖)、Flower Wreath花圈、"+
+  "Flower Lei夏威夷花環(花串掛頸)、Crown皇冠、Tiara頭冠、Bow蝴蝶結、"+
+  "Hair Bow蝴蝶結髮飾、Ribbon緞帶(長條垂落)、Bow Tie領結(頸前小結)、"+
+  "Earmuffs耳罩、Headphones耳機、Reindeer Antlers馴鹿角、Bunny/Cat/Fox Ears動物耳；"+
+  "臉部 Sunglasses墨鏡(深色鏡片)、Glasses眼鏡(透明鏡片)、Round/Star/Heart Glasses、"+
+  "Goggles護目鏡(貼臉寬帶)、Mask面具、Diving Mask潛水面鏡；"+
+  "頸身 Scarf圍巾(繞頸垂下)、Necklace項鍊、Bell鈴鐺、Cape披風、Cloak斗篷、"+
+  "Sweater毛衣、Hoodie連帽衫、Jacket夾克、Coat外套、Dress洋裝、Kimono和服、"+
+  "Yukata浴衣、Hanbok韓服、Apron圍裙、Uniform制服、T-Shirt T恤、Jersey球衣、"+
+  "Santa Costume聖誕裝、Elf Costume精靈裝、Halloween Costume萬聖節裝扮、"+
+  "Mimikyu Costume謎擬Q裝扮、Cosplay角色扮演、Rock Star搖滾明星、Pop Star流行巨星、"+
+  "Belle貴婦、PhD博士、Libre摔角手、Detective偵探、Flying飛行、Surfing衝浪；"+
+  "配件 Swim Ring/Floatie游泳圈、Surfboard衝浪板、Balloon氣球、"+
+  "Anniversary Balloons週年氣球、Backpack背包、Umbrella雨傘、Parasol陽傘、"+
+  "Bouquet花束、Candy Cane拐杖糖、Ornament裝飾球、Lantern燈籠、Medal獎牌。"+
+  "區分：花冠是頭頂小花圈、花圈是蓬鬆大環、夏威夷花環掛脖子；"+
+  "蝴蝶結是兩片結、緞帶是長條、領結在頸前；墨鏡深色、眼鏡透明、護目鏡貼臉；"+
+  "圍巾繞頸、披風在背後、斗篷包住身體；帽子看形狀不要只寫Hat，"+
+  "看不出種類才寫Hat/Cap。顏色重要時加顏色如 Red Bow、Blue Scarf。"+
+  "多件裝扮用 and 連接，如 Santa Hat and Red Scarf。";
 const VISION_PROMPT =
   "這是 Pokémon GO 捕捉畫面截圖。仔細看主怪名稱旁的性別符號、" +
   "LVL 等級、右上天氣加成圖示、地區形態外觀與裝扮。" +
@@ -676,10 +705,11 @@ const VISION_PROMPT =
   "（不要寫 Holiday Hat）；白色蓬鬆花圈／花環圍在頭或身體周圍，" +
   "上面有星星、彩球、拐杖糖或燈飾、沒有紅色帽子，是 Holiday Wreath" +
   "（如蔓藤怪、巨蔓藤的聖誕花圈），絕對不要寫 Santa Hat。" +
+  COSTUME_CATALOG +
   "只回 JSON，不要其他文字：" +
   '{"species_en":"主怪英文名（不含地區前綴）",' +
   '"form_en":"地區形態英文 Paldean/Alolan/Galarian/Hisuian，無則空字串",' +
-  '"costume_en":"裝扮英文；紅色聖誕帽寫 Santa Hat，白花圈加星星／拐杖糖寫 Holiday Wreath，無則空字串","gender":"♂或♀或⚲",' +
+  '"costume_en":"裝扮英文照目錄選最貼切；紅色聖誕帽寫 Santa Hat，白花圈加星星／拐杖糖寫 Holiday Wreath，無則空字串","gender":"♂或♀或⚲",' +
   '"weather":"sunny/rainy/partly/cloudy/windy/snow/fog 或空字串（只看天氣加成圖示）",' +
   '"cp":數字,"level":數字,"iv_percent":數字,"iv":[攻,防,體],' +
   '"pvp":[{"species_en":"該列標籤的寶可夢英文名（主怪或進化型，照畫面逐列填）",' +
@@ -897,6 +927,19 @@ const COSTUME_EN = {
   "耶誕花圈": "Holiday Wreath", "花圈": "Holiday Wreath",
   "聖誕裝": "Holiday", "派對帽": "Party Hat",
   "花飾": "Flower Crown", "太陽眼鏡": "Sunglasses", "帽子": "Hat",
+  "蝴蝶結": "Bow", "緞帶": "Ribbon", "領結": "Bow Tie", "圍巾": "Scarf",
+  "眼鏡": "Glasses", "墨鏡": "Sunglasses", "護目鏡": "Goggles",
+  "花冠": "Flower Crown", "皇冠": "Crown", "頭冠": "Tiara",
+  "草帽": "Straw Hat", "偵探帽": "Detective Hat", "巫師帽": "Witch Hat",
+  "派對帽": "Party Hat", "毛帽": "Beanie", "棒球帽": "Baseball Cap",
+  "耳罩": "Earmuffs", "耳機": "Headphones", "面具": "Mask",
+  "披風": "Cape", "斗篷": "Cloak", "毛衣": "Sweater", "和服": "Kimono",
+  "浴衣": "Yukata", "韓服": "Hanbok", "游泳圈": "Swim Ring",
+  "衝浪板": "Surfboard", "氣球": "Balloon", "背包": "Backpack",
+  "雨傘": "Umbrella", "花束": "Bouquet", "項鍊": "Necklace",
+  "鈴鐺": "Bell", "馴鹿角": "Reindeer Antlers", "兔耳": "Bunny Ears",
+  "夏威夷花環": "Flower Lei", "聖誕裝": "Santa Costume",
+  "萬聖節裝扮": "Halloween Costume", "摔角手": "Libre",
 };
 // 視覺模型常把紅色聖誕帽寫成 Holiday Hat：解析器會翻成「假日帽」，
 // 這裡先收斂成 Santa Hat，輸出才是「聖誕帽」。但白花圈＋星星／
@@ -916,17 +959,46 @@ const COSTUME_ALIASES = {
   "santas hat": "Santa Hat",
   "festive hat": "Santa Hat",
   "party hat": "Party Hat",
+  "flower wreath": "Flower Wreath", "flower lei": "Flower Lei", "lei": "Flower Lei",
+  "hair bow": "Hair Bow", "bow": "Bow", "ribbon": "Ribbon", "bow tie": "Bow Tie",
+  "bowtie": "Bow Tie", "scarf": "Scarf", "glasses": "Glasses",
+  "sunglasses": "Sunglasses", "shades": "Sunglasses", "goggles": "Goggles",
+  "flower crown": "Flower Crown", "crown": "Crown", "tiara": "Tiara",
+  "straw hat": "Straw Hat", "detective hat": "Detective Hat",
+  "witch hat": "Witch Hat", "beanie": "Beanie", "knit hat": "Beanie",
+  "baseball cap": "Baseball Cap", "earmuffs": "Earmuffs",
+  "headphones": "Headphones", "mask": "Mask", "cape": "Cape", "cloak": "Cloak",
+  "sweater": "Sweater", "hoodie": "Hoodie", "kimono": "Kimono",
+  "yukata": "Yukata", "hanbok": "Hanbok", "swim ring": "Swim Ring",
+  "floatie": "Swim Ring", "float ring": "Swim Ring", "surfboard": "Surfboard",
+  "balloon": "Balloon", "backpack": "Backpack", "umbrella": "Umbrella",
+  "bouquet": "Bouquet", "necklace": "Necklace", "bell": "Bell",
+  "reindeer antlers": "Reindeer Antlers", "bunny ears": "Bunny Ears",
 };
 function normalizeCostumeName(value) {
   const raw = String(value || "").trim();
   if (!raw) return "";
+  // 多件裝扮逐件正規化再用 and 連接（Santa Hat and Red Scarf）
+  const parts = raw.split(/\s+(?:and|with)\s+|\s*[+＋、]\s*/i)
+    .map((part) => part.trim()).filter(Boolean);
+  if (parts.length > 1) {
+    return [...new Set(parts.map((part) => normalizeCostumeName(part)))]
+      .join(" and ");
+  }
   if (COSTUME_EN[raw]) return COSTUME_EN[raw];
   const key = raw.toLowerCase().replace(/['’]/g, "")
     .replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
   if (COSTUME_ALIASES[key]) return COSTUME_ALIASES[key];
-  if (key.includes("wreath") || key.includes("garland")) {
-    return "Holiday Wreath";
-  }
+  if (key.includes("holiday wreath") || key.includes("christmas wreath") ||
+      key.includes("garland")) return "Holiday Wreath";
+  if (key.includes("flower wreath")) return "Flower Wreath";
+  if (key.includes("wreath")) return "Holiday Wreath";
+  if (key.includes("bow tie") || key.includes("bowtie")) return "Bow Tie";
+  if (key.includes("hair bow")) return "Hair Bow";
+  if (key.includes("sunglasses") || key.includes("shades")) return "Sunglasses";
+  if (key.includes("goggles")) return "Goggles";
+  if (key.includes("flower crown")) return "Flower Crown";
+  if (key.includes("flower lei") || key === "lei") return "Flower Lei";
   if (key.includes("holiday hat") || key.includes("christmas hat") ||
       key.includes("santa hat")) return "Santa Hat";
   return raw;
@@ -1918,6 +1990,7 @@ export const _test = {
   normalizeCostumeName,
   normalizeFormName,
   VISION_PROMPT,
+  COSTUME_CATALOG,
   clearPhotoDoneConsumed,
   photoMemory,
   PHOTO_OCR_NOTE,
