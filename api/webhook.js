@@ -1498,6 +1498,61 @@ function normalizePhotoFields(f) {
   };
 }
 
+// 兩張截圖合併（Pokemod 有時要分兩張：超巨大橫幅蓋住性別／CP，
+// 另一張才看得到性別／CP）：第二張只補第一張的空欄，不覆蓋已有值。
+// 物種不同、或兩張都有值卻互相衝突（性別／等級／IV／形態／裝扮／
+// 天氣／體型不同）就不是同一隻，回 null 各自輸出不硬合。
+function photoFieldsConflict(a, b) {
+  const scalar = ["form_en", "costume_en", "gender", "weather", "size",
+                  "level"];
+  for (const key of scalar) {
+    if (a[key] && b[key] && String(a[key]) !== String(b[key])) return true;
+  }
+  if (a.iv && b.iv && a.iv.join("/") !== b.iv.join("/")) return true;
+  // CP 兩張不同但等級＋IV 相同：公式核對會校正（球數誤讀），不算衝突；
+  // 等級／IV 缺一邊又 CP 不同，無法確認同一隻，視為衝突
+  if (a.cp != null && b.cp != null && a.cp !== b.cp &&
+      !(a.level != null && a.level === b.level && a.iv && b.iv)) {
+    return true;
+  }
+  return false;
+}
+function mergePhotoFields(rawA, rawB) {
+  const a = normalizePhotoFields(rawA);
+  const b = normalizePhotoFields(rawB);
+  if (!a || !b) return null;
+  if (!a.species_en && !b.species_en) return null;
+  if (a.species_en && b.species_en &&
+      a.species_en.toLowerCase() !== b.species_en.toLowerCase()) {
+    return null;
+  }
+  if (photoFieldsConflict(a, b)) return null;
+  const pick = (key) => (a[key] !== "" && a[key] != null ? a[key] : b[key]);
+  const pvpByKey = new Map();
+  for (const p of [...(a.pvp || []), ...(b.pvp || [])]) {
+    const key = [p.league, p.rank,
+                 (p.evolution_en || p.species_en || "").toLowerCase()]
+      .join("|");
+    if (!pvpByKey.has(key)) pvpByKey.set(key, p);
+  }
+  return {
+    species_en: a.species_en || b.species_en,
+    form_en: pick("form_en"), costume_en: pick("costume_en"),
+    gender: pick("gender"), weather: pick("weather"), size: pick("size"),
+    cp: a.cp != null ? a.cp : b.cp,
+    level: a.level != null ? a.level : b.level,
+    iv_percent: a.iv_percent != null ? a.iv_percent : b.iv_percent,
+    iv: a.iv || b.iv,
+    pvp: [...pvpByKey.values()],
+  };
+}
+// 欄位不完整（性別被橫幅蓋住、CP／等級／IV 缺）：可能還有第二張截圖，
+// 輸出前多等一陣子讓第二張合併進來，只出一筆完整版
+function photoFieldsIncomplete(f) {
+  return Boolean(f && (!f.gender || f.cp == null ||
+                       f.level == null || !f.iv));
+}
+
 // 欄位 → 多行報怪文字，餵回既有 parseSpawnText（格式/署名/座標全沿用）
 function synthesizePhotoReport(rawFields) {
   const f = normalizePhotoFields(rawFields);
@@ -1651,6 +1706,70 @@ async function clearPhotoPending(userId) {
     try { await redisCmd(["DEL", photoKey(userId)]); } catch (e) {}
   }
 }
+
+// ---- 兩張截圖 pending 合併（Redis，2 分鐘窗）----
+// 第一張辨識完先把欄位存 pending（photo-fields），輸出前等第二張；
+// 第二張在第一張處理中到達時先登記（photo-second：arrived→fields→
+// consumed/not-consumed），自己不輸出，第一張合併後只出一筆。
+// 第二張晚到（第一張已輸出、2 分鐘內）也跟 pending 欄位合併補齊，
+// 座標沿用第一張的；合併後沒新增資訊就不重複輸出。
+const PHOTO_MERGE_TTL_SECONDS = 120;
+const photoFieldsMemory = new Map(); // userId -> {data, expiry}
+const photoSecondMemory = new Map(); // userId -> {data, expiry}
+const photoFieldsKey = (userId) => "photo-fields:" + userId;
+const photoSecondKey = (userId) => "photo-second:" + userId;
+
+async function setPhotoJson(memory, key, userId, data) {
+  if (!userId) return;
+  memory.set(userId, {
+    data, expiry: Date.now() + PHOTO_MERGE_TTL_SECONDS * 1000 });
+  if (redisConfig()) {
+    try {
+      await redisCmd(["SET", key(userId), JSON.stringify(data),
+                      "EX", String(PHOTO_MERGE_TTL_SECONDS)]);
+    } catch (e) { /* 記憶體備援即可 */ }
+  }
+}
+async function getPhotoJson(memory, key, userId) {
+  if (!userId) return null;
+  if (redisConfig()) {
+    try {
+      const value = await redisCmd(["GET", key(userId)]);
+      if (value) {
+        const data = JSON.parse(value);
+        memory.set(userId, {
+          data, expiry: Date.now() + PHOTO_MERGE_TTL_SECONDS * 1000 });
+        return data;
+      }
+      // Redis 查無：別台 instance 可能已清掉，記憶體舊值不可信
+      if (memory.get(userId) &&
+          memory.get(userId).expiry <= Date.now()) memory.delete(userId);
+    } catch (e) { /* Redis 掛了退回記憶體 */ }
+  }
+  const mem = memory.get(userId);
+  if (mem && mem.expiry > Date.now()) return mem.data;
+  if (mem) memory.delete(userId);
+  return null;
+}
+async function clearPhotoJson(memory, key, userId) {
+  if (!userId) return;
+  memory.delete(userId);
+  if (redisConfig()) {
+    try { await redisCmd(["DEL", key(userId)]); } catch (e) {}
+  }
+}
+const setPendingPhotoFields = (userId, data) =>
+  setPhotoJson(photoFieldsMemory, photoFieldsKey, userId, data);
+const getPendingPhotoFields = (userId) =>
+  getPhotoJson(photoFieldsMemory, photoFieldsKey, userId);
+const clearPendingPhotoFields = (userId) =>
+  clearPhotoJson(photoFieldsMemory, photoFieldsKey, userId);
+const setSecondPhoto = (userId, data) =>
+  setPhotoJson(photoSecondMemory, photoSecondKey, userId, data);
+const getSecondPhoto = (userId) =>
+  getPhotoJson(photoSecondMemory, photoSecondKey, userId);
+const clearSecondPhoto = (userId) =>
+  clearPhotoJson(photoSecondMemory, photoSecondKey, userId);
 
 // ---- 相片 claim 鎖（跨 webhook 合併相片＋座標，只輸出一次）----
 // 相片 webhook 慢（下載/視覺/OCR），座標常是另一個 webhook 先處理完：
@@ -1813,17 +1932,41 @@ async function getPhotoDone(userId) {
   }
   return null;
 }
-// 相片辨識完、輸出前等一下座標：座標 webhook 可能還在路上，
-// 等到就合併只出一筆；等不到才出無座標版並記 pending 等後補
-async function waitForWaitingCoord(userId) {
-  const deadline = Date.now() + envMs("PHOTO_COORD_GRACE_MS", 1500);
+// 相片辨識完、輸出前等一下座標／第二張截圖：座標或第二張 webhook
+// 可能還在路上，等到就合併只出一筆；欄位不完整（性別被超巨大橫幅
+// 蓋住等）等久一點，因為使用者多半馬上補第二張；等不到才出
+// 無座標版並記 pending 等後補。第二張已登記到達就等它辨識完。
+async function waitForSecondPhotoAndCoord(userId, fields, initialCoord) {
+  let coord = initialCoord || "";
+  if (!userId) return { coord, second: null };
+  const baseGrace = process.env.PHOTO_MERGE_GRACE_MS
+    ? envMs("PHOTO_MERGE_GRACE_MS", 1500)
+    : envMs("PHOTO_COORD_GRACE_MS", 1500);
+  const grace = photoFieldsIncomplete(fields)
+    ? Math.max(baseGrace, envMs("PHOTO_MERGE_INCOMPLETE_GRACE_MS", 12000))
+    : baseGrace;
+  let deadline = Date.now() + grace;
+  let second = null;
+  let extended = false;
   for (;;) {
-    const coord = await takeWaitingCoord(userId);
-    if (coord) return coord;
-    if (Date.now() >= deadline) return null;
+    if (!coord) coord = (await takeWaitingCoord(userId)) || "";
+    const reg = await getSecondPhoto(userId);
+    if (reg && (reg.status === "fields" || reg.status === "failed")) {
+      second = reg;
+      if (!coord && reg.coord) coord = String(reg.coord).trim();
+      break;
+    }
+    if (reg && reg.status === "arrived" && !extended) {
+      extended = true;
+      deadline = Math.max(deadline,
+        Date.now() + envMs("PHOTO_SECOND_FIELDS_WAIT_MS", 25000));
+    }
+    if (Date.now() >= deadline) break;
     await sleep(Math.min(envMs("PHOTO_COORD_POLL_MS", 250),
                          Math.max(0, deadline - Date.now())));
   }
+  if (!coord) coord = (await takeWaitingCoord(userId)) || "";
+  return { coord, second };
 }
 
 // 新相片開始：清掉上一筆的 done/consumed 標記。使用者重貼同一張
@@ -1840,77 +1983,257 @@ async function clearPhotoDoneConsumed(userId) {
   }
 }
 
-async function handleImageEvent(event, opts) {
-  const userId = event.source && event.source.userId;
-  // 署名先平行抓，不要等辨識完才多打一趟 Redis
-  const signaturePromise = userId
-    ? getSavedSignature(userId).catch(() => null) : Promise.resolve(null);
-  // 辨識前先 claim：座標 webhook 在辨識期間到達時會登記等待合併，
-  // 不會自己先轉一筆、相片再轉一筆重複兩次
-  const claimToken = userId ? await acquirePhotoClaim(userId) : null;
-  if (claimToken) await clearPhotoDoneConsumed(userId);
+async function recognizePhoto(event, opts) {
+  let fields = null;
+  let usedVision = false;
   try {
-    let fields = null;
-    let usedVision = false;
-    try {
-      const { buf, mime } = opts && opts.image
-        ? opts.image : await downloadLineImage(event.message);
-      if (process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY) {
-        try {
-          fields = await visionExtract(buf, mime);
-          usedVision = Boolean(fields && fields.species_en);
-        } catch (e) {
-          console.error("vision extract failed, OCR fallback:", e && e.message);
-        }
+    const { buf, mime } = opts && opts.image
+      ? opts.image : await downloadLineImage(event.message);
+    if (process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY) {
+      try {
+        fields = await visionExtract(buf, mime);
+        usedVision = Boolean(fields && fields.species_en);
+      } catch (e) {
+        console.error("vision extract failed, OCR fallback:", e && e.message);
       }
-      if (!usedVision) {
-        const text = opts && opts.ocrText != null
-          ? opts.ocrText : await ocrImage(buf);
-        fields = extractPhotoFields(text);
-      }
-    } catch (e) {
-      console.error("photo download/OCR failed:", e && e.message);
     }
-    const report = synthesizePhotoReport(fields);
-    if (!report) {
-      // 等待中的座標一起結案，座標 webhook 不再另外輸出
-      const waiting = userId ? await takeWaitingCoord(userId) : null;
-      await replyOrPush(event, textReply(PHOTO_FAIL), opts);
-      if (waiting) await setPhotoDone(userId, waiting, "failed");
-      return;
+    if (!usedVision) {
+      const text = opts && opts.ocrText != null
+        ? opts.ocrText : await ocrImage(buf);
+      fields = extractPhotoFields(text);
     }
-    const signature = await signaturePromise;
-    // 座標來源：同批事件 opts.coord，或座標 webhook 先登記等待的座標
-    // （相片慢、座標先到／座標先貼、相片後到都合併，只轉一次完整版）
-    let coord = opts && opts.coord ? String(opts.coord).trim() : "";
-    if (coord && userId) await clearWaitingCoord(userId, coord);
-    if (!coord && userId) coord = (await waitForWaitingCoord(userId)) || "";
-    const { texts, mismatched, borderRescueNote } = await parseSpawnText(
-      coord ? report + "\n" + coord : report,
-      event.timestamp || Date.now(), signature || DEFAULT_SIGNATURE);
-    if (!texts.length) {
-      await replyOrPush(event, textReply(PHOTO_FAIL), opts);
-      if (coord) await setPhotoDone(userId, coord, "failed");
-      return;
+  } catch (e) {
+    console.error("photo download/OCR failed:", e && e.message);
+  }
+  return { fields: normalizePhotoFields(fields), usedVision };
+}
+
+// 第一張（claim owner）處理：合併同批第二張／處理中登記的第二張／
+// 2 分鐘內上一張 pending 欄位＋座標，只輸出一次。
+// 回傳 {incompatibleExtras}：同批但不是同一隻的相片，釋放 claim 後
+// 再各自輸出，不硬合。
+async function processPhotoAsOwner(event, opts, recognized, signaturePromise) {
+  const userId = event.source && event.source.userId;
+  let { fields, usedVision } = recognized;
+  const incompatibleExtras = [];
+  for (const extra of recognized.extras || []) {
+    const merged = fields && extra.fields
+      ? mergePhotoFields(fields, extra.fields) : null;
+    if (merged) {
+      fields = merged;
+      usedVision = usedVision && extra.usedVision;
+    } else if (extra.fields && extra.fields.species_en) {
+      incompatibleExtras.push(extra);
     }
-    const note = coord
-      ? (usedVision ? null : PHOTO_OCR_NOTE_WITH_COORD)
-      : (usedVision ? PHOTO_VISION_NOTE : PHOTO_OCR_NOTE);
-    await sendSpawnMessages(event, texts, mismatched, note, opts,
-                            borderRescueNote);
-    if (coord) {
-      await clearPhotoPending(userId);
-      await markPhotoCoordConsumed(userId, coord);
-      // done 標記在釋放 claim 前寫好，等待中的座標 webhook 看到就收工
-      await setPhotoDone(userId, coord, "merged");
+  }
+  // 上一張 pending（2 分鐘內）：第二張晚到也合併補齊，座標沿用上一張
+  let prev = userId ? await getPendingPhotoFields(userId) : null;
+  if (prev && (!prev.fields ||
+      Date.now() - (prev.ts || 0) > PHOTO_MERGE_TTL_SECONDS * 1000)) {
+    prev = null;
+  }
+  let prevMerged = null;
+  if (prev && fields) prevMerged = mergePhotoFields(prev.fields, fields);
+  const prevReport = prevMerged ? synthesizePhotoReport(prev.fields) : null;
+  if (prevMerged) {
+    fields = prevMerged;
+    usedVision = Boolean(prev.usedVision) && usedVision;
+  }
+  let coord = opts && opts.coord ? String(opts.coord).trim() : "";
+  if (coord && userId) await clearWaitingCoord(userId, coord);
+  // 辨識完先存 pending 欄位：第二張／座標後到都接得到合併
+  if (userId && fields && fields.species_en) {
+    await setPendingPhotoFields(userId, {
+      fields, usedVision, coord: coord || (prevMerged && prev.coord) || "",
+      output: false, ts: prevMerged && prev.ts ? prev.ts : Date.now(),
+    });
+  }
+  // 等第二張截圖／座標（同批已合併第二張且座標齊全就不用等）
+  let second = null;
+  if (userId && !recognized.skipMergeGrace &&
+      !(recognized.extras && recognized.extras.length && coord)) {
+    const waited = await waitForSecondPhotoAndCoord(userId, fields, coord);
+    coord = waited.coord;
+    second = waited.second;
+  } else if (!coord && userId) {
+    coord = (await takeWaitingCoord(userId)) || "";
+  }
+  if (second && second.status === "fields" && second.fields) {
+    const merged = fields ? mergePhotoFields(fields, second.fields) : null;
+    if (merged) {
+      fields = merged;
+      usedVision = usedVision && Boolean(second.usedVision);
+      await setSecondPhoto(userId,
+        { ...second, status: "consumed", ts: Date.now() });
+      console.log("[photo] two screenshots merged into one output");
     } else {
-      // 回覆成功才記 pending（replyOnly 偽造 payload 改不了狀態）；
-      // claim 釋放前先寫 pending，座標 webhook 才接得到後補流程
-      await setPhotoPending(userId, report);
+      // 不是同一隻：第二張自己輸出，不硬合
+      await setSecondPhoto(userId,
+        { ...second, status: "not-consumed", ts: Date.now() });
     }
-    logParse(userId, (coord ? "[photo+coord] " : "[photo] ") + report, texts);
+  } else if (second && second.status === "failed") {
+    await setSecondPhoto(userId,
+      { ...second, status: "consumed", ts: Date.now() });
+  }
+  const report = synthesizePhotoReport(fields);
+  if (!report) {
+    const waiting = userId ? await takeWaitingCoord(userId) : null;
+    await replyOrPush(event, textReply(PHOTO_FAIL), opts);
+    if (waiting) await setPhotoDone(userId, waiting, "failed");
+    if (userId) await clearPendingPhotoFields(userId);
+    return { incompatibleExtras };
+  }
+  // 上一張已輸出、這張合併後沒新增資訊又沒新座標：不重複輸出
+  // （帶座標重貼同一張是使用者實測，照常輸出完整版）
+  if (prevMerged && prev.output && !coord &&
+      synthesizePhotoReport(fields) === prevReport) {
+    console.log("[photo] duplicate screenshot, no new fields, suppressed");
+    if (userId) {
+      await setPendingPhotoFields(userId, {
+        fields, usedVision, coord: prev.coord || "",
+        output: true, ts: Date.now(),
+      });
+    }
+    return { incompatibleExtras };
+  }
+  if (!coord && prevMerged && prev.coord) coord = String(prev.coord).trim();
+  const signature = await signaturePromise;
+  const { texts, mismatched, borderRescueNote } = await parseSpawnText(
+    coord ? report + "\n" + coord : report,
+    event.timestamp || Date.now(), signature || DEFAULT_SIGNATURE);
+  if (!texts.length) {
+    await replyOrPush(event, textReply(PHOTO_FAIL), opts);
+    if (coord) await setPhotoDone(userId, coord, "failed");
+    return { incompatibleExtras };
+  }
+  const note = coord
+    ? (usedVision ? null : PHOTO_OCR_NOTE_WITH_COORD)
+    : (usedVision ? PHOTO_VISION_NOTE : PHOTO_OCR_NOTE);
+  await sendSpawnMessages(event, texts, mismatched, note, opts,
+                          borderRescueNote);
+  if (userId) {
+    // 保留合併後欄位 2 分鐘：晚到的第二張／座標還能補齊
+    await setPendingPhotoFields(userId, {
+      fields, usedVision, coord, output: true, ts: Date.now(),
+    });
+  }
+  if (coord) {
+    await clearPhotoPending(userId);
+    await markPhotoCoordConsumed(userId, coord);
+    await setPhotoDone(userId, coord, "merged");
+  } else {
+    await setPhotoPending(userId, report);
+  }
+  logParse(userId, (coord ? "[photo+coord] " : "[photo] ") + report, texts);
+  return { incompatibleExtras };
+}
+
+// 第二張截圖（第一張處理中到達）：先登記到達、平行辨識、把欄位
+// 交給第一張合併，自己不輸出；第一張沒合併（不同隻／已結束）
+// 才自己接手輸出，避免漏掉或重複。
+async function handleSecondPhotoEvent(event, opts, signaturePromise) {
+  const userId = event.source && event.source.userId;
+  const token = crypto.randomUUID();
+  await setSecondPhoto(userId,
+    { token, status: "arrived", ts: Date.now() });
+  const recognized = await recognizePhotoWithExtras(event, opts);
+  let { fields, usedVision } = recognized;
+  for (const extra of recognized.extras || []) {
+    const merged = fields && extra.fields
+      ? mergePhotoFields(fields, extra.fields) : null;
+    if (merged) {
+      fields = merged;
+      usedVision = usedVision && extra.usedVision;
+    }
+  }
+  await setSecondPhoto(userId, {
+    token,
+    status: fields && fields.species_en ? "fields" : "failed",
+    fields, usedVision,
+    coord: opts && opts.coord ? String(opts.coord).trim() : "",
+    ts: Date.now(),
+  });
+  const deadline = Date.now() + envMs("PHOTO_SECOND_WAIT_MS", 35000);
+  let claimGoneSince = null;
+  for (;;) {
+    const reg = await getSecondPhoto(userId);
+    if (!reg || reg.token !== token) break; // 已被清掉／取代：自己接手
+    if (reg.status === "consumed") return; // 第一張已合併輸出，只出一筆
+    if (reg.status === "not-consumed") break;
+    const claim = await getPhotoClaim(userId);
+    if (!claim) {
+      if (claimGoneSince == null) claimGoneSince = Date.now();
+      if (Date.now() - claimGoneSince >=
+          envMs("PHOTO_COORD_SETTLE_MS", 1500)) break;
+    } else {
+      claimGoneSince = null;
+    }
+    if (Date.now() >= deadline) break;
+    await sleep(envMs("PHOTO_COORD_POLL_MS", 250));
+  }
+  // 自己接手：等 claim 釋放後照一般流程（pending 欄位會合併補齊）
+  const claimToken = await acquirePhotoClaim(userId);
+  try {
+    await clearSecondPhoto(userId);
+    if (claimToken) await clearPhotoDoneConsumed(userId);
+    await processPhotoAsOwner(event, opts,
+      { fields, usedVision, extras: [], skipMergeGrace: true },
+      signaturePromise);
   } finally {
     await releasePhotoClaim(userId, claimToken);
+  }
+}
+
+async function recognizePhotoWithExtras(event, opts) {
+  const extras = (opts && opts.extraPhotos) || [];
+  const [main, ...extraRecognized] = await Promise.all([
+    recognizePhoto(event, opts),
+    ...extras.map(async (extra) => ({
+      ...(await recognizePhoto(extra.event, extra)),
+      event: extra.event, image: extra.image, ocrText: extra.ocrText,
+    })),
+  ]);
+  return { ...main, extras: extraRecognized };
+}
+
+async function handleImageEvent(event, opts) {
+  opts = opts || {};
+  const userId = event.source && event.source.userId;
+  const signaturePromise = userId
+    ? getSavedSignature(userId).catch(() => null) : Promise.resolve(null);
+  if (!userId) {
+    const recognized = await recognizePhotoWithExtras(event, opts);
+    await processPhotoAsOwner(event, opts, recognized, signaturePromise);
+    return;
+  }
+  // 辨識前先 claim：座標／第二張 webhook 在辨識期間到達時登記等待
+  // 合併，不會自己先轉一筆、相片再轉一筆重複兩次
+  const claimToken = crypto.randomUUID();
+  const startedAt = Date.now();
+  if (!(await tryClaimPhoto(userId, claimToken))) {
+    await handleSecondPhotoEvent(event, opts, signaturePromise);
+    return;
+  }
+  await clearPhotoDoneConsumed(userId);
+  // 清掉上一筆殘留的第二張登記（剛到達的保留，可能是同批第二張）
+  const staleSecond = await getSecondPhoto(userId);
+  if (staleSecond && (staleSecond.ts || 0) < startedAt - 1000) {
+    await clearSecondPhoto(userId);
+  }
+  let incompatibleExtras = [];
+  try {
+    const recognized = await recognizePhotoWithExtras(event, opts);
+    ({ incompatibleExtras } = await processPhotoAsOwner(
+      event, opts, recognized, signaturePromise));
+  } finally {
+    await releasePhotoClaim(userId, claimToken);
+  }
+  // 同批但不是同一隻：各自輸出
+  for (const extra of incompatibleExtras) {
+    await handleImageEvent(extra.event, {
+      ...opts, image: extra.image, ocrText: extra.ocrText,
+      extraPhotos: [], coord: "",
+    });
   }
 }
 
@@ -1956,6 +2279,13 @@ async function handleCoordOnlyEvent(event, opts, coord) {
           await clearWaitingCoord(userId, coord);
           await markPhotoCoordConsumed(userId, coord);
           await setPhotoDone(userId, coord, "merged");
+          // pending 欄位同步座標：晚到的第二張截圖合併時沿用
+          const pendingFields = await getPendingPhotoFields(userId);
+          if (pendingFields && pendingFields.fields) {
+            await setPendingPhotoFields(userId, {
+              ...pendingFields, coord, output: true, ts: Date.now(),
+            });
+          }
           if (texts.length) logParse(userId, "[photo+coord] " + coord, texts);
           return true;
         }
@@ -2322,39 +2652,49 @@ async function handler(req, res) {
   const events = Array.isArray(payload.events) ? payload.events : [];
   for (let i = 0; i < events.length; i++) {
     const event = events[i];
-    // 相片＋座標同批到達（先後皆可）：合併成一次完整版輸出，
-    // 不要相片轉一次、座標補一次重複兩筆
-    let pairedCoord = null;
-    let pairedEvent = null;
-    const next = events[i + 1];
-    if (next && sameUser(event, next) &&
-        ((isImageEvent(event) && isCoordTextEvent(next)) ||
-         (isCoordTextEvent(event) && isImageEvent(next)))) {
-      pairedEvent = next;
-      pairedCoord = isCoordTextEvent(event)
-        ? String(event.message.text).trim()
-        : String(next.message.text).trim();
+    // 相片（可兩張截圖）＋座標同批到達（先後皆可）：合併成一次
+    // 完整版輸出，不要每張轉一次重複多筆
+    const group = [event];
+    if (isImageEvent(event) || isCoordTextEvent(event)) {
+      let images = isImageEvent(event) ? 1 : 0;
+      let coords = isCoordTextEvent(event) ? 1 : 0;
+      for (let j = i + 1; j < events.length && group.length < 3; j++) {
+        const next = events[j];
+        if (!sameUser(event, next)) break;
+        if (isImageEvent(next) && images < 2) images++;
+        else if (isCoordTextEvent(next) && coords < 1) coords++;
+        else break;
+        group.push(next);
+      }
+      if (!images || group.length < 2) group.length = 1;
     }
-    const claim = await claimEvent(event, replyOnly);
-    const pairedClaim = pairedEvent
-      ? await claimEvent(pairedEvent, replyOnly) : null;
-    if (claim.duplicate || (pairedClaim && pairedClaim.duplicate)) {
+    const claims = [];
+    for (const grouped of group) {
+      claims.push(await claimEvent(grouped, replyOnly));
+    }
+    if (claims.some((c) => c.duplicate)) {
       console.log("[webhook] duplicate event skipped");
-      if (pairedEvent) i++;
+      i += group.length - 1;
       continue;
     }
     try {
-      if (pairedEvent) {
-        const imageEvent = isImageEvent(event) ? event : pairedEvent;
-        await handleEvent(imageEvent, { replyOnly, coord: pairedCoord });
-        i++;
+      if (group.length > 1) {
+        const imageEvents = group.filter(isImageEvent);
+        const coordEvent = group.find(isCoordTextEvent);
+        await handleEvent(imageEvents[0], {
+          replyOnly,
+          coord: coordEvent ? String(coordEvent.message.text).trim() : "",
+          extraPhotos: imageEvents.slice(1).map((extraEvent) => ({
+            event: extraEvent,
+          })),
+        });
+        i += group.length - 1;
       } else {
         await handleEvent(event, { replyOnly });
       }
     } catch (e) {
       console.error("handleEvent failed:", e);
-      await releaseEvent(claim.key);
-      if (pairedClaim) await releaseEvent(pairedClaim.key);
+      for (const c of claims) await releaseEvent(c.key);
     }
   }
 
@@ -2392,6 +2732,8 @@ export const _test = {
   STORAGE_UNAVAILABLE,
   extractPhotoFields,
   normalizePhotoFields,
+  mergePhotoFields,
+  photoFieldsIncomplete,
   synthesizePhotoReport,
   visionExtract,
   claimEvent,
@@ -2420,6 +2762,10 @@ export const _test = {
   COSTUME_CATALOG,
   clearPhotoDoneConsumed,
   photoMemory,
+  photoFieldsMemory,
+  photoSecondMemory,
+  getPendingPhotoFields,
+  getSecondPhoto,
   PHOTO_OCR_NOTE,
   PHOTO_FAIL,
 };
