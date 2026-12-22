@@ -830,30 +830,59 @@ function inferOcrCostume(speciesEn, formEn) {
   return all.size === 1 ? base[0] : "";
 }
 
+// 相片 CP 有效值：視覺模型讀不到 CP 時會回 0（或負數），
+// CP 不可能 <= 0，一律視為缺失（null），不要拿 0 去跟公式
+// 比對、擋住第二張合併補 CP、或輸出 CP 0。
+function validPhotoCp(value) {
+  if (value == null || String(value).trim() === "") return null;
+  const n = Number(String(value).replace(/[^0-9.\-]/g, ""));
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
 // 帕底亞烏波聖誕帽推論（Winter Holiday 已知扮裝、OCR 看不到）：
 // 不只 IV100——任意 IV 三圍＋等級公式 CP exact match 就補
 // （實測 IV47 CP355 LV24 XXL 裝扮被吃掉）。欄位是兩張截圖／
 // 裁切合併後才齊全時也要補，所以抽取、裁切合併、兩張合併
 // 都呼叫這裡。CP 對不上不猜。
+// CP 缺失／<= 0（實測視覺模型回 cp:0、gender:"female"、
+// weather:false、LV29 IV15/15/15）但形態已確定帕底亞時，
+// 用等級＋三圍公式 CP（531）當有效 CP 推論並回填；形態未定
+// 不靠公式 CP 猜形態（兩種烏波種族值相同、公式分不出來）。
 // 只讀到 IV 百分比（無三圍）時：形態已確定帕底亞、且該百分比
 // 總和存在一組三圍公式 CP 吻合才補；形態未定不靠百分比猜。
 function applyWooperSantaHatInference(fields) {
-  if (!fields || fields.costume_en) return fields;
+  if (!fields) return fields;
+  fields.cp = validPhotoCp(fields.cp);
+  if (fields.costume_en) return fields;
   const species = String(fields.species_en || "").toLowerCase();
   if (species !== "wooper" && species !== "paldean wooper") {
     return fields;
   }
-  if (fields.cp == null || fields.level == null) return fields;
+  if (fields.level == null) return fields;
   const probe = {
     species_en: "Wooper", form_en: "Paldean",
     gender: fields.gender || "", level: fields.level,
   };
+  const formKnown = fields.form_en === "Paldean" ||
+    species === "paldean wooper";
+  let effectiveCp = fields.cp;
+  if (effectiveCp == null && formKnown) {
+    if (Array.isArray(fields.iv)) {
+      effectiveCp = calculateCpForFields({ ...probe, iv: fields.iv });
+    } else if (Number(fields.iv_percent) === 100) {
+      effectiveCp = calculateCpForFields({ ...probe, iv: [15, 15, 15] });
+    } else if (Number(fields.iv_percent) === 0 &&
+               fields.iv_percent != null &&
+               String(fields.iv_percent).trim() !== "") {
+      effectiveCp = calculateCpForFields({ ...probe, iv: [0, 0, 0] });
+    }
+  }
+  if (effectiveCp == null) return fields;
   let exact = false;
   if (Array.isArray(fields.iv)) {
     exact = calculateCpForFields({ ...probe, iv: fields.iv }) ===
-      fields.cp;
-  } else if (fields.form_en === "Paldean" ||
-             species === "paldean wooper") {
+      effectiveCp;
+  } else if (formKnown) {
     const pct = fields.iv_percent;
     if (Number.isInteger(pct) && pct >= 0 && pct <= 100) {
       const total = Math.round(pct / 100 * 45);
@@ -863,7 +892,7 @@ function applyWooperSantaHatInference(fields) {
             const s = total - a - d;
             if (s < 0 || s > 15) continue;
             if (calculateCpForFields(
-                { ...probe, iv: [a, d, s] }) === fields.cp) {
+                { ...probe, iv: [a, d, s] }) === effectiveCp) {
               exact = true;
               break;
             }
@@ -875,6 +904,7 @@ function applyWooperSantaHatInference(fields) {
   if (exact) {
     fields.form_en = "Paldean";
     fields.costume_en = "Santa Hat";
+    if (fields.cp == null) fields.cp = effectiveCp;
   }
   return fields;
 }
@@ -1871,7 +1901,8 @@ function extractPhotoFields(ocrText) {
   };
 
   const cpM = squashed.match(/\bCP\s*[:.]?\s*(\d{2,5})\b/i);
-  const cp = cpM ? Number(cpM[1]) : null;
+  // CP 00 之類 <= 0 是沒讀到，不是 CP 0（公式／第二張再補）
+  const cp = cpM ? validPhotoCp(cpM[1]) : null;
   // 等級：LVL 11.0 / LVL11.5 / L V L 11 / LUL 11 / 1VL 11 / LEVEL 11 /
   // LV 11 / LV11 / 等級11 / 100% 11.0（LVL 三個字母全被 OCR 吃掉）。
   // 小數點常被讀成逗號（11,0）；OCR 把 LVL 讀成 LV1/LVI 時
@@ -2644,7 +2675,8 @@ function normalizePhotoFields(f) {
   const out = {
     species_en: species, form_en: form, costume_en: costume,
     gender, weather, size,
-    cp: num(f.cp),
+    // cp <= 0（視覺模型讀不到回 0）視為缺失，公式補算／合併補齊
+    cp: validPhotoCp(f.cp),
     // 等級小數逗號（"11,5"）不能被 num 黏成 115
     level: f.level == null || String(f.level).trim() === "" ? null
       : num(String(f.level).replace(/(\d),(\d)/, "$1.$2")),
@@ -2763,6 +2795,10 @@ function photoFieldsIncomplete(rawF) {
 function synthesizePhotoReport(rawFields) {
   const f = normalizePhotoFields(rawFields);
   if (!f || !f.species_en) return null;
+  // 視覺模型路徑裝扮漏讀也要補：帕底亞烏波 CP 缺失／<= 0 時
+  // 公式 CP（LV29 IV100 = 531）推聖誕帽，不要輸出無裝扮版。
+  // CP 有讀到時不推論（模型看得到裝扮、空就是沒裝扮，不覆蓋）
+  if (f.cp == null) applyWooperSantaHatInference(f);
   const lines = [];
   let head = (f.form_en ? f.form_en + " " : "") + f.species_en;
   // 裝扮要用英文＋半形括號解析器才認得（Santa Hat → 聖誕帽）；
@@ -4106,6 +4142,7 @@ export const _test = {
   OCR_COSTUME_TABLE,
   inferOcrCostume,
   applyWooperSantaHatInference,
+  validPhotoCp,
   COSTUME_CATALOG,
   clearPhotoDoneConsumed,
   photoMemory,
