@@ -3448,6 +3448,39 @@ async function postEvent(text, replyToken, userId) {
     assert.strictEqual(_test.calculatePhotoCp({
       species_en: "Tangela", level: null, iv: [15, 15, 15],
     }), null, "no level no CP calc");
+    // 回歸：IV 只讀到 100%（沒有三圍）也要公式補 CP，不能整行消失
+    assert.strictEqual(_test.calculatePhotoCp({
+      species_en: "Tangela", level: 8, iv: null, iv_percent: 100,
+    }), 504, "Tangela LV8 IV100% only CP504");
+    assert.strictEqual(_test.calculatePhotoCp({
+      species_en: "Delibird", level: 11, iv: null, iv_percent: 100,
+    }), 344, "Delibird LV11 IV100% only CP344");
+    const pctOnlyReport = _test.synthesizePhotoReport({
+      species_en: "Delibird", costume_en: "Bow", gender: "♀", size: "XXL",
+      cp: 601, level: 11, iv: null, iv_percent: 100, pvp: [],
+    });
+    assert.ok(pctOnlyReport.includes("CP 344") &&
+      !pctOnlyReport.includes("601"),
+      "Delibird misread CP corrected to 344: " + pctOnlyReport);
+    // OCR fallback：CP 被橫幅蓋住、只剩 IV100%＋等級也要補 CP
+    const ocrNoCp = _test.extractPhotoFields(
+      "蔓藤怪 ♂ 超巨大！ LVL 8 100%");
+    assert.ok(_test.synthesizePhotoReport(ocrNoCp).includes("CP 504"),
+      "OCR Tangela no CP filled 504");
+    const ocrBadIv = _test.extractPhotoFields(
+      "信使鳥 ♀ 超巨大！ LVL 11 100% 15/15/28");
+    assert.ok(_test.synthesizePhotoReport(ocrBadIv).includes("CP 344"),
+      "OCR Delibird bad IV S28 corrected CP344");
+    // 兩張截圖合併：第一張只有橫幅、第二張性別＋等級＋IV100%，
+    // 合併後公式補 CP（Pokemod 特尺兩張的實際形狀）
+    const mergedTwoShots = _test.mergePhotoFields(
+      { species_en: "Tangela", costume_en: "Holiday Wreath",
+        size: "XXL", cp: null, level: null, iv: null, pvp: [] },
+      { species_en: "Tangela", gender: "♂", cp: null, level: 8,
+        iv: null, iv_percent: 100, pvp: [] });
+    assert.ok(mergedTwoShots &&
+      _test.synthesizePhotoReport(mergedTwoShots).includes("CP 504"),
+      "two screenshots merged CP504 filled");
 
     // 裝扮目錄：相似裝扮要分清（花冠/花圈/花環、蝴蝶結/緞帶/領結、
     // 墨鏡/眼鏡/護目鏡、圍巾/披風），中文名都要翻出來
