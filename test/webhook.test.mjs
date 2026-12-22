@@ -3227,6 +3227,49 @@ async function postEvent(text, replyToken, userId) {
     assert.ok(!tangelaParsed.texts[0].includes("聖誕帽"),
       "Tangela output not 聖誕帽: " + tangelaParsed.texts[0]);
 
+    // 裝扮目錄：相似裝扮要分清（花冠/花圈/花環、蝴蝶結/緞帶/領結、
+    // 墨鏡/眼鏡/護目鏡、圍巾/披風），中文名都要翻出來
+    for (const word of ["Flower Crown", "Flower Lei", "Bow Tie", "Ribbon",
+                        "Sunglasses", "Goggles", "Scarf", "Cape",
+                        "花冠是頭頂小花圈", "墨鏡深色、眼鏡透明"]) {
+      assert.ok(_test.COSTUME_CATALOG.includes(word),
+        "costume catalog includes " + word);
+    }
+    const costumeCases = [
+      ["Eevee", "Flower Crown", "伊布（花冠）"],
+      ["Tangela", "Flower Wreath", "蔓藤怪（花圈）"],
+      ["Pikachu", "Flower Lei", "皮卡丘（夏威夷花環）"],
+      ["Cubchoo", "Red Bow", "噴嚏熊（紅色蝴蝶結）"],
+      ["Eevee", "Ribbon", "伊布（緞帶）"],
+      ["Pikachu", "Bow Tie", "皮卡丘（領結）"],
+      ["Squirtle", "Sunglasses", "傑尼龜（墨鏡）"],
+      ["Pikachu", "Glasses", "皮卡丘（眼鏡）"],
+      ["Pikachu", "Goggles", "皮卡丘（護目鏡）"],
+      ["Eevee", "Blue Scarf", "伊布（藍色圍巾）"],
+      ["Pikachu", "Cape", "皮卡丘（披風）"],
+      ["Pikachu", "Straw Hat", "皮卡丘（草帽）"],
+      ["Pikachu", "Detective Hat", "皮卡丘（偵探帽）"],
+      ["Pikachu", "Witch Hat", "皮卡丘（巫師帽）"],
+      ["Pikachu", "Party Hat", "皮卡丘（派對帽）"],
+      ["Pikachu", "Beanie", "皮卡丘（毛帽）"],
+      ["Pikachu", "Santa Hat and Red Scarf", "皮卡丘（聖誕帽"],
+    ];
+    for (const [species, costume, expect] of costumeCases) {
+      const report = _test.synthesizePhotoReport({
+        species_en: species, costume_en: costume,
+        cp: 500, level: 20, iv: [15, 15, 15], pvp: [],
+      });
+      const parsedCostume = await _test.parseSpawnText(report, Date.now(), "");
+      assert.ok(parsedCostume.texts[0].includes(expect),
+        "costume " + costume + " -> " + expect + ": " +
+        parsedCostume.texts[0]);
+    }
+    // 中文裝扮輸入也要收斂成英文再翻回中文
+    assert.strictEqual(_test.normalizeCostumeName("蝴蝶結"), "Bow");
+    assert.strictEqual(_test.normalizeCostumeName("圍巾"), "Scarf");
+    assert.strictEqual(_test.normalizeCostumeName("墨鏡"), "Sunglasses");
+    assert.strictEqual(_test.normalizeCostumeName("花冠"), "Flower Crown");
+
     process.env.GEMINI_API_KEY = "test-gemini-key";
     const obj = {
       destination: "Utest",
