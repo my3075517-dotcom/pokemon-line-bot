@@ -1365,6 +1365,54 @@ function countGenderColorPixels(data, channels) {
   }
   return { blue, pink };
 }
+// 連通元件過濾（2026-12-22 全部範例圖回歸量測）：名稱列位置
+// 偏低時採樣區上半是藍天（蔓藤怪♂圖藍 1804，佔比守衛把真
+// ♂ 一起擋掉）；藍天是貼左右邊的大片元件，符號是區內小元件
+// （蔓藤怪♂符號元件 395、烏波♂ 49+43 碎片、蛋蛋♀ 41）。
+// 貼左右邊或寬逾採樣區 55% 的元件是背景不計，其餘才算符號。
+function analyzeGenderColorPixels(data, channels, width, height) {
+  const ch = channels || 3;
+  const total = width * height;
+  if (!data || !total) return { blue: 0, pink: 0 };
+  const masks = { blue: new Uint8Array(total), pink: new Uint8Array(total) };
+  for (let i = 0; i < total; i++) {
+    const r = data[i * ch], g = data[i * ch + 1], b = data[i * ch + 2];
+    if (b > 140 && g > 100 && b > r + 50 && g > r + 40) masks.blue[i] = 1;
+    else if (r > 110 && r > g + 40 && b > g + 40) masks.pink[i] = 1;
+  }
+  const kept = { blue: 0, pink: 0 };
+  for (const key of ["blue", "pink"]) {
+    const mask = masks[key];
+    const seen = new Uint8Array(total);
+    for (let start = 0; start < total; start++) {
+      if (!mask[start] || seen[start]) continue;
+      const comp = [];
+      const stack = [start];
+      seen[start] = 1;
+      let minX = width, maxX = -1;
+      while (stack.length) {
+        const cur = stack.pop();
+        comp.push(cur);
+        const cx = cur % width, cy = Math.floor(cur / width);
+        if (cx < minX) minX = cx;
+        if (cx > maxX) maxX = cx;
+        for (const [nx, ny] of [[cx + 1, cy], [cx - 1, cy],
+                                [cx, cy + 1], [cx, cy - 1]]) {
+          if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+          const ni = ny * width + nx;
+          if (mask[ni] && !seen[ni]) {
+            seen[ni] = 1;
+            stack.push(ni);
+          }
+        }
+      }
+      if (minX <= 0 || maxX >= width - 1) continue;
+      if (maxX - minX + 1 > width * 0.55) continue;
+      kept[key] += comp.length;
+    }
+  }
+  return kept;
+}
 function genderFromColorCounts(blue, pink, totalPixels) {
   const MIN = 12, RATIO = 2.5;
   // 特尺橫幅圖性別未顯示，採樣區是藍天（實測藍 1804–4494，
@@ -1383,7 +1431,8 @@ async function genderByColor(buf) {
   const { data, info } = await sharp(buf)
     .extract(rect).removeAlpha().raw()
     .toBuffer({ resolveWithObject: true });
-  const { blue, pink } = countGenderColorPixels(data, info.channels);
+  const { blue, pink } = analyzeGenderColorPixels(
+    data, info.channels, info.width, info.height);
   const total = info.width * info.height;
   return { gender: genderFromColorCounts(blue, pink, total), blue, pink };
 }
@@ -1417,7 +1466,8 @@ function analyzeWeatherIconPixels(data, channels, width, height) {
   const ch = channels || 3;
   const total = width * height;
   const empty = { present: false, light: 0, yellow: 0, deepBlue: 0,
-    paleBlue: 0, teal: 0, grey: 0, greyBands: 0 };
+    paleBlue: 0, teal: 0, grey: 0, greyBands: 0,
+    glyphW: 0, glyphH: 0, glyphRing: 0 };
   if (!data || !total) return empty;
   const px = (x, y) => {
     const i = (y * width + x) * ch;
@@ -1504,6 +1554,11 @@ function analyzeWeatherIconPixels(data, channels, width, height) {
   }
   let yellow = 0, deepBlue = 0, paleBlue = 0, teal = 0, grey = 0;
   const greyRows = new Set();
+  // 圖騰形狀（2026-12-22 全部範例圖量測）：遊戲圖示是深色線條
+  // 圖騰不是彩色，晴=太陽放射（寬高都大、環狀像素多）、
+  // 陰=雲朵（扁寬）、起風=風箏（窄高）。只靠顏色晴天圖騰
+  // 全被算成 grey，烏波晴天三張全誤判陰天，必須看形狀。
+  const glyphPts = [];
   const innerTotal = (maxX - minX + 1) * (maxY - minY + 1);
   for (let y = minY; y <= maxY; y++) {
     for (let x = minX; x <= maxX; x++) {
@@ -1511,6 +1566,7 @@ function analyzeWeatherIconPixels(data, channels, width, height) {
       if (circle.has(i) || exterior.has(i)) continue;
       const [r, g, b] = px(x, y);
       if (isLight(r, g, b)) continue;
+      glyphPts.push([x, y]);
       if (r > 180 && g > 130 && b < 130 && r > b + 70) yellow++;
       // 灰色（低飽和）先判：陰天灰雲圖騰帶綠灰色，先判 teal
       // 會被青綠條件整批吃掉（烏波 grey 曾只剩 0.002）
@@ -1525,11 +1581,24 @@ function analyzeWeatherIconPixels(data, channels, width, height) {
       else if (g > 80 && b > 80 && g > r + 20 && g >= b - 30) teal++;
     }
   }
+  const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+  const rad = Math.max(1, (maxX - minX) / 2);
+  let glyphW = 0, glyphH = 0, glyphRing = 0;
+  if (glyphPts.length) {
+    const gx = glyphPts.map((p) => p[0]), gy = glyphPts.map((p) => p[1]);
+    glyphW = (Math.max(...gx) - Math.min(...gx)) / rad;
+    glyphH = (Math.max(...gy) - Math.min(...gy)) / rad;
+    glyphRing = glyphPts.filter(([x, y]) => {
+      const dx = (x - cx) / rad, dy = (y - cy) / rad;
+      return dx * dx + dy * dy > 0.25;
+    }).length / glyphPts.length;
+  }
   return {
     present: true, light,
     yellow: yellow / innerTotal, deepBlue: deepBlue / innerTotal,
     paleBlue: paleBlue / innerTotal, teal: teal / innerTotal,
     grey: grey / innerTotal, greyBands: greyRows.size,
+    glyphW, glyphH, glyphRing,
   };
 }
 // 屬性代碼→加成天氣（同 parser TYPE_WEATHER）：
@@ -1590,18 +1659,28 @@ function speciesWeatherCandidates(fields) {
 // 陰=灰雲團集中，靠 greyBands 粗分
 function weatherIconScores(stats) {
   const s = stats || {};
+  // 圖騰形狀實測（半徑為單位）：晴 glyphW 1.49-1.63/glyphH
+  // 1.22-1.44/ring .31-.38；陰 glyphW 1.07-1.12/glyphH
+  // .69-.74/ring .14-.15；起風 glyphW .82-.85/glyphH 1.25-1.30
+  const gw = s.glyphW || 0, gh = s.glyphH || 0, ring = s.glyphRing || 0;
+  const radial = gw > 1.2 && gh > 1.0;
+  const flat = gh > 0 && gh < 0.9;
+  const kite = gw > 0 && gw < 1.05 && gh > 0.9;
   return {
-    sunny: (s.yellow || 0) - (s.grey || 0) * 0.5,
+    sunny: (s.yellow || 0) + (radial ? ring : ring * 0.2) -
+      (flat ? (s.grey || 0) * 0.5 : 0),
     partly: Math.min(s.yellow || 0, (s.grey || 0) + 0.02) +
       ((s.yellow || 0) > 0.02 && (s.grey || 0) > 0.02 ? 0.05 : 0),
     rainy: s.deepBlue || 0,
     // 起風圖騰是青綠漩渦＋淺青高光，淺藍計數會灌給雪；
     // 有飽和青綠就扣雪分（信使鳥實測 teal .072/pale .087，
     // 舊算法雪 .101 反壓起風 .072 而判不出）
-    snow: (s.paleBlue || 0) - (s.teal || 0),
-    windy: s.teal || 0,
-    cloudy: (s.grey || 0) * ((s.greyBands || 0) <= 3 ? 1 : 0.4),
-    fog: (s.grey || 0) * ((s.greyBands || 0) >= 4 ? 1 : 0.4),
+    snow: (s.paleBlue || 0) - (s.teal || 0) + (radial ? ring * 0.5 : 0),
+    windy: (s.teal || 0) + (kite ? 0.05 : 0),
+    cloudy: (s.grey || 0) * ((s.greyBands || 0) <= 3 ? 1 : 0.4) *
+      (flat ? 1.5 : radial ? 0.3 : 1),
+    fog: (s.grey || 0) * ((s.greyBands || 0) >= 4 ? 1 : 0.4) *
+      (flat ? 1.5 : 1),
   };
 }
 function weatherFromIconStats(stats, fields) {
@@ -1644,11 +1723,17 @@ async function ocrImageFields(buf) {
   let fields = extractPhotoFields(text);
   // 顏色先判性別（藍男粉女）；判不出維持 OCR 文字結果，
   // 後面裁切重讀再補
+  let genderFromColor = "";
   try {
     const byColor = await genderByColor(buf);
     console.log("[photo-ocr] gender-color blue=" + byColor.blue +
       " pink=" + byColor.pink + " gender=" + (byColor.gender || "-"));
-    if (byColor.gender) fields.gender = byColor.gender;
+    // 特尺橫幅圖性別還沒顯示，顏色判到的是背景（蔓藤怪橫幅
+    // 圖藍元件 132 會誤判 ♂），橫幅已讀到就不套顏色性別
+    if (byColor.gender && !fields.size) {
+      fields.gender = byColor.gender;
+      genderFromColor = byColor.gender;
+    }
   } catch (e) {
     console.error("gender color failed:", e && e.message);
   }
@@ -1705,6 +1790,12 @@ async function ocrImageFields(buf) {
   }
   if (!fields.weather && weatherIconStats) {
     fields.weather = weatherFromIconStats(weatherIconStats, fields);
+  }
+  // 裁切後才讀到特尺橫幅：顏色性別是橫幅圖背景誤判，撤掉
+  // 交給第二張截圖合併（性別較晚顯示、橫幅已消失）
+  if (fields.size && genderFromColor &&
+      fields.gender === genderFromColor) {
+    fields.gender = "";
   }
   applyWooperSantaHatInference(fields);
   return { fields, text, cropTexts };
@@ -3998,6 +4089,7 @@ export const _test = {
   genderFromNameLeftCrop,
   genderColorRect,
   countGenderColorPixels,
+  analyzeGenderColorPixels,
   genderFromColorCounts,
   genderByColor,
   weatherIconRect,
