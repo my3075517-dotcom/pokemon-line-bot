@@ -3515,6 +3515,60 @@ async function postEvent(text, replyToken, userId) {
       pokemodWooperReport.includes("UL#1 as Clodsire") &&
       !pokemodWooperReport.includes("GL#1 as Clodsire"),
       "Pokemod Wooper report: " + pokemodWooperReport);
+    // OCR 亂讀形狀：等級寫法（LUL/逗號小數/LV11 連寫/L V L 分開/
+    // LVL 字母全掉只剩 % 後小數）、性別符號誤讀（σ/우/男/性別：女）、
+    // 裝扮文字（中文括號/英文括號）與三隻已知扮裝補齊，CP 公式補
+    const ocrVariants = [
+      ["巨蔓藤 ♂\n100% LVL 20.0\nATK 15 | DEF 15 | STA 15\n" +
+       "巨蔓藤: UL#8\n超巨大！",
+       "Tangrowth", "Holiday Wreath", "♂", 20, "CP 1731"],
+      ["信使鳥 우 100% LUL 11,0 ATK 15 DEF 15 STA 15 超巨大",
+       "Delibird", "Bow", "♀", 11, "CP 344"],
+      ["蔓藤怪 σ 100% 8.0 ATK 15 DEF 15 STA 15 超巨大",
+       "Tangela", "Holiday Wreath", "♂", 8, "CP 504"],
+      ["蔓藤怪（聖誕花圈）男 LV11 100%",
+       "Tangela", "Holiday Wreath", "♂", 11, null],
+      ["Tangrowth (Holiday Wreath) male LEVEL 20 100% 15/15/15",
+       "Tangrowth", "Holiday Wreath", "♂", 20, "CP 1731"],
+      ["信使鳥 性別：女 LV1 11.0 100%",
+       "Delibird", "Bow", "♀", 11, "CP 344"],
+      ["巨蔓藤 100% L V L 20.0 15/15/15",
+       "Tangrowth", "Holiday Wreath", "", 20, "CP 1731"],
+    ];
+    for (const [text, sp, costume, gender, level, cpText]
+        of ocrVariants) {
+      const f = _test.extractPhotoFields(text);
+      assert.strictEqual(f.species_en, sp, "OCR variant species: " + text);
+      assert.strictEqual(f.costume_en, costume,
+        "OCR variant costume: " + text);
+      assert.strictEqual(f.gender, gender, "OCR variant gender: " + text);
+      assert.strictEqual(f.level, level, "OCR variant level: " + text);
+      const report = _test.synthesizePhotoReport(f);
+      assert.ok(report.includes("Level " + level),
+        "OCR variant level in report: " + report);
+      if (cpText) {
+        assert.ok(report.includes(cpText),
+          "OCR variant CP by formula: " + report);
+      }
+    }
+    // 裝扮詞在物種名裡不算裝扮（鈴鐺響不是鈴鐺裝扮）
+    assert.strictEqual(
+      _test.extractPhotoFields("鈴鐺響 ♀ LVL 20 100% 15/15/15").costume_en,
+      "", "Chingling name not Bell costume");
+    // OCR 原文除錯 log：截斷 500 字、含欄位
+    {
+      const logged = [];
+      const origLog = console.log;
+      console.log = (...args) => logged.push(args.join(" "));
+      try {
+        _test.logOcrDebug("x".repeat(900), { species_en: "Tangela" });
+      } finally {
+        console.log = origLog;
+      }
+      assert.ok(logged[0].includes("[photo-ocr] raw text (900 chars)") &&
+        logged[0].length < 600, "OCR debug log truncated: " + logged[0]);
+      assert.ok(logged[1].includes("Tangela"), "OCR debug fields logged");
+    }
     // 狀態列電量 % 不能當 IV%：三圍齊全以三圍推回
     const batteryPct = _test.extractPhotoFields(
       "56% 信使鳥 LVL 11.0 ATK 15 DEF 14 STA 15 超巨大");
