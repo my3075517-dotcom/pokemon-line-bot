@@ -740,33 +740,36 @@ const GEMINI_LOW_THINKING = new Set([
 // （parseVisionJson 本來就能從文字裡抽 JSON）。
 const GEMINI_PLAIN_CONFIG = new Set([
   "gemini-robotics-er-2-preview", "gemma-4-31b-it", "gemma-4-26b-a4b-it",
-  // Robotics Streaming 可能不支援 generateContent，吃 400 只是該台
-  // 失敗、其他台繼續搶答，不掉 OCR。
-  "gemini-robotics-er-2-streaming-preview",
 ]);
 
 async function visionExtract(buf, mime) {
   const b64 = buf.toString("base64");
   if (process.env.GEMINI_API_KEY) {
-    // 免費強模型 12 台全部同時開跑（使用者指定，不對沖、不排隊），
-    // 先回有效 JSON 者勝、其餘取消。弱台（Flash-Latest／Lite）已全
-    // 換掉：弱又快會搶贏亂判（13:48 Lite 1.7 秒先回、把聖誕帽
-    // 寫成聖誕帽＋聖誕花圈），所以 12 台都用強的，不再需要分級
-    // 扣住。2.5 Pro／3.7 Flash 已棄用、API 自動路由到 3.8 Flash，
+    // 免費模型 12 台全部同時開跑：強台 10 台先回有效 JSON 者勝；
+    // 備援台 2 台（Flash-Latest／3.5 Lite）弱又快、會搶贏亂判
+    // （13:48 Lite 1.7 秒先回、把聖誕帽寫成聖誕帽＋聖誕花圈），
+    // 所以先回先扣住，只在強台全失敗、或強台期限到仍無強台
+    // 成功時才接受。2.5 Pro（404）、Robotics Streaming（400）
+    // 已實測是死模型，移除不再打。3.7 Flash 路由到 3.8 Flash、
     // 3.5 Flash 路由到 3.6 Flash，都是強台等效。
-    // GEMINI_MODEL 若與這 12 台不同，只當全失敗後的額外備援。
-    const allModels = [
+    // 第一波 12 台全失敗（14:12 烏波：503／429／no-species／
+    // 8 秒逾時全滅、掉 OCR）→ 自動再打第二波強台一次，
+    // 還失敗才掉 OCR。GEMINI_MODEL 若與這 12 台不同，
+    // 只當兩波全失敗後的額外備援。
+    const strongModels = [
       "gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash",
       "gemini-3.6-flash", "gemini-3-flash-preview",
       "gemini-robotics-er-2-preview", "gemma-4-31b-it",
-      "gemma-4-26b-a4b-it", "gemini-2.5-pro",
-      "gemini-robotics-er-2-streaming-preview", "gemini-3.7-flash",
-      "gemini-3.5-flash",
+      "gemma-4-26b-a4b-it", "gemini-3.7-flash", "gemini-3.5-flash",
     ];
+    const backupModels = [
+      "gemini-flash-latest", "gemini-3.5-flash-lite",
+    ];
+    const allModels = [...strongModels, ...backupModels];
     const fallbackModels = [...new Set([
       process.env.GEMINI_MODEL,
     ].filter(Boolean))].filter((m) => !allModels.includes(m));
-    const deadline = Date.now() + envMs("GEMINI_TOTAL_TIMEOUT_MS", 15000);
+    const deadline = Date.now() + envMs("GEMINI_TOTAL_TIMEOUT_MS", 25000);
     let lastStatus = null;
     let lastError = null;
     let winner = false;
@@ -843,29 +846,73 @@ async function visionExtract(buf, mime) {
       }
     };
 
-    // 12 台都強：先回有效 JSON 者勝，其餘取消；任一台 400/403/404/
-    // 429/5xx 只是該台失敗、繼續等其他台，不直接掉 OCR。
-    const raceAll = () => new Promise((resolve, reject) => {
-      let failures = 0;
-      for (const model of allModels) {
-        attempt(model).then((fields) => {
-          if (winner) return;
-          winner = true;
-          for (const c of controllers) c.abort();
-          resolve(fields);
-        }, () => {
-          failures++;
-          if (!winner && failures >= allModels.length) {
-            reject(lastError || new Error("Gemini models failed"));
-          }
+    // 一波搶答：強台先回有效 JSON 者勝、其餘取消；備援台先回
+    // 先扣住，強台全失敗或強台期限（預設 6 秒）到才接受扣住的
+    // 備援結果。任一台 400/403/404/429/5xx／no-species／逾時
+    // 只是該台失敗、繼續等其他台，不直接掉 OCR。
+    const raceWave = (strong, backup) => new Promise((resolve, reject) => {
+      let strongFailures = 0;
+      let backupFailures = 0;
+      let held = null;
+      let settled = false;
+      let strongDeadlinePassed = false;
+      const accept = (fields) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(deadlineTimer);
+        winner = true;
+        for (const c of controllers) c.abort();
+        resolve(fields);
+      };
+      const failIfAllDead = () => {
+        if (settled || held) return;
+        if (strongFailures >= strong.length &&
+            backupFailures >= backup.length) {
+          settled = true;
+          clearTimeout(deadlineTimer);
+          reject(lastError || new Error("Gemini models failed"));
+        }
+      };
+      const deadlineTimer = setTimeout(() => {
+        strongDeadlinePassed = true;
+        if (held) accept(held);
+      }, envMs("GEMINI_STRONG_DEADLINE_MS", 6000));
+      for (const model of strong) {
+        attempt(model).then(accept, () => {
+          strongFailures++;
+          if (held && strongFailures >= strong.length) accept(held);
+          else failIfAllDead();
         });
       }
+      for (const model of backup) {
+        attempt(model).then((fields) => {
+          if (settled) return;
+          held = fields;
+          if (strongDeadlinePassed ||
+              strongFailures >= strong.length) accept(held);
+        }, () => {
+          backupFailures++;
+          failIfAllDead();
+        });
+      }
+      if (!strong.length && !backup.length) failIfAllDead();
     });
 
     try {
-      return await raceAll();
+      return await raceWave(strongModels, backupModels);
     } catch (e) {
-      winner = false; // 12 台全失敗，換 GEMINI_MODEL 備援（log 恢復）
+      // 第一波全滅：強台再打第二波一次（503 多半是暫時壅塞，
+      // 使用者重貼就成功過），還失敗才往下掉 OCR。
+      winner = false;
+      if (deadline - Date.now() >= 500) {
+        console.error("[photo] Gemini first wave all failed, " +
+          "second wave strong models");
+        try {
+          return await raceWave(strongModels, []);
+        } catch (e2) {
+          winner = false; // 兩波全失敗，換 GEMINI_MODEL 備援
+        }
+      }
     }
     for (const model of fallbackModels) {
       if (deadline - Date.now() < 500) break;
