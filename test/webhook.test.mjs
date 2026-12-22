@@ -4371,6 +4371,72 @@ async function postEvent(text, replyToken, userId) {
     assert.strictEqual(replies.length, beforeDedupe + 2,
       "Delibird different coord: outputs again");
     console.log("photo output dedupe 3min claim (Delibird x4 -> 1) ✓");
+
+    // 同一筆兩張照片沒整合（2026-12-22 信使鳥實測）：第一張
+    // CP938 LV30 XXL＋座標已出完整版，第二張辨識成 CP48 LV2 ♂
+    // 無座標出第二筆，之後同座標補送又出第三筆。座標補送時
+    // 同物種＋同座標剛用過就抑制，不出第三筆；改補不同座標
+    // 仍可完成第二張，不同物種同座標補送也不誤擋。
+    const dupCoord = "-6.24609,106.79275";
+    const beforeDupSeq = replies.length;
+    await _test.handleImageEvent(
+      photoEvent("UdelibirdDupSeq", "token-dupseq-1", "img-dupseq-1"),
+      { image: img,
+        ocrText: "信使鳥 ♀ CP 938 LVL 30 100% 15/15/15 超巨大！",
+        coord: dupCoord });
+    assert.strictEqual(replies.length, beforeDupSeq + 1,
+      "dup seq: first photo+coord one output");
+    const dupFirst = replies[replies.length - 1].messages
+      .map((m) => m.text).join("\n");
+    assert.ok(dupFirst.includes("信使鳥") &&
+      dupFirst.includes("𝑪𝑷 938") && dupFirst.includes("𝑳𝑽 30") &&
+      /^XXL$/m.test(dupFirst) && dupFirst.endsWith(dupCoord),
+      "dup seq first complete: " + dupFirst);
+    await _test.handleImageEvent(
+      photoEvent("UdelibirdDupSeq", "token-dupseq-2", "img-dupseq-2"),
+      { image: img, ocrText: "信使鳥 ♂ CP 48 LVL 2" });
+    assert.strictEqual(replies.length, beforeDupSeq + 2,
+      "dup seq: second photo no-coord second output");
+    const dupSecond = replies[replies.length - 1].messages
+      .map((m) => m.text).join("\n");
+    assert.ok(dupSecond.includes("信使鳥") && dupSecond.includes("♂") &&
+      dupSecond.includes("𝑪𝑷 48") && dupSecond.includes("𝑳𝑽 2") &&
+      dupSecond.includes("座標未提供"),
+      "dup seq second no-coord: " + dupSecond);
+    await postEvent(dupCoord, "token-dupseq-coord", "UdelibirdDupSeq");
+    assert.strictEqual(replies.length, beforeDupSeq + 2,
+      "dup seq: same coord supplement suppressed, no third output");
+    // 抑制後 pending 保留：改補不同座標仍完成第二張
+    await postEvent("35.63116,139.79664", "token-dupseq-coord2",
+                    "UdelibirdDupSeq");
+    assert.strictEqual(replies.length, beforeDupSeq + 3,
+      "dup seq: different coord supplement still outputs");
+    const dupThird = replies[replies.length - 1].messages
+      .map((m) => m.text).join("\n");
+    assert.ok(dupThird.includes("𝑪𝑷 48") &&
+      dupThird.endsWith("35.63116,139.79664"),
+      "dup seq different coord completes second: " + dupThird);
+    console.log("coord supplement same species+coord suppressed ✓");
+
+    // 不同物種同座標補送不誤擋：信使鳥＋座標後，蔓藤怪無座標
+    // 再補同座標照常出完整版
+    const beforeDiffSpecies = replies.length;
+    await _test.handleImageEvent(
+      photoEvent("UdiffSpeciesCoord", "token-diffsp-1", "img-diffsp-1"),
+      { image: img,
+        ocrText: "信使鳥 ♀ CP 938 LVL 30 100% 15/15/15 超巨大！",
+        coord: dupCoord });
+    await _test.handleImageEvent(
+      photoEvent("UdiffSpeciesCoord", "token-diffsp-2", "img-diffsp-2"),
+      { image: img, ocrText: ocrGenderCp });
+    await postEvent(dupCoord, "token-diffsp-coord", "UdiffSpeciesCoord");
+    assert.strictEqual(replies.length, beforeDiffSpecies + 3,
+      "different species same coord supplement outputs");
+    const diffOut = replies[replies.length - 1].messages
+      .map((m) => m.text).join("\n");
+    assert.ok(diffOut.includes("蔓藤怪") && diffOut.endsWith(dupCoord),
+      "different species supplement complete: " + diffOut);
+    console.log("coord supplement different species not suppressed ✓");
   }
 
 
