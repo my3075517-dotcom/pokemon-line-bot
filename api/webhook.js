@@ -757,6 +757,8 @@ const KNOWN_COSTUMES =
 const VISION_PROMPT =
   "這是 Pokémon GO 捕捉畫面截圖。仔細看主怪名稱旁的性別符號、" +
   "LVL 等級、右上天氣加成圖示、地區形態外觀與裝扮。" +
+  "畫面中央若有體型橫幅文字要讀：超巨大！/It's huge! 是 XXL，超迷你！/It's tiny! 是 XXS；" +
+  "覆蓋層若顯示 HXXL/WXXL 等身高體重標記照抄。沒有就不要猜體型。" +
   "裝扮照實際穿戴物品判斷，不要看到節慶裝扮就一律寫聖誕帽：" +
   "只有頭上戴紅色尖頂、白色毛邊／毛球的帽子才是 Santa Hat" +
   "（不要寫 Holiday Hat）；白色蓬鬆花圈／花環圍在頭或身體周圍，" +
@@ -770,6 +772,7 @@ const VISION_PROMPT =
   '"form_en":"地區形態英文 Paldean/Alolan/Galarian/Hisuian，無則空字串",' +
   '"costume_en":"裝扮英文照目錄選最貼切；紅色聖誕帽寫 Santa Hat，大環白花圈加星星／拐杖糖寫 Holiday Wreath，頭側小蝴蝶結寫 Bow，無則空字串","gender":"♂或♀或⚲",' +
   '"weather":"sunny/rainy/partly/cloudy/windy/snow/fog 或空字串（只看天氣加成圖示）",' +
+  "\"size\":\"XXL（超巨大！/It's huge!）/XXS（超迷你！/It's tiny!）/HXXL/WXXL 等標記照抄，無則空字串\"," +
   '"cp":數字,"level":數字,"iv_percent":數字,"iv":[攻,防,體],' +
   '"pvp":[{"species_en":"該列標籤的寶可夢英文名（主怪或進化型，照畫面逐列填）",' +
   '"league":"GL/UL/ML/LL","rank":數字}]}';
@@ -1068,6 +1071,10 @@ function extractPhotoFields(ocrText) {
   const lvM = squashed.match(/\bLVL?\s*(\d+(?:\.\d+)?)/i);
   const gender = squashed.includes("♂") ? "♂"
     : squashed.includes("♀") ? "♀" : "";
+  const hwM = squashed.match(/\bH(?:XXL|XXS|XL|XS)?\s*\/\s*W(?:XXL|XXS|XL|XS)?\b/i);
+  const size = hwM ? hwM[0].replace(/\s+/g, "").toUpperCase()
+    : /超巨大|It'?s huge/i.test(squashed) ? "XXL"
+    : /超迷你|It'?s tiny/i.test(squashed) ? "XXS" : "";
   const pvp = [];
   const pvpRe = /(LL|GL|UL|ML)\s*#\s*(\d+)/g;
   let pm;
@@ -1087,7 +1094,7 @@ function extractPhotoFields(ocrText) {
   }
   return {
     species_en: species ? species.en : "",
-    form_en: "", costume_zh: "", gender, weather: "",
+    form_en: "", costume_zh: "", gender, weather: "", size,
     cp, level: lvM ? Number(lvM[1]) : null,
     iv_percent: pctM ? Number(pctM[1]) : null,
     iv: ivM ? [Number(ivM[1]), Number(ivM[2]), Number(ivM[3])] : null,
@@ -1197,6 +1204,20 @@ function normalizeFormName(value) {
   return FORM_ALIASES[key] || "";
 }
 
+
+// 體型：截圖橫幅「超巨大！」=XXL、「超迷你！」=XXS（英文 It's huge!/tiny!），
+// 覆蓋層 HXXL/WXXL 等標記照原樣保留；模型寫法不一都收斂
+function normalizeSize(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return "";
+  const hw = raw.match(/\bH(?:XXL|XXS|XL|XS)?\s*\/\s*W(?:XXL|XXS|XL|XS)?\b/i);
+  if (hw) return hw[0].replace(/\s+/g, "").toUpperCase();
+  if (/超巨大|huge/i.test(raw)) return "XXL";
+  if (/超迷你|tiny/i.test(raw)) return "XXS";
+  const m = raw.match(/\b(XXL|XXS|XL|XS)\b/i);
+  return m ? m[1].toUpperCase() : "";
+}
+
 // 視覺模型回傳欄位正規化：型別/寫法不一（male、Sunny、"28"、
 // species 帶地區前綴、裝扮中文）都收斂成合成報怪需要的形狀
 function normalizePhotoFields(f) {
@@ -1269,9 +1290,11 @@ function normalizePhotoFields(f) {
     species_en: String(p.species_en || p.evolution_en || "").trim(),
     evolution_en: String(p.evolution_en || "").trim(),
   })).filter((p) => p.league && p.rank != null);
+  const size = normalizeSize(f.size || f.size_en || f.size_banner ||
+    f.banner || f.size_text);
   return {
     species_en: species, form_en: form, costume_en: costume,
-    gender, weather,
+    gender, weather, size,
     cp: num(f.cp), level: num(f.level),
     iv_percent: num(f.iv_percent ?? f.ivPercent),
     iv, pvp,
@@ -1301,6 +1324,11 @@ function synthesizePhotoReport(rawFields) {
   const marks = [f.gender, WEATHER_WORD[f.weather] || ""]
     .filter(Boolean).join(" ");
   if (marks) lines.push(marks);
+  // 體型餵回解析器既有格式：H/W 標記照原樣，XXL/XXS 用 Size: 行
+  // （輸出 XXL/XXS；原圖沒尺 📏 不加）
+  if (f.size) {
+    lines.push(f.size.includes("/") ? f.size : "Size: " + f.size);
+  }
   // PvP：覆蓋層逐列標籤不能跨聯盟摺疊。例：烏波 GL#1／土王 UL#1
   // 必須寫成「GL#1」＋「UL#1 as 土王」，不能寫成「GL#1 as 土王」
   // （土王 GL#1 不是這隻 IV100 體質）。每個聯盟只取排名最好的那列，
@@ -2173,6 +2201,7 @@ export const _test = {
   photoDoneMemory,
   downloadLineImage,
   normalizeCostumeName,
+  normalizeSize,
   normalizeFormName,
   VISION_PROMPT,
   KNOWN_COSTUMES,
