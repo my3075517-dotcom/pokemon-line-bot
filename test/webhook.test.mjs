@@ -3120,9 +3120,12 @@ async function postEvent(text, replyToken, userId) {
     assert.strictEqual(fields.iv_percent, 100, "photo IV%");
     const report = _test.synthesizePhotoReport(fields);
     assert.ok(report.startsWith("Wooper\n"), "photo report: " + report);
-    assert.ok(report.includes("GL#1 as Clodsire"),
-      "photo PvP GL#1 as Clodsire not bare: " + report);
-    assert.ok(!report.includes("UL#1"), "photo PvP no duplicate UL#1: " + report);
+    assert.ok(/^GL#1$/m.test(report),
+      "photo PvP Wooper GL#1 bare: " + report);
+    assert.ok(report.includes("UL#1 as Clodsire"),
+      "photo PvP Clodsire UL#1: " + report);
+    assert.ok(!report.includes("GL#1 as Clodsire"),
+      "photo PvP must not fold GL#1 onto Clodsire: " + report);
     assert.ok(!report.includes("Level"), "photo OCR no bogus level: " + report);
 
     const img = await _test.downloadLineImage({ id: "12345" });
@@ -3171,8 +3174,10 @@ async function postEvent(text, replyToken, userId) {
       "vision synth head: " + synth);
     assert.ok(synth.includes("Level 28") && synth.includes("♂ ☀️"),
       "vision synth level/gender/weather: " + synth);
-    assert.ok(synth.includes("GL#1 as Clodsire") && !synth.includes("UL#"),
-      "vision synth PvP: " + synth);
+    assert.ok(/^GL#1$/m.test(synth) &&
+      synth.includes("UL#1 as Clodsire") &&
+      !synth.includes("GL#1 as Clodsire"),
+      "vision synth PvP per-league species: " + synth);
 
     process.env.GEMINI_API_KEY = "test-gemini-key";
     const obj = {
@@ -3202,9 +3207,10 @@ async function postEvent(text, replyToken, userId) {
     assert.ok(out.includes("✨ #0194 帕底亞烏波（聖誕帽）"), "vision form+costume: " + out);
     assert.ok(out.includes("♂ ☀️ ☠️🌍"), "vision gender+weather+types: " + out);
     assert.ok(out.includes("𝑪𝑷 513   𝑳𝑽 28"), "vision cp/lv: " + out);
-    assert.ok(out.includes("GL#1 as 土王"), "vision PvP as Clodsire: " + out);
-    assert.ok(!/^GL#1$/m.test(out) && !out.includes("UL#1"),
-      "vision PvP not bare/duplicate: " + out);
+    assert.ok(/^GL#1$/m.test(out), "vision PvP Wooper GL#1 bare: " + out);
+    assert.ok(out.includes("UL#1 as 土王"), "vision PvP Clodsire UL#1: " + out);
+    assert.ok(!out.includes("GL#1 as 土王"),
+      "vision PvP must not fold GL#1 onto Clodsire: " + out);
     assert.ok(out.includes("🇯🇵 Tatsuno, Hyogo  𝑼𝑻𝑪+9"),
       "vision place Tatsuno, Hyogo: " + out);
     assert.ok(out.endsWith("34.85649,134.49451"), "vision coord: " + out);
