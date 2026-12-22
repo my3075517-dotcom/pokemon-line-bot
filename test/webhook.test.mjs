@@ -3342,6 +3342,43 @@ async function postEvent(text, replyToken, userId) {
       _test.extractPhotoFields("烏波 CP 596 超迷你！ 100% 15/15/15").size,
       "XXS", "OCR 超迷你 XXS");
 
+    // CP 補算：超巨大／超迷你橫幅蓋住 CP，只剩等級＋IV 時補算
+    assert.strictEqual(_test.BASE_STATS_BY_DEX.length, 1025,
+      "base stats all species");
+    assert.strictEqual(_test.CP_MULTIPLIER.length, 101, "CPM 1-51 half steps");
+    assert.strictEqual(_test.calculatePhotoCp({
+      species_en: "Tangela", level: 8, iv: [15, 15, 15],
+    }), 504, "Tangela LV8 IV100 CP504");
+    assert.strictEqual(_test.calculatePhotoCp({
+      species_en: "Wooper", form_en: "Paldean", level: 33, iv: [15, 15, 15],
+    }), 577, "Paldean Wooper LV33 IV100 CP577");
+    assert.strictEqual(_test.calculatePhotoCp({
+      species_en: "Wooper", form_en: "Paldean", level: 35, iv: [15, 15, 15],
+    }), 596, "Paldean Wooper LV35 IV100 CP596 (known screenshot)");
+    const noCpReport = _test.synthesizePhotoReport({
+      species_en: "Tangela", costume_en: "Holiday Wreath", size: "XXL",
+      cp: null, level: 8, iv: [15, 15, 15], pvp: [],
+    });
+    assert.ok(noCpReport.includes("CP 504"),
+      "CP filled when banner covers it: " + noCpReport);
+    const noCpParsed = await _test.parseSpawnText(noCpReport, Date.now(), "");
+    assert.ok(noCpParsed.texts[0].includes("𝑪𝑷 504"),
+      "filled CP in output: " + noCpParsed.texts[0]);
+    // 畫面有 CP 絕不覆蓋（就算跟公式算的不同）
+    const visibleCpReport = _test.synthesizePhotoReport({
+      species_en: "Tangela", cp: 999, level: 8, iv: [15, 15, 15], pvp: [],
+    });
+    assert.ok(visibleCpReport.includes("CP 999") &&
+      !visibleCpReport.includes("CP 504"),
+      "visible CP never overwritten: " + visibleCpReport);
+    // 缺 IV／等級不亂算
+    assert.strictEqual(_test.calculatePhotoCp({
+      species_en: "Tangela", level: 8, iv: null,
+    }), null, "no IV no CP calc");
+    assert.strictEqual(_test.calculatePhotoCp({
+      species_en: "Tangela", level: null, iv: [15, 15, 15],
+    }), null, "no level no CP calc");
+
     // 裝扮目錄：相似裝扮要分清（花冠/花圈/花環、蝴蝶結/緞帶/領結、
     // 墨鏡/眼鏡/護目鏡、圍巾/披風），中文名都要翻出來
     for (const word of ["Flower Crown", "Flower Lei", "Bow Tie", "Ribbon",
