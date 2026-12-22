@@ -3512,7 +3512,8 @@ async function postEvent(text, replyToken, userId) {
       "Pokemod OCR main species not PvP evolution label");
     const pokemodWooperReport =
       _test.synthesizePhotoReport(pokemodWooper);
-    assert.ok(pokemodWooperReport.startsWith("Paldean Wooper\n") &&
+    assert.ok(pokemodWooperReport.startsWith(
+        "Paldean Wooper (Santa Hat)\n") &&
       pokemodWooperReport.includes("CP 596") &&
       pokemodWooperReport.includes("GL#1") &&
       pokemodWooperReport.includes("UL#1 as Clodsire") &&
@@ -4531,6 +4532,63 @@ async function postEvent(text, replyToken, userId) {
       [{ name: "nameLeft", text: "550¢ 烏波" }]).gender, "",
       "amount cent glyph not gender");
     console.log("OCR cent gender + Wooper Paldean/Santa inference ✓");
+  }
+
+  // OCR 備援裝扮表：317 種物種:裝扮組合全表（由 KNOWN_COSTUMES
+  // 解析，與視覺模型共用）；只有一種已知裝扮才推論，多種不猜
+  {
+    const table = _test.OCR_COSTUME_TABLE;
+    let combos = 0;
+    for (const list of table.values()) combos += list.length;
+    assert.strictEqual(combos, 317,
+      "OCR costume table holds all 317 combos, got " + combos);
+    assert.ok(table.get("pikachu").includes("Straw Hat") &&
+      table.get("pikachu").includes("Mimikyu Costume"),
+      "Pikachu costumes after Clone semicolon not lost");
+    assert.strictEqual(table.get("tangela")[0], "Holiday Wreath");
+    assert.strictEqual(table.get("delibird")[0], "Bow");
+    assert.strictEqual(table.get("paldean wooper")[0], "Santa Hat");
+    // 單一裝扮推論 / 多種不猜 / 形態不誤套
+    assert.strictEqual(_test.inferOcrCostume("Nidorino", ""), "Party Hat");
+    assert.strictEqual(_test.inferOcrCostume("Mewtwo", ""), "Armored");
+    assert.strictEqual(_test.inferOcrCostume("Pumpkaboo", ""),
+      "Spooky Festival");
+    assert.strictEqual(_test.inferOcrCostume("Pikachu", ""), "",
+      "Pikachu many costumes, not guessed");
+    assert.strictEqual(_test.inferOcrCostume("Eevee", ""), "",
+      "Eevee many costumes, not guessed");
+    assert.strictEqual(_test.inferOcrCostume("Gengar", ""), "",
+      "Gengar several costumes, not guessed");
+    assert.strictEqual(_test.inferOcrCostume("Wooper", ""), "",
+      "Wooper Fashionable vs Paldean Santa ambiguous, not guessed");
+    assert.strictEqual(_test.inferOcrCostume("Wooper", "Paldean"),
+      "Santa Hat");
+    assert.strictEqual(_test.inferOcrCostume("Ponyta", ""), "",
+      "Ponyta base vs Galarian costume ambiguous, not guessed");
+    assert.strictEqual(_test.inferOcrCostume("Ponyta", "Galarian"),
+      "GO Fest");
+    assert.strictEqual(_test.inferOcrCostume("Zigzagoon", ""), "",
+      "Galarian-only costume not applied to base form");
+    assert.strictEqual(_test.inferOcrCostume("Vulpix", "Alolan"), "",
+      "base costume not applied to regional form");
+    assert.strictEqual(_test.inferOcrCostume("Chingling", ""), "",
+      "species without known costume stays empty");
+    // OCR 抽取實際套用（文字沒寫裝扮）
+    for (const [zh, costume] of [
+      ["尼多力諾", "Party Hat"], ["超夢", "Armored"],
+      ["南瓜精", "Spooky Festival"], ["蔓藤怪", "Holiday Wreath"],
+      ["信使鳥", "Bow"], ["皮卡丘", ""], ["伊布", ""],
+      ["小火馬", ""], ["蛇紋熊", ""],
+    ]) {
+      assert.strictEqual(_test.extractPhotoFields(
+        zh + " ♂ LVL 20 100% 15/15/15 CP 1000").costume_en, costume,
+        "OCR costume inference " + zh + " -> " + (costume || "(none)"));
+    }
+    // 文字有寫裝扮時照文字，不被推論蓋掉
+    assert.strictEqual(_test.extractPhotoFields(
+      "尼多力諾（聖誕帽） ♂ LVL 20 100% 15/15/15 CP 1000").costume_en,
+      "Santa Hat", "OCR costume text wins over inference");
+    console.log("OCR costume catalog 317 inference ✓");
   }
 
   console.log("\nALL TESTS PASSED");
