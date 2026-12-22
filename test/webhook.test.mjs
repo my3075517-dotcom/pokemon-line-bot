@@ -4531,6 +4531,39 @@ async function postEvent(text, replyToken, userId) {
     assert.strictEqual(_test.mergeOcrCropFields(base,
       [{ name: "nameLeft", text: "550¢ 烏波" }]).gender, "",
       "amount cent glyph not gender");
+    // 任意 IV（不只 IV100）公式吻合也推聖誕帽：實測 log
+    // Paldean Wooper IV47 CP355 LV24 XXL 裝扮被吃掉
+    const iv47 = _test.extractPhotoFields(
+      "烏波 47% LVL 24.0 ATK 5 | DEF 1 | STA 15 CP 355 超巨大！");
+    assert.strictEqual(iv47.costume_en, "Santa Hat",
+      "Wooper IV47 CP355 LV24 Santa Hat inference");
+    assert.strictEqual(iv47.size, "XXL", "Wooper IV47 XXL kept");
+    const iv47Merged = _test.mergePhotoFields(
+      { species_en: "Wooper", form_en: "Paldean", cp: 355,
+        level: 24, iv_percent: 47, iv: [5, 1, 15] },
+      { species_en: "Wooper", form_en: "Paldean", cp: 355,
+        level: 24, iv_percent: 47, size: "XXL" });
+    assert.strictEqual(iv47Merged.costume_en, "Santa Hat",
+      "merged Paldean Wooper IV47 CP355 LV24 XXL Santa Hat");
+    assert.strictEqual(iv47Merged.form_en, "Paldean",
+      "merged Wooper IV47 form Paldean");
+    assert.strictEqual(iv47Merged.size, "XXL",
+      "merged Wooper IV47 size XXL");
+    // 只讀到百分比、形態已確定帕底亞：IV47 總和 21 有三圍
+    // 公式 CP355 吻合也補；CP 對不上（400）不猜
+    assert.strictEqual(_test.applyWooperSantaHatInference({
+      species_en: "Wooper", form_en: "Paldean", costume_en: "",
+      cp: 355, level: 24, iv_percent: 47, iv: null, size: "XXL",
+    }).costume_en, "Santa Hat",
+      "Paldean Wooper IV47%-only CP355 LV24 Santa Hat");
+    assert.strictEqual(_test.applyWooperSantaHatInference({
+      species_en: "Wooper", form_en: "Paldean", costume_en: "",
+      cp: 400, level: 24, iv_percent: 47, iv: null, size: "XXL",
+    }).costume_en, "", "Wooper IV47 CP mismatch costume not inferred");
+    assert.strictEqual(_test.extractPhotoFields(
+      "烏波 47% LVL 24.0 ATK 5 | DEF 1 | STA 15 CP 400 超巨大！")
+      .costume_en, "",
+      "Wooper IV47 triple CP mismatch costume not inferred");
     console.log("OCR cent gender + Wooper Paldean/Santa inference ✓");
   }
 
