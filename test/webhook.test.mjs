@@ -3310,7 +3310,11 @@ async function postEvent(text, replyToken, userId) {
     }
     // 全部已知扮裝目錄（依物種）要進 vision prompt
     for (const word of ["Paldean Wooper:Santa Hat",
-                        "Tangela/Tangrowth:Holiday Wreath",
+                        "Tangela:Holiday Wreath=white garland ring+yellow star+candy cane",
+                        "Tangrowth:Holiday Wreath=two white garlands",
+                        "Delibird:Bow=tiny red-green bow on crest only",
+                        "Holiday=green cap+red holly,NOT Santa",
+                        "Mewtwo:Armored", "Pumpkaboo:Spooky Festival",
                         "Delibird:Bow",
                         "must match one known form for that species",
                         "Pikachu Visor", "Cempasúchil Crown",
@@ -3318,7 +3322,7 @@ async function postEvent(text, replyToken, userId) {
       assert.ok(_test.VISION_PROMPT.includes(word),
         "known costumes in prompt: " + word);
     }
-    assert.ok(_test.KNOWN_COSTUMES.length < 6000,
+    assert.ok(_test.KNOWN_COSTUMES.length < 10000 && _test.VISION_PROMPT.length < 12000,
       "catalog compact: " + _test.KNOWN_COSTUMES.length);
     const costumeCases = [
       ["Eevee", "Flower Crown", "伊布（花冠）"],
