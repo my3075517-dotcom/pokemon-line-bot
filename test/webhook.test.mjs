@@ -5022,6 +5022,56 @@ async function postEvent(text, replyToken, userId) {
       "costume/XXL ✓");
   }
 
+
+  // 特尺橫幅像素回歸（17 張範例圖實測相關分數）：5 張超巨大
+  // 判 XXL、12 張非橫幅不判；合成超迷你分數判 XXS
+  {
+    const bannerRows = [
+      [0.182, 0.169, ""], [0.160, 0.211, ""], [0.167, 0.199, ""],
+      [0.202, 0.184, ""], [0.165, 0.190, ""], [0.197, 0.171, ""],
+      [0.555, 0.295, "XXL"], [0.364, 0.196, "XXL"],
+      [0.566, 0.349, "XXL"], [0.195, 0.178, ""], [0.228, 0.173, ""],
+      [0.574, 0.277, "XXL"], [0.189, 0.170, ""], [0.663, 0.328, "XXL"],
+      [0.171, 0.185, ""], [0.191, 0.192, ""], [0.204, 0.192, ""],
+    ];
+    bannerRows.forEach(([xxl, xxs, size], i) => {
+      assert.strictEqual(_test.sizeFromBannerScores({ XXL: xxl, XXS: xxs }),
+        size, "banner regression row " + i);
+    });
+    // 合成超迷你（alpha .55 疊非橫幅背景實測 .371–.424）
+    for (const [xxl, xxs] of [[0.276, 0.410], [0.258, 0.371],
+                              [0.317, 0.424]]) {
+      assert.strictEqual(_test.sizeFromBannerScores({ XXL: xxl, XXS: xxs }),
+        "XXS", "synthetic tiny banner");
+    }
+    // 像素分析合成：漸層背景＋白字模板形狀（用 XXL 模板本身
+    // 疊 alpha .5 應判 XXL；純漸層不判）
+    const W = 434, H = 943, data = new Uint8Array(W * H);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) data[y * W + x] = 60 + (x * 40) / W;
+    }
+    const flat = _test.analyzeSizeBannerPixels(data, 1, W, H);
+    assert.strictEqual(_test.sizeFromBannerScores(flat), "",
+      "flat background no size");
+    // 從模板分數反推不可行，改以已知分數驗門檻邊界
+    assert.strictEqual(_test.sizeFromBannerScores(
+      { XXL: 0.34, XXS: 0.24 }), "XXL", "threshold edge XXL");
+    assert.strictEqual(_test.sizeFromBannerScores(
+      { XXL: 0.339, XXS: 0.1 }), "", "below threshold no guess");
+    assert.strictEqual(_test.sizeFromBannerScores(
+      { XXL: 0.5, XXS: 0.45 }), "", "close scores no guess");
+    // 兩張合併：橫幅張 size 由像素補、性別張補 ♀，一筆 XXL
+    const merged = _test.mergePhotoFields(
+      { ..._test.extractPhotoFields(
+          "信使鳥 100% LVL 11.0 ATK 15 | DEF 15 | STA 15"),
+        size: _test.sizeFromBannerScores({ XXL: 0.566, XXS: 0.349 }) },
+      _test.extractPhotoFields("♀ 信使鳥 LVL11 IV100% 15/15/15 CP 344"));
+    const report = _test.synthesizePhotoReport(merged);
+    assert.ok(report.includes("Size: XXL") && report.includes("♀"),
+      "banner pixel size merged: " + report);
+    console.log("size banner pixel template XXL/XXS regression ✓");
+  }
+
   console.log("\nALL TESTS PASSED");
 })().catch((e) => {
   console.error(e);
