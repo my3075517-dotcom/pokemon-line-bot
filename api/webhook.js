@@ -678,7 +678,7 @@ const COSTUME_CATALOG =
   "Alola/Galar/Paldea/World Cap小智各世代帽子、Rayquaza/Umbreon/Charizard/"+
   "Mimikyu/Slowpoke/Magikarp/Ditto/Eevee/Pikachu Hat寶可夢造型帽；"+
   "頭飾 Holiday Wreath聖誕花圈(白蓬鬆環+星星/彩球/拐杖糖)、Flower Wreath花圈、"+
-  "Flower Lei夏威夷花環(花串掛頸)、Crown皇冠、Tiara頭冠、Bow蝴蝶結、"+
+  "Flower Lei夏威夷花環(花串掛頸)、Crown皇冠、Tiara頭冠、Bow蝴蝶結(頭上/側邊小小兩片結+中間結)、"+
   "Hair Bow蝴蝶結髮飾、Ribbon緞帶(長條垂落)、Bow Tie領結(頸前小結)、"+
   "Earmuffs耳罩、Headphones耳機、Reindeer Antlers馴鹿角、Bunny/Cat/Fox Ears動物耳；"+
   "臉部 Sunglasses墨鏡(深色鏡片)、Glasses眼鏡(透明鏡片)、Round/Star/Heart Glasses、"+
@@ -692,8 +692,9 @@ const COSTUME_CATALOG =
   "配件 Swim Ring/Floatie游泳圈、Surfboard衝浪板、Balloon氣球、"+
   "Anniversary Balloons週年氣球、Backpack背包、Umbrella雨傘、Parasol陽傘、"+
   "Bouquet花束、Candy Cane拐杖糖、Ornament裝飾球、Lantern燈籠、Medal獎牌。"+
-  "區分：花冠是頭頂小花圈、花圈是蓬鬆大環、夏威夷花環掛脖子；"+
-  "蝴蝶結是兩片結、緞帶是長條、領結在頸前；墨鏡深色、眼鏡透明、護目鏡貼臉；"+
+  "區分：花冠是頭頂小花圈、花圈只有蓬鬆大環圍住頭/身體才算、夏威夷花環掛脖子；"+
+  "蝴蝶結是頭上或側邊小小兩片結加中間結、沒有環繞的環（如信使鳥頭側小蝴蝶結），絕對不要寫 Holiday Wreath；"+
+  "緞帶是長條、領結在頸前；墨鏡深色、眼鏡透明、護目鏡貼臉；"+
   "圍巾繞頸、披風在背後、斗篷包住身體；帽子看形狀不要只寫Hat，"+
   "看不出種類才寫Hat/Cap。顏色重要時加顏色如 Red Bow、Blue Scarf。"+
   "多件裝扮用 and 連接，如 Santa Hat and Red Scarf。";
@@ -705,11 +706,13 @@ const VISION_PROMPT =
   "（不要寫 Holiday Hat）；白色蓬鬆花圈／花環圍在頭或身體周圍，" +
   "上面有星星、彩球、拐杖糖或燈飾、沒有紅色帽子，是 Holiday Wreath" +
   "（如蔓藤怪、巨蔓藤的聖誕花圈），絕對不要寫 Santa Hat。" +
+  "花圈只有大環圍住頭或身體才算；頭上／側邊小小兩片結加中間結是 Bow 蝴蝶結" +
+  "（如信使鳥），不是花圈，絕對不要寫 Holiday Wreath。" +
   COSTUME_CATALOG +
   "只回 JSON，不要其他文字：" +
   '{"species_en":"主怪英文名（不含地區前綴）",' +
   '"form_en":"地區形態英文 Paldean/Alolan/Galarian/Hisuian，無則空字串",' +
-  '"costume_en":"裝扮英文照目錄選最貼切；紅色聖誕帽寫 Santa Hat，白花圈加星星／拐杖糖寫 Holiday Wreath，無則空字串","gender":"♂或♀或⚲",' +
+  '"costume_en":"裝扮英文照目錄選最貼切；紅色聖誕帽寫 Santa Hat，大環白花圈加星星／拐杖糖寫 Holiday Wreath，頭側小蝴蝶結寫 Bow，無則空字串","gender":"♂或♀或⚲",' +
   '"weather":"sunny/rainy/partly/cloudy/windy/snow/fog 或空字串（只看天氣加成圖示）",' +
   '"cp":數字,"level":數字,"iv_percent":數字,"iv":[攻,防,體],' +
   '"pvp":[{"species_en":"該列標籤的寶可夢英文名（主怪或進化型，照畫面逐列填）",' +
@@ -730,23 +733,24 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function visionExtract(buf, mime) {
   const b64 = buf.toString("base64");
   if (process.env.GEMINI_API_KEY) {
-    // 速度優先：Flash-Lite 最快先試，再 Flash-Latest，最後才大模型。
-    // 舊順序（3.8-flash 先、503 同模型重試、單次 15 秒）503/abort 時
-    // 三個模型串起來等約 40 秒；現在 503/429/404/abort 一律立刻換
-    // 下一個模型不重試，單次上限 8 秒、總預算 20 秒，逾時就交 OCR。
+    // 辨識強度優先（使用者指定最強先，不要 Lite 先）：
+    // Pro → 3.8 Flash → Flash-Latest → Flash-Lite 最後備援。
+    // Pro 若未開放/404、503/429/abort 立刻換下一個，不重試同一台；
+    // GEMINI_MODEL 只當額外備援排在強模型之後，不可蓋掉最強優先。
     const models = [...new Set([
-      "gemini-3.5-flash-lite",
-      "gemini-flash-latest",
-      process.env.GEMINI_MODEL || "gemini-3.8-flash",
+      "gemini-3.8-pro",
       "gemini-3.8-flash",
+      "gemini-flash-latest",
+      process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+      "gemini-3.5-flash-lite",
     ])];
-    const deadline = Date.now() + envMs("GEMINI_TOTAL_TIMEOUT_MS", 20000);
+    const deadline = Date.now() + envMs("GEMINI_TOTAL_TIMEOUT_MS", 30000);
     let lastStatus = null;
     let lastError = null;
     for (const model of models) {
       const remain = deadline - Date.now();
       if (remain < 1500) break;
-      const attemptMs = Math.min(envMs("GEMINI_TIMEOUT_MS", 8000), remain);
+      const attemptMs = Math.min(envMs("GEMINI_TIMEOUT_MS", 12000), remain);
       const t0 = Date.now();
       let res;
       try {
@@ -1060,6 +1064,10 @@ function normalizePhotoFields(f) {
   if (regionHead) {
     if (!form) form = normalizeFormName(regionHead[1]);
     species = regionHead[2].trim();
+  }
+  // 信使鳥節慶裝扮是頭側小蝴蝶結；模型若誤寫 Holiday Wreath 要收斂回 Bow
+  if (species.toLowerCase() === "delibird" && costume === "Holiday Wreath") {
+    costume = "Bow";
   }
   const g = String(f.gender || "").trim().toLowerCase();
   const gender = g.includes("♂") || g === "male" || g === "m" ? "♂"
