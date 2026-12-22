@@ -505,10 +505,11 @@ function buildMessageBatches(texts, mismatched, prefixNote, extraNote) {
       : [{ type: "text", text: USAGE }];
     return [msgs];
   }
-  // extraNote（邊境救回提醒）是額外一則，排在解析結果之後；
+  // extraNote（邊境救回提醒）是額外一則，先提醒再轉怪：
+  // 排在解析結果之前（prefixNote 若有仍在最前）；
   // 一樣受每批 5 則上限，超過就分批 push，不跟解析文擠同一則
   const all = (prefixNote ? [prefixNote] : [])
-    .concat(texts, extraNote ? [extraNote] : []);
+    .concat(extraNote ? [extraNote] : [], texts);
   const batches = [];
   for (let i = 0; i < all.length; i += MAX_MESSAGES_PER_REPLY) {
     batches.push(
@@ -825,7 +826,7 @@ async function handleEvent(event, opts) {
       event, texts, mismatched, prefixNote, opts, borderRescueNote);
     if (texts.length) {
       logParse(userId, rawText,
-        borderRescueNote ? texts.concat(borderRescueNote) : texts);
+        borderRescueNote ? [borderRescueNote].concat(texts) : texts);
     }
     if (clearPendingAfterSend) await clearPending(userId);
   } catch (e) {
