@@ -830,6 +830,55 @@ function inferOcrCostume(speciesEn, formEn) {
   return all.size === 1 ? base[0] : "";
 }
 
+// 帕底亞烏波聖誕帽推論（Winter Holiday 已知扮裝、OCR 看不到）：
+// 不只 IV100——任意 IV 三圍＋等級公式 CP exact match 就補
+// （實測 IV47 CP355 LV24 XXL 裝扮被吃掉）。欄位是兩張截圖／
+// 裁切合併後才齊全時也要補，所以抽取、裁切合併、兩張合併
+// 都呼叫這裡。CP 對不上不猜。
+// 只讀到 IV 百分比（無三圍）時：形態已確定帕底亞、且該百分比
+// 總和存在一組三圍公式 CP 吻合才補；形態未定不靠百分比猜。
+function applyWooperSantaHatInference(fields) {
+  if (!fields || fields.costume_en) return fields;
+  const species = String(fields.species_en || "").toLowerCase();
+  if (species !== "wooper" && species !== "paldean wooper") {
+    return fields;
+  }
+  if (fields.cp == null || fields.level == null) return fields;
+  const probe = {
+    species_en: "Wooper", form_en: "Paldean",
+    gender: fields.gender || "", level: fields.level,
+  };
+  let exact = false;
+  if (Array.isArray(fields.iv)) {
+    exact = calculateCpForFields({ ...probe, iv: fields.iv }) ===
+      fields.cp;
+  } else if (fields.form_en === "Paldean" ||
+             species === "paldean wooper") {
+    const pct = fields.iv_percent;
+    if (Number.isInteger(pct) && pct >= 0 && pct <= 100) {
+      const total = Math.round(pct / 100 * 45);
+      if (Math.round(total / 45 * 100) === pct) {
+        for (let a = 0; a <= 15 && !exact; a++) {
+          for (let d = 0; d <= 15; d++) {
+            const s = total - a - d;
+            if (s < 0 || s > 15) continue;
+            if (calculateCpForFields(
+                { ...probe, iv: [a, d, s] }) === fields.cp) {
+              exact = true;
+              break;
+            }
+          }
+        }
+      }
+    }
+  }
+  if (exact) {
+    fields.form_en = "Paldean";
+    fields.costume_en = "Santa Hat";
+  }
+  return fields;
+}
+
 const VISION_PROMPT =
   "這是 Pokémon GO 捕捉畫面截圖。性別只認主怪名稱旁實際看見的♀/♂符號，" +
   "看不到或被橫幅蓋住就空字串，絕不依外觀猜；" +
@@ -1241,7 +1290,7 @@ function mergeOcrCropFields(baseFields, cropTexts) {
     }
     fields = normalizePhotoFields(fields);
   }
-  return fields;
+  return applyWooperSantaHatInference(fields);
 }
 // sharp 有裝就裁切＋放大 3 倍＋灰階正規化再 OCR（性別符號小、
 // 橫幅白字壓綠地，放大預處理讀得到）；沒裝就用 tesseract
@@ -1652,6 +1701,7 @@ async function ocrImageFields(buf) {
   if (!fields.weather && weatherIconStats) {
     fields.weather = weatherFromIconStats(weatherIconStats, fields);
   }
+  applyWooperSantaHatInference(fields);
   return { fields, text, cropTexts };
 }
 
@@ -2008,17 +2058,17 @@ function extractPhotoFields(ocrText) {
     }
     if (!costumeEn && species) {
       // 帕底亞烏波聖誕帽（Winter Holiday 已知扮裝、OCR 看不到）；
-      // 只在 CP＋等級＋IV 公式 exact match 時推論（例 CP531 LV29
-      // IV100），欄位缺失/對不上不猜；形態由 normalize 依聖誕帽
-      // 判定 Paldean。OCR 回覆的裝扮提醒照舊保留。
+      // 任意 IV（不只 IV100）CP＋等級＋三圍公式 exact match 時
+      // 推論（例 CP531 LV29 IV100、CP355 LV24 IV47），欄位缺失/
+      // 對不上不猜；形態由 normalize 依聖誕帽判定 Paldean。
+      // OCR 回覆的裝扮提醒照舊保留。
       // 要排在通用表前面：烏波在表裡只有 Fashionable 一種，
       // 先查通用表會把聖誕帽烏波誤推成 Fashionable。
-      if (species.en === "Wooper" && cp != null &&
-          level != null && Array.isArray(iv) &&
-          calculateCpForFields({
-            species_en: "Wooper", form_en: formEn, gender,
-            level, iv,
-          }) === cp) {
+      if (species.en === "Wooper" &&
+          applyWooperSantaHatInference({
+            species_en: "Wooper", form_en: formEn, costume_en: "",
+            gender, cp, level, iv, iv_percent: ivPercent,
+          }).costume_en) {
         costumeEn = "Santa Hat";
       } else {
         // 通用推論：317 種組合全表，物種只有一種已知裝扮才補
@@ -2588,7 +2638,9 @@ function mergePhotoFields(rawA, rawB) {
       if (!pvpByKey.has(key)) pvpByKey.set(key, p);
     }
   }
-  return {
+  // 兩張合併後欄位才齊全（CP/IV 在一張、XXL 在另一張）：
+  // 帕底亞烏波任意 IV 公式吻合補聖誕帽，不要合併完裝扮還是空
+  return applyWooperSantaHatInference({
     species_en: mainSide ? mainSide.species_en
       : a.species_en || b.species_en,
     form_en: pick("form_en"), costume_en: pick("costume_en"),
@@ -2598,7 +2650,7 @@ function mergePhotoFields(rawA, rawB) {
     iv_percent: a.iv_percent != null ? a.iv_percent : b.iv_percent,
     iv: a.iv || b.iv,
     pvp: [...pvpByKey.values()],
-  };
+  });
 }
 // 欄位不完整（性別被橫幅蓋住、CP／等級／IV 缺）：可能還有第二張截圖，
 // 輸出前多等一陣子讓第二張合併進來，只出一筆完整版
@@ -3956,6 +4008,7 @@ export const _test = {
   KNOWN_COSTUMES,
   OCR_COSTUME_TABLE,
   inferOcrCostume,
+  applyWooperSantaHatInference,
   COSTUME_CATALOG,
   clearPhotoDoneConsumed,
   photoMemory,
