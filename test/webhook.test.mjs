@@ -3364,13 +3364,27 @@ async function postEvent(text, replyToken, userId) {
     const noCpParsed = await _test.parseSpawnText(noCpReport, Date.now(), "");
     assert.ok(noCpParsed.texts[0].includes("𝑪𝑷 504"),
       "filled CP in output: " + noCpParsed.texts[0]);
-    // 畫面有 CP 絕不覆蓋（就算跟公式算的不同）
-    const visibleCpReport = _test.synthesizePhotoReport({
-      species_en: "Tangela", cp: 999, level: 8, iv: [15, 15, 15], pvp: [],
+    // CP 誤讀校正：精靈球數量 601 被當 CP，等級＋IV 齊全以公式為準
+    const misreadCpReport = _test.synthesizePhotoReport({
+      species_en: "Tangela", costume_en: "Holiday Wreath", size: "XXL",
+      cp: 601, level: 8, iv: [15, 15, 15], pvp: [],
     });
-    assert.ok(visibleCpReport.includes("CP 999") &&
-      !visibleCpReport.includes("CP 504"),
-      "visible CP never overwritten: " + visibleCpReport);
+    assert.ok(misreadCpReport.includes("CP 504") &&
+      !misreadCpReport.includes("601"),
+      "ball count 601 corrected to CP504: " + misreadCpReport);
+    // 讀對的 CP 不變（帕底亞烏波 LV35 CP596）
+    const correctCpReport = _test.synthesizePhotoReport({
+      species_en: "Wooper", form_en: "Paldean", costume_en: "Santa Hat",
+      cp: 596, level: 35, iv: [15, 15, 15], pvp: [],
+    });
+    assert.ok(correctCpReport.includes("CP 596"),
+      "correct CP596 unchanged: " + correctCpReport);
+    // 缺等級/IV 時保留讀到的 CP
+    const keepCpReport = _test.synthesizePhotoReport({
+      species_en: "Tangela", cp: 601, level: null, iv: null, pvp: [],
+    });
+    assert.ok(keepCpReport.includes("CP 601"),
+      "no level/IV keeps read CP: " + keepCpReport);
     // 缺 IV／等級不亂算
     assert.strictEqual(_test.calculatePhotoCp({
       species_en: "Tangela", level: 8, iv: null,
