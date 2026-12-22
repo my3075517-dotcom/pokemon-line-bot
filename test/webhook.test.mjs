@@ -81,6 +81,13 @@ const GEO = {
     address: { suburb: "Koinumaru", city: "Tatsuno",
       state: "Hyōgo Prefecture", country: "Japan", country_code: "jp" },
   },
+  // Kramat Pela, Jakarta（信使鳥相片+座標；state 長名不可顯示）
+  "-6.24609,106.79275": {
+    display_name: "Kramat Pela, Kebayoran Baru, South Jakarta, Special Capital Region of Jakarta, Indonesia",
+    address: { suburb: "Kramat Pela", city_district: "Kebayoran Baru",
+      city: "South Jakarta", state: "Special Capital Region of Jakarta",
+      country: "Indonesia", country_code: "id" },
+  },
   "47.30260,-1.65504": {
     display_name: "Sautron, Nantes, France",
     address: { suburb: "Sautron", city: "Nantes", country: "France",
@@ -3227,6 +3234,34 @@ async function postEvent(text, replyToken, userId) {
     assert.ok(!tangelaParsed.texts[0].includes("聖誕帽"),
       "Tangela output not 聖誕帽: " + tangelaParsed.texts[0]);
 
+    // 信使鳥頭側小蝴蝶結不是花圈：prompt 明示小結 vs 大環，
+    // 模型就算誤寫 Holiday Wreath 也要收斂回 Bow；地名 Kramat Pela, Jakarta
+    assert.ok(_test.VISION_PROMPT.includes("頭上／側邊小小兩片結") &&
+      _test.VISION_PROMPT.includes("花圈只有大環圍住頭或身體才算") &&
+      _test.VISION_PROMPT.includes("絕對不要寫 Holiday Wreath"),
+      "vision prompt bow vs wreath: " + _test.VISION_PROMPT);
+    const delibird = _test.synthesizePhotoReport({
+      species_en: "Delibird", costume_en: "Holiday Wreath",
+      gender: "♂", weather: "windy", cp: 938, level: 30,
+      iv: [15, 15, 15],
+      pvp: [{ species_en: "Delibird", league: "GL", rank: 1 },
+            { species_en: "Delibird", league: "UL", rank: 1 }],
+    });
+    assert.ok(delibird.startsWith("Delibird (Bow)"),
+      "Delibird bow not wreath: " + delibird);
+    const delibirdParsed = await _test.parseSpawnText(
+      delibird + "\n-6.24609,106.79275", Date.now(), "");
+    assert.ok(delibirdParsed.texts[0].includes("信使鳥（蝴蝶結）"),
+      "Delibird output 蝴蝶結: " + delibirdParsed.texts[0]);
+    assert.ok(!delibirdParsed.texts[0].includes("花圈"),
+      "Delibird output not 花圈: " + delibirdParsed.texts[0]);
+    assert.ok(delibirdParsed.texts[0].includes("🇮🇩 Kramat Pela, Jakarta"),
+      "Delibird place Kramat Pela, Jakarta: " + delibirdParsed.texts[0]);
+    assert.ok(!delibirdParsed.texts[0].includes("Special Capital Region"),
+      "Delibird place no Special Capital Region: " + delibirdParsed.texts[0]);
+    assert.ok(delibirdParsed.texts[0].includes("𝑼𝑻𝑪+7"),
+      "Delibird UTC+7: " + delibirdParsed.texts[0]);
+
     // 裝扮目錄：相似裝扮要分清（花冠/花圈/花環、蝴蝶結/緞帶/領結、
     // 墨鏡/眼鏡/護目鏡、圍巾/披風），中文名都要翻出來
     for (const word of ["Flower Crown", "Flower Lei", "Bow Tie", "Ribbon",
@@ -3311,12 +3346,12 @@ async function postEvent(text, replyToken, userId) {
       "vision signature fullwidth colon: " + out);
     assert.ok(!out.includes("फ़्रॉम:"),
       "vision signature no halfwidth colon: " + out);
-    // 速度優先順序：Flash-Lite 先試，404 立刻退 Flash-Latest
-    assert.ok(geminiCalls[0].includes("gemini-3.5-flash-lite"),
-      "gemini fastest model first: " + geminiCalls[0]);
+    // 辨識強度優先：最強 Pro 先試，404 立刻退 3.8 Flash（不是 Lite）
+    assert.ok(geminiCalls[0].includes("gemini-3.8-pro"),
+      "gemini strongest model first: " + geminiCalls[0]);
     assert.ok(geminiCalls.length >= 2 &&
-      geminiCalls[1].includes("gemini-flash-latest"),
-      "gemini 404 fallback: " + geminiCalls.join(" "));
+      geminiCalls[1].includes("gemini-3.8-flash"),
+      "gemini 404 fallback to 3.8 flash: " + geminiCalls.join(" "));
 
     // LINE 重送同一批事件 → 不重複輸出
     await postParsed(obj, sig);
@@ -3419,8 +3454,8 @@ async function postEvent(text, replyToken, userId) {
     await signedPost(photoObj("Usep503", "evt-503-1", "token-503"));
     const retryCalls = geminiCalls.slice(callsBefore503);
     assert.strictEqual(retryCalls.length, 2, "503 next model: " + retryCalls);
-    assert.ok(retryCalls[0].includes("gemini-3.5-flash-lite") &&
-      retryCalls[1].includes("gemini-flash-latest"),
+    assert.ok(retryCalls[0].includes("gemini-3.8-pro") &&
+      retryCalls[1].includes("gemini-3.8-flash"),
       "503 immediate next model, no same-model retry: " +
       retryCalls.join(" "));
     assert.strictEqual(replies.length, before503 + 1, "503 one reply");
@@ -3438,10 +3473,10 @@ async function postEvent(text, replyToken, userId) {
     const fbCalls = geminiCalls.slice(callsBeforeFb);
     assert.strictEqual(fbCalls.length, 3,
       "503 fallback chain: " + fbCalls.join(" "));
-    assert.ok(fbCalls[0].includes("gemini-3.5-flash-lite") &&
-      fbCalls[1].includes("gemini-flash-latest") &&
-      fbCalls[2].includes("gemini-3.8-flash"),
-      "503 fallback order lite->latest->3.8: " + fbCalls.join(" "));
+    assert.ok(fbCalls[0].includes("gemini-3.8-pro") &&
+      fbCalls[1].includes("gemini-3.8-flash") &&
+      fbCalls[2].includes("gemini-flash-latest"),
+      "503 fallback order pro->3.8->latest: " + fbCalls.join(" "));
     const outFb = replies[replies.length - 1].messages
       .map((m) => m.text).join("\n");
     assert.ok(outFb.includes("帕底亞烏波（聖誕帽）"),
