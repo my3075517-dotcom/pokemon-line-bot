@@ -670,11 +670,16 @@ async function downloadLineImage(message) {
 
 const VISION_PROMPT =
   "這是 Pokémon GO 捕捉畫面截圖。仔細看主怪名稱旁的性別符號、" +
-  "LVL 等級、右上天氣加成圖示、地區形態外觀與裝扮（如聖誕帽）。" +
+  "LVL 等級、右上天氣加成圖示、地區形態外觀與裝扮。" +
+  "裝扮照實際穿戴物品判斷，不要看到節慶裝扮就一律寫聖誕帽：" +
+  "只有頭上戴紅色尖頂、白色毛邊／毛球的帽子才是 Santa Hat" +
+  "（不要寫 Holiday Hat）；白色蓬鬆花圈／花環圍在頭或身體周圍，" +
+  "上面有星星、彩球、拐杖糖或燈飾、沒有紅色帽子，是 Holiday Wreath" +
+  "（如蔓藤怪、巨蔓藤的聖誕花圈），絕對不要寫 Santa Hat。" +
   "只回 JSON，不要其他文字：" +
   '{"species_en":"主怪英文名（不含地區前綴）",' +
   '"form_en":"地區形態英文 Paldean/Alolan/Galarian/Hisuian，無則空字串",' +
-  '"costume_en":"裝扮英文；紅白聖誕帽一律寫 Santa Hat（不要寫 Holiday Hat），無則空字串","gender":"♂或♀或⚲",' +
+  '"costume_en":"裝扮英文；紅色聖誕帽寫 Santa Hat，白花圈加星星／拐杖糖寫 Holiday Wreath，無則空字串","gender":"♂或♀或⚲",' +
   '"weather":"sunny/rainy/partly/cloudy/windy/snow/fog 或空字串（只看天氣加成圖示）",' +
   '"cp":數字,"level":數字,"iv_percent":數字,"iv":[攻,防,體],' +
   '"pvp":[{"species_en":"該列標籤的寶可夢英文名（主怪或進化型，照畫面逐列填）",' +
@@ -888,12 +893,23 @@ function extractPhotoFields(ocrText) {
 
 const COSTUME_EN = {
   "聖誕帽": "Santa Hat", "假日帽": "Santa Hat", "耶誕帽": "Santa Hat",
+  "聖誕花圈": "Holiday Wreath", "假日花圈": "Holiday Wreath",
+  "耶誕花圈": "Holiday Wreath", "花圈": "Holiday Wreath",
   "聖誕裝": "Holiday", "派對帽": "Party Hat",
   "花飾": "Flower Crown", "太陽眼鏡": "Sunglasses", "帽子": "Hat",
 };
-// 視覺模型常把聖誕帽寫成 Holiday Hat：解析器會翻成「假日帽」，
-// 這裡先收斂成 Santa Hat，輸出才是「聖誕帽」
+// 視覺模型常把紅色聖誕帽寫成 Holiday Hat：解析器會翻成「假日帽」，
+// 這裡先收斂成 Santa Hat，輸出才是「聖誕帽」。但白花圈＋星星／
+// 拐杖糖（如蔓藤怪）是 Holiday Wreath（聖誕花圈），不是帽子，
+// 花圈寫法必須優先於帽子收斂，不能被一律改成 Santa Hat。
 const COSTUME_ALIASES = {
+  "holiday wreath": "Holiday Wreath",
+  "christmas wreath": "Holiday Wreath",
+  "festive wreath": "Holiday Wreath",
+  "wreath": "Holiday Wreath",
+  "holiday garland": "Holiday Wreath",
+  "christmas garland": "Holiday Wreath",
+  "garland": "Holiday Wreath",
   "holiday hat": "Santa Hat",
   "christmas hat": "Santa Hat",
   "santa hat": "Santa Hat",
@@ -908,6 +924,9 @@ function normalizeCostumeName(value) {
   const key = raw.toLowerCase().replace(/['’]/g, "")
     .replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
   if (COSTUME_ALIASES[key]) return COSTUME_ALIASES[key];
+  if (key.includes("wreath") || key.includes("garland")) {
+    return "Holiday Wreath";
+  }
   if (key.includes("holiday hat") || key.includes("christmas hat") ||
       key.includes("santa hat")) return "Santa Hat";
   return raw;
@@ -1898,6 +1917,7 @@ export const _test = {
   downloadLineImage,
   normalizeCostumeName,
   normalizeFormName,
+  VISION_PROMPT,
   clearPhotoDoneConsumed,
   photoMemory,
   PHOTO_OCR_NOTE,
