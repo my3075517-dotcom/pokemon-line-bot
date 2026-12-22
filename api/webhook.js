@@ -959,30 +959,27 @@ function synthesizePhotoReport(rawFields) {
   const marks = [f.gender, WEATHER_WORD[f.weather] || ""]
     .filter(Boolean).join(" ");
   if (marks) lines.push(marks);
-  // PvP：覆蓋層逐列是「主怪: GL#1 UL#1／進化型: UL#1」。
-  // 報怪格式寫 GL#1 as 進化型（一行），不要裸 GL#1 再加 UL#1 as 進化型
-  // 兩行重複；主怪 #1 的聯盟掛進化名，其餘 #1 不再重複列。
+  // PvP：覆蓋層逐列標籤不能跨聯盟摺疊。例：烏波 GL#1／土王 UL#1
+  // 必須寫成「GL#1」＋「UL#1 as 土王」，不能寫成「GL#1 as 土王」
+  // （土王 GL#1 不是這隻 IV100 體質）。每個聯盟只取排名最好的那列，
+  // 同名次優先進化型（烏波 UL#1 與土王 UL#1 並存時寫 UL#1 as 土王）。
   const isEvo = (p) => {
     const name = p.evolution_en || p.species_en;
     return name && name.toLowerCase() !== f.species_en.toLowerCase()
       ? name : "";
   };
-  const baseRank1 = f.pvp.find((p) => p.rank === 1 && !isEvo(p));
-  const evoRank1 = f.pvp.find((p) => p.rank === 1 && isEvo(p));
-  if (baseRank1 && evoRank1) {
-    lines.push(baseRank1.league + "#1 as " + isEvo(evoRank1));
-  } else {
-    const seenLeague = new Set();
-    // 同聯盟優先進化型那列，避免裸排名先佔位
-    const ordered = [...f.pvp].sort((a, b) =>
-      (isEvo(b) ? 1 : 0) - (isEvo(a) ? 1 : 0));
-    for (const p of ordered) {
-      if (seenLeague.has(p.league)) continue;
-      if (p.rank === 1 || (isEvo(p) && p.rank <= 100)) {
-        seenLeague.add(p.league);
-        lines.push(p.league + "#" + p.rank +
-          (isEvo(p) ? " as " + isEvo(p) : ""));
-      }
+  const bestByLeague = new Map();
+  for (const p of f.pvp) {
+    const cur = bestByLeague.get(p.league);
+    if (!cur || p.rank < cur.rank ||
+        (p.rank === cur.rank && isEvo(p) && !isEvo(cur))) {
+      bestByLeague.set(p.league, p);
+    }
+  }
+  for (const p of bestByLeague.values()) {
+    if (p.rank === 1 || (isEvo(p) && p.rank <= 100)) {
+      lines.push(p.league + "#" + p.rank +
+        (isEvo(p) ? " as " + isEvo(p) : ""));
     }
   }
   return lines.join("\n");
