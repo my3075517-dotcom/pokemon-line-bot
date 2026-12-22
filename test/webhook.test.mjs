@@ -3471,6 +3471,67 @@ async function postEvent(text, replyToken, userId) {
       "信使鳥 ♀ 超巨大！ LVL 11 100% 15/15/28");
     assert.ok(_test.synthesizePhotoReport(ocrBadIv).includes("CP 344"),
       "OCR Delibird bad IV S28 corrected CP344");
+    // Pokemod 中文覆蓋層（2026-12-22 信使鳥）：CP 被超巨大橫幅蓋住，
+    // 只剩中文名＋100% LVL 11.0＋ATK/DEF/STA＋PvP 列，公式補 CP344；
+    // 底部精靈球數量 601 不能被當 CP
+    const pokemodOcr = _test.extractPhotoFields(
+      "信使鳥\n100% LVL 11.0\nATK 15 | DEF 15 | STA 15\n" +
+      "信使鳥: LL#714 GL#1 UL#1\n超巨大！\n601");
+    assert.strictEqual(pokemodOcr.species_en, "Delibird",
+      "Pokemod OCR Chinese species");
+    assert.strictEqual(pokemodOcr.level, 11, "Pokemod OCR LVL 11.0");
+    assert.deepStrictEqual(pokemodOcr.iv, [15, 15, 15],
+      "Pokemod OCR ATK/DEF/STA");
+    assert.strictEqual(pokemodOcr.size, "XXL", "Pokemod OCR 超巨大 XXL");
+    assert.deepStrictEqual(
+      pokemodOcr.pvp.map((p) => p.league + "#" + p.rank),
+      ["LL#714", "GL#1", "UL#1"], "Pokemod OCR PvP ranks");
+    const pokemodReport = _test.synthesizePhotoReport(pokemodOcr);
+    assert.ok(pokemodReport.includes("CP 344") &&
+      !pokemodReport.includes("601") &&
+      pokemodReport.includes("GL#1") && pokemodReport.includes("UL#1"),
+      "Pokemod OCR CP344 by formula: " + pokemodReport);
+    // 全形＋中文字間空格的 OCR 亂讀形狀也要解得出來
+    const pokemodFull = _test.extractPhotoFields(
+      "信 使 鳥 １００％ ＬＶＬ １１．０ " +
+      "ＡＴＫ １５ ｜ ＤＥＦ １５ ｜ ＳＴＡ １５ " +
+      "信使鳥：ＬＬ＃７１４ ＧＬ＃１ ＵＬ＃１ 超 巨 大 ！");
+    assert.ok(pokemodFull.species_en === "Delibird" &&
+      pokemodFull.level === 11 && pokemodFull.size === "XXL" &&
+      _test.synthesizePhotoReport(pokemodFull).includes("CP 344"),
+      "Pokemod OCR fullwidth/spaced CP344");
+    // PvP 列進化標籤不能搶主怪：主怪烏波、土王只在 UL#1
+    const pokemodWooper = _test.extractPhotoFields(
+      "帕底亞烏波\n100% LVL 35.0\nATK 15 | DEF 15 | STA 15\n" +
+      "烏波: GL#1 UL#1\n土王: UL#1\n超巨大！");
+    assert.ok(pokemodWooper.species_en === "Wooper" &&
+      pokemodWooper.form_en === "Paldean",
+      "Pokemod OCR main species not PvP evolution label");
+    const pokemodWooperReport =
+      _test.synthesizePhotoReport(pokemodWooper);
+    assert.ok(pokemodWooperReport.startsWith("Paldean Wooper\n") &&
+      pokemodWooperReport.includes("CP 596") &&
+      pokemodWooperReport.includes("GL#1") &&
+      pokemodWooperReport.includes("UL#1 as Clodsire") &&
+      !pokemodWooperReport.includes("GL#1 as Clodsire"),
+      "Pokemod Wooper report: " + pokemodWooperReport);
+    // 狀態列電量 % 不能當 IV%：三圍齊全以三圍推回
+    const batteryPct = _test.extractPhotoFields(
+      "56% 信使鳥 LVL 11.0 ATK 15 DEF 14 STA 15 超巨大");
+    assert.strictEqual(batteryPct.iv_percent, 98,
+      "battery % not IV%");
+    // 圖鑑資訊行／只有物種名：不是一隻怪，不輸出
+    for (const infoLine of [
+      "#0225 信使鳥 圖鑑 冰 飛行 分類 禮物寶可夢 身高 0.9m 體重 16.0kg",
+      "信使鳥 圖鑑編號 225",
+      "信使鳥",
+    ]) {
+      const infoFields = _test.extractPhotoFields(infoLine);
+      assert.strictEqual(infoFields.species_en, "",
+        "pokedex info line not a spawn: " + infoLine);
+      assert.strictEqual(_test.synthesizePhotoReport(infoFields), null,
+        "pokedex info line no report: " + infoLine);
+    }
     // 兩張截圖合併：第一張只有橫幅、第二張性別＋等級＋IV100%，
     // 合併後公式補 CP（Pokemod 特尺兩張的實際形狀）
     const mergedTwoShots = _test.mergePhotoFields(
