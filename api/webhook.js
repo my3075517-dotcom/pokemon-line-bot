@@ -1333,9 +1333,13 @@ async function ocrCrop(buf, rect) {
 // 判不出才 fallback OCR 文字。區域 x14–28% y30.5–35%：符號位置
 // 隨物種名長度移動（實測烏波♂ x22–24%、信使鳥♀ x19–24%、
 // 蛋蛋♀ x24–26.2%，舊區 x18–24% 切掉蛋蛋符號只剩粉 2）；
-// 下緣 35% 避開下方 IV 紅字。實測新區：男藍285/粉0、
-// 女藍0/粉798、蛋蛋藍0/粉154。嚴格門檻避開深藍名稱列背景。
-const GENDER_COLOR_REGION = { x0: 0.14, x1: 0.28, y0: 0.305, y1: 0.35 };
+// 名稱列位置會上下移（信使鳥♂列 y30–32%、IV 紅字 y32.5–35%；
+// 烏波/蛋蛋符號列 y32.5–34%），單縮 y 會切掉符號或留 IV 紅字：
+// 信使鳥♂ log 藍301/粉616（粉全是 IV100% 紅字）判不出。
+// 下緣縮到 34.5%，且粉只認洋紅（♀ b 明顯高於 g），IV 紅字
+// （r 高、b 低）不算粉。實測：信使鳥♂藍296/粉0、信使鳥♀
+// 藍0/粉196、蛋蛋♀藍0/粉47、烏波♂藍285/粉0、烏波陰天♂232/0。
+const GENDER_COLOR_REGION = { x0: 0.14, x1: 0.28, y0: 0.305, y1: 0.345 };
 function genderColorRect(width, height) {
   if (!width || !height) return null;
   const left = Math.floor(GENDER_COLOR_REGION.x0 * width);
@@ -1349,14 +1353,15 @@ function genderColorRect(width, height) {
   };
 }
 // 像素分類：藍=亮青藍（b/g 都高且明顯高於 r），
-// 粉=紅明顯高於 g/b；深藍背景（b 高但 g 低）不算藍
+// 粉=洋紅（r/b 都明顯高於 g）；深藍背景（b 高但 g 低）不算藍，
+// IV100% 紅字（r 高、b 低）不算粉
 function countGenderColorPixels(data, channels) {
   const ch = channels || 3;
   let blue = 0, pink = 0;
   for (let i = 0; i + 2 < data.length; i += ch) {
     const r = data[i], g = data[i + 1], b = data[i + 2];
     if (b > 140 && g > 100 && b > r + 50 && g > r + 40) blue++;
-    else if (r > 110 && r > g + 40 && (r > b + 30 || b > g + 40)) pink++;
+    else if (r > 110 && r > g + 40 && b > g + 40) pink++;
   }
   return { blue, pink };
 }
