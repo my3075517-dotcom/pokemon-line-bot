@@ -3301,6 +3301,61 @@ async function postEvent(text, replyToken, userId) {
     assert.ok(delibirdParsed.texts[0].includes("𝑼𝑻𝑪+7"),
       "Delibird UTC+7: " + delibirdParsed.texts[0]);
 
+    // 2026-12-22 log 案例：信使鳥♀無天氣、蝴蝶結，卻被解成
+    // ♂晴天 Winter2020＋毒/地面屬性。prompt 必須明示性別只認符號、
+    // 天氣只認圖示、Delibird 只有 Bow、不輸出屬性；
+    // 正規化 Winter/Holiday 一律收斂 Bow，模型給的 types 直接忽略
+    for (const word of ["性別只認主怪名稱旁實際看見的♀/♂符號",
+                        "天氣只認畫面上的天氣加成圖示",
+                        "沒有圖示就空字串",
+                        "Delibird 只有 Bow",
+                        "絕不寫 Winter/Holiday/Winter 2020",
+                        "不要輸出屬性/type/types"]) {
+      assert.ok(_test.VISION_PROMPT.includes(word),
+        "vision prompt gender/weather/costume/types: " + word);
+    }
+    for (const costume of ["Winter 2020", "Winter2020", "Winter",
+                           "Holiday", "Holiday Hat", "Christmas",
+                           "Red-green Bow"]) {
+      const d = _test.synthesizePhotoReport({
+        species_en: "Delibird", costume_en: costume,
+        gender: "♀", weather: "", cp: 344, level: 11,
+        iv: [15, 15, 15], size: "XXL",
+        types: ["Poison", "Ground"], type: "Poison/Ground",
+        pvp: [{ species_en: "Delibird", league: "GL", rank: 1 },
+              { species_en: "Delibird", league: "UL", rank: 1 }],
+      });
+      assert.ok(d.startsWith("Delibird (Bow)"),
+        "Delibird " + costume + " -> Bow: " + d);
+      assert.ok(d.includes("♀") && !d.includes("♂") &&
+        !d.includes("☀️"),
+        "Delibird female no weather: " + d);
+      const dp = await _test.parseSpawnText(
+        d + "\n34.09267,-117.63629", Date.now(), "");
+      assert.ok(dp.texts[0].includes("信使鳥（蝴蝶結）") &&
+        dp.texts[0].includes("♀") && dp.texts[0].includes("❄️🪽"),
+        "Delibird output bow/female/ice-flying: " + dp.texts[0]);
+      assert.ok(!dp.texts[0].includes("Winter") &&
+        !dp.texts[0].includes("☠️") && !dp.texts[0].includes("🌍") &&
+        !dp.texts[0].includes("☀️") && !dp.texts[0].includes("♂"),
+        "Delibird output no Winter/poison-ground/sunny/male: " +
+        dp.texts[0]);
+    }
+    // 天氣只接受允許集合 exact 值，自創寫法拒絕
+    for (const bad of ["clear", "partly cloudy", "sunny day", "rain",
+                       "Sunny☀️", "none"]) {
+      const bw = _test.synthesizePhotoReport({
+        species_en: "Delibird", costume_en: "Bow", gender: "♀",
+        weather: bad, cp: 344, level: 11, iv: [15, 15, 15], pvp: [],
+      });
+      assert.ok(!/[☀☔⛅☁🪁⛄🌫]/.test(bw),
+        "weather rejected (" + bad + "): " + bw);
+    }
+    assert.ok(_test.synthesizePhotoReport({
+      species_en: "Delibird", costume_en: "Bow", gender: "♀",
+      weather: "sunny", cp: 344, level: 11, iv: [15, 15, 15], pvp: [],
+    }).includes("☀️"), "allowed weather sunny kept");
+
     // 體型：截圖橫幅超巨大！=XXL、超迷你！=XXS，H/W 標記照原樣
     for (const word of ["超巨大！/It's huge! 是 XXL",
                         "超迷你！/It's tiny! 是 XXS",
@@ -3689,7 +3744,17 @@ async function postEvent(text, replyToken, userId) {
     console.log("Gemini first-batch race fallback ✓");
 
     // 5) 重貼同一張相片＋同一組座標（舊 consumed/done 還在）：
-    // 座標先到也不能被舊標記擋掉，要等新相片合併只出一筆完整版
+    // 座標先到也不能被舊標記擋掉，要等新相片合併只出一筆完整版。
+    // 先清掉 3 分鐘去重 claim，模擬去重窗已過期（窗內重貼會被抑制，
+    // 見下方 Delibird 去重測試）
+    for (const k of [...redisStore.keys()]) {
+      if (k.startsWith("photo-output:UsepPhoto:")) redisStore.delete(k);
+    }
+    for (const k of [..._test.photoOutputMemory.keys()]) {
+      if (k.startsWith("photo-output:UsepPhoto:")) {
+        _test.photoOutputMemory.delete(k);
+      }
+    }
     geminiStatusQueue = [200];
     const beforeRe = replies.length;
     const coordRePromise = signedPost(
@@ -3713,6 +3778,15 @@ async function postEvent(text, replyToken, userId) {
     console.log("re-paste same coord + new photo merged ✓");
 
     // 6) 相片先到（卡 Gemini）、同座標後到，舊 consumed 也不擋
+    // （同上，先模擬 3 分鐘去重窗過期）
+    for (const k of [...redisStore.keys()]) {
+      if (k.startsWith("photo-output:UsepPhoto:")) redisStore.delete(k);
+    }
+    for (const k of [..._test.photoOutputMemory.keys()]) {
+      if (k.startsWith("photo-output:UsepPhoto:")) {
+        _test.photoOutputMemory.delete(k);
+      }
+    }
     geminiStatusQueue = [200];
     let releaseGate2;
     geminiGate = new Promise((r) => { releaseGate2 = r; });
@@ -4037,6 +4111,35 @@ async function postEvent(text, replyToken, userId) {
       "two images + coord webhook merged: " + whOut);
     delete process.env.GEMINI_API_KEY;
     console.log("two images + coord same webhook -> one output ✓");
+
+    // 3 分鐘去重 claim：同物種＋等級＋IV＋座標重複貼（信使鳥案例）
+    // 只出一筆，後續完全抑制；不同座標照常出
+    const ocrDelibird = "信使鳥 ♀ CP 344 LVL 11 100% 15/15/15 超巨大！";
+    const beforeDedupe = replies.length;
+    for (let i = 0; i < 4; i++) {
+      await _test.handleImageEvent(
+        photoEvent("UdelibirdDedupe", "token-dedupe-" + i,
+                   "img-dedupe-" + i),
+        { image: img, ocrText: ocrDelibird,
+          coord: "34.09267,-117.63629" });
+    }
+    assert.strictEqual(replies.length, beforeDedupe + 1,
+      "Delibird same species/level/IV/coord x4: one output, got " +
+      (replies.length - beforeDedupe));
+    const dedupeOut = replies[replies.length - 1].messages
+      .map((m) => m.text).join("\n");
+    assert.ok(dedupeOut.includes("信使鳥") && dedupeOut.includes("♀") &&
+      /^XXL$/m.test(dedupeOut) &&
+      dedupeOut.endsWith("34.09267,-117.63629"),
+      "Delibird dedupe first output complete: " + dedupeOut);
+    await _test.handleImageEvent(
+      photoEvent("UdelibirdDedupe", "token-dedupe-other",
+                 "img-dedupe-other"),
+      { image: img, ocrText: ocrDelibird,
+        coord: "35.63116,139.79664" });
+    assert.strictEqual(replies.length, beforeDedupe + 2,
+      "Delibird different coord: outputs again");
+    console.log("photo output dedupe 3min claim (Delibird x4 -> 1) ✓");
   }
 
   console.log("\nALL TESTS PASSED");
