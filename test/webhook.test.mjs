@@ -4615,9 +4615,18 @@ async function postEvent(text, replyToken, userId) {
     assert.strictEqual(_test.genderFromColorCounts(100, 60), "",
       "blue/pink close, not guessed");
     assert.strictEqual(_test.genderFromColorCounts(0, 0), "");
-    // 採樣區 x18-24% y31-35%
+    // 蛋蛋實例：短名符號偏右 x24-26.2%，新區粉154/藍0 → ♀
+    assert.strictEqual(_test.genderFromColorCounts(0, 154, 10285), "♀",
+      "Exeggcute female pink154 in widened region");
+    assert.strictEqual(_test.genderFromColorCounts(285, 0, 10285), "♂");
+    assert.strictEqual(_test.genderFromColorCounts(0, 798, 10285), "♀");
+    // 特尺橫幅藍天污染佔比過高不判（實測藍1804-4494）
+    assert.strictEqual(_test.genderFromColorCounts(1804, 0, 10285), "",
+      "banner sky blue not male");
+    assert.strictEqual(_test.genderFromColorCounts(4494, 0, 10285), "");
+    // 採樣區 x14-28% y30.5-35%
     assert.deepStrictEqual(_test.genderColorRect(1000, 2000),
-      { left: 180, top: 620, width: 60, height: 80 });
+      { left: 140, top: 610, width: 140, height: 90 });
     assert.strictEqual(_test.genderColorRect(0, 0), null);
     console.log("OCR gender by color blue/pink ✓");
   }
