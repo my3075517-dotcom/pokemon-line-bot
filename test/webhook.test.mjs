@@ -1987,16 +1987,17 @@ async function postEvent(text, replyToken, userId) {
         "webhook Weddington coord: " + all);
       assert.ok(!all.includes("座標未提供"),
         "webhook Weddington coord not missing: " + all);
-      assert.ok(reply.messages[0].text.includes("𝑼𝑻𝑪-5"),
-        "webhook Weddington UTC-5: " + reply.messages[0].text);
-      // 邊境救回額外一則提醒（獨立訊息，不擠進解析文）
+      assert.ok(reply.messages[1].text.includes("𝑼𝑻𝑪-5"),
+        "webhook Weddington UTC-5: " + reply.messages[1].text);
+      // 邊境救回額外一則提醒（獨立訊息，不擠進解析文）；
+      // 2026-12-22 使用者定：先提醒再轉怪，提醒排在解析文之前
       assert.strictEqual(reply.messages.length, 2,
         "border rescue sends extra reminder message");
-      assert.strictEqual(reply.messages[1].text, _test.BORDER_RESCUE_NOTE,
-        "reminder is its own message");
-      assert.ok(reply.messages[1].text.includes("飛過去前請先查看確認"),
+      assert.strictEqual(reply.messages[0].text, _test.BORDER_RESCUE_NOTE,
+        "reminder first, as its own message");
+      assert.ok(reply.messages[0].text.includes("飛過去前請先查看確認"),
         "reminder asks to fly over and check");
-      assert.ok(!reply.messages[0].text.includes("邊境配對"),
+      assert.ok(!reply.messages[1].text.includes("邊境配對"),
         "reminder not merged into spawn text");
     }
     // 正常配對的單隻 Pokedex100：不提醒、只回一則
@@ -2010,15 +2011,20 @@ async function postEvent(text, replyToken, userId) {
       assert.ok(!reply.messages[0].text.includes("邊境配對"),
         "normal pokedex100 no border note");
     }
-    // 提醒訊息受每批 5 則上限：5 筆解析＋提醒 → 第二批 push
+    // 提醒訊息受每批 5 則上限，且先提醒再轉怪：
+    // 提醒＋5 筆解析 → 第一批提醒＋前 4 筆，第二批 push 第 5 筆
     {
       const five = Array.from({ length: 5 }, (_, i) => "spawn" + i);
       const batches = _test.buildMessageBatches(
         five, [], null, _test.BORDER_RESCUE_NOTE);
-      assert.strictEqual(batches.length, 2, "reminder overflows to next batch");
+      assert.strictEqual(batches.length, 2, "reminder + spawns overflow batches");
       assert.strictEqual(batches[0].length, 5, "first batch capped at 5");
-      assert.strictEqual(batches[1].length, 1, "reminder in second batch");
-      assert.strictEqual(batches[1][0].text, _test.BORDER_RESCUE_NOTE);
+      assert.strictEqual(batches[0][0].text, _test.BORDER_RESCUE_NOTE,
+        "reminder first in first batch");
+      assert.strictEqual(batches[0][1].text, "spawn0",
+        "spawn after reminder");
+      assert.strictEqual(batches[1].length, 1, "last spawn in second batch");
+      assert.strictEqual(batches[1][0].text, "spawn4");
     }
     console.log("Pokedex100 single border 10km rescue + extra reminder, multi/other/>10km strict ✓");
   }
