@@ -4674,8 +4674,54 @@ async function postEvent(text, replyToken, userId) {
     const blank = synth([235, 235, 235], 500);
     assert.strictEqual(_test.weatherFromIconStats(blank,
       { species_en: "Delibird" }), "");
+    // 實測 log 統計（2026-12-22 LINE）：信使鳥起風
+    // present=true light=.245 teal=.072 yellow=0 blue=.024
+    // grey=.023，淺青高光 pale≈.087 曾灌雪分反壓起風判不出
+    assert.strictEqual(_test.weatherFromIconStats(
+      { present: true, light: 0.245, teal: 0.072, yellow: 0,
+        deepBlue: 0.024, paleBlue: 0.087, grey: 0.023, greyBands: 6 },
+      { species_en: "Delibird" }), "windy",
+      "Delibird exact log stats teal .072 = windy");
+    // 烏波陰天實測統計（最新截圖量測）：grey .069 bands 3
+    assert.strictEqual(_test.weatherFromIconStats(
+      { present: true, light: 0.207, teal: 0, yellow: 0,
+        deepBlue: 0, paleBlue: 0, grey: 0.069, greyBands: 3 },
+      { species_en: "Wooper", form_en: "Paldean" }), "cloudy",
+      "Paldean Wooper exact grey stats = cloudy");
+    // 前二太接近仍不猜（teal .025 vs 雪分 .05-.025=.025）
+    assert.strictEqual(_test.weatherFromIconStats(
+      { present: true, light: 0.2, teal: 0.025, yellow: 0,
+        deepBlue: 0, paleBlue: 0.05, grey: 0, greyBands: 0 },
+      { species_en: "Delibird" }), "");
+    // 烏波陰天像素情境：綠草背景＋天空亮雲雜訊＋偏低白圓＋
+    // 綠灰色雲圖騰（86,108,96），灰色不能被 teal 吃掉、
+    // 背景亮像素不能撐大 bbox
+    {
+      const W = 100, H = 160, data = new Array(W * H * 3);
+      const put = (x, y, rgb) => {
+        const i = (y * W + x) * 3;
+        data[i] = rgb[0]; data[i + 1] = rgb[1]; data[i + 2] = rgb[2];
+      };
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) put(x, y, [95, 164, 97]);
+      }
+      for (let y = 5; y < 15; y++) {
+        for (let x = 5; x < 45; x++) put(x, y, [230, 235, 230]);
+      }
+      for (let y = 70; y < 130; y++) {
+        for (let x = 20; x < 80; x++) put(x, y, [210, 228, 205]);
+      }
+      for (let y = 92; y < 112; y++) {
+        for (let x = 35; x < 65; x++) put(x, y, [86, 108, 96]);
+      }
+      const cloudy = _test.analyzeWeatherIconPixels(data, 3, W, H);
+      assert.strictEqual(cloudy.present, true);
+      assert.ok(cloudy.grey > 0.05, "grey glyph kept: " + cloudy.grey);
+      assert.strictEqual(_test.weatherFromIconStats(cloudy,
+        { species_en: "Wooper", form_en: "Paldean" }), "cloudy");
+    }
     assert.deepStrictEqual(_test.weatherIconRect(1000, 2000),
-      { left: 680, top: 510, width: 100, height: 110 });
+      { left: 680, top: 510, width: 100, height: 171 });
     assert.strictEqual(_test.weatherIconRect(0, 0), null);
     console.log("OCR weather boost icon present/classify ✓");
   }
