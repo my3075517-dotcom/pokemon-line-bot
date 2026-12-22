@@ -3195,6 +3195,37 @@ async function postEvent(text, replyToken, userId) {
     });
     assert.ok(paren.startsWith("Paldean Wooper (Santa Hat)"),
       "species parenthetical Holiday Hat: " + paren);
+    // 蔓藤怪白花圈＋星星／拐杖糖＝聖誕花圈，不是聖誕帽：
+    // prompt 必須明示只有紅色帽子才是 Santa Hat
+    assert.ok(_test.VISION_PROMPT.includes("Holiday Wreath") &&
+      _test.VISION_PROMPT.includes("只有頭上戴紅色") &&
+      _test.VISION_PROMPT.includes("絕對不要寫 Santa Hat"),
+      "vision prompt wreath vs Santa hat: " + _test.VISION_PROMPT);
+    for (const costume of ["Holiday Wreath", "Christmas Wreath", "wreath",
+                           "Holiday Garland", "聖誕花圈", "花圈"]) {
+      const w = _test.synthesizePhotoReport({
+        species_en: "Tangela", costume_en: costume,
+        gender: "♂", cp: 1918, level: 30, iv: [15, 15, 15],
+        pvp: [{ species_en: "Tangela", league: "UL", rank: 8 }],
+      });
+      assert.ok(w.startsWith("Tangela (Holiday Wreath)"),
+        "Tangela wreath normalized (" + costume + "): " + w);
+      assert.ok(!w.includes("Santa Hat"),
+        "Tangela wreath not Santa Hat (" + costume + "): " + w);
+    }
+    const tangelaParen = _test.synthesizePhotoReport({
+      species_en: "Tangela (Holiday Wreath)",
+      cp: 1918, level: 30, iv: [15, 15, 15], pvp: [],
+    });
+    assert.ok(tangelaParen.startsWith("Tangela (Holiday Wreath)"),
+      "species parenthetical Holiday Wreath: " + tangelaParen);
+    // 端到端輸出中文「聖誕花圈」，不得出現「聖誕帽」
+    const tangelaParsed = await _test.parseSpawnText(
+      tangelaParen, Date.now(), "");
+    assert.ok(tangelaParsed.texts[0].includes("蔓藤怪（聖誕花圈）"),
+      "Tangela output 聖誕花圈: " + tangelaParsed.texts[0]);
+    assert.ok(!tangelaParsed.texts[0].includes("聖誕帽"),
+      "Tangela output not 聖誕帽: " + tangelaParsed.texts[0]);
 
     process.env.GEMINI_API_KEY = "test-gemini-key";
     const obj = {
