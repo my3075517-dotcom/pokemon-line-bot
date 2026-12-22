@@ -2908,38 +2908,90 @@ async function takePhotoPending(userId) {
 }
 const normalizeCoord = (coord) => String(coord || "").replace(/\s+/g, "");
 const photoConsumedKey = (userId) => "photo-consumed:" + userId;
-async function markPhotoCoordConsumed(userId, coord) {
+// 已用座標的去重窗：與相片輸出去重 claim 同為 3 分鐘。窗內同物種
+// ＋同座標的座標補送視為同一筆（第二張截圖等級／CP 誤讀時
+// claimPhotoOutput 的等級＋IV key 對不上，靠這裡擋第三筆）；
+// 窗外重貼實測照常補送。
+const PHOTO_COORD_USED_WINDOW_MS = 180 * 1000;
+function consumedSpeciesOf(fields) {
+  if (!fields) return "";
+  if (typeof fields === "string") return fields.toLowerCase();
+  return String(fields.species_en || fields.species || "").toLowerCase();
+}
+async function markPhotoCoordConsumed(userId, coord, fields) {
   if (!userId || !coord) return;
-  photoCoordConsumed.set(userId, {
+  const entry = {
     coord: normalizeCoord(coord),
+    species: consumedSpeciesOf(fields),
+    ts: Date.now(),
+  };
+  photoCoordConsumed.set(userId, {
+    ...entry,
     expiry: Date.now() + PHOTO_PENDING_TTL_SECONDS * 1000,
   });
   if (redisConfig()) {
     try {
-      await redisCmd(["SET", photoConsumedKey(userId), normalizeCoord(coord),
+      await redisCmd(["SET", photoConsumedKey(userId),
+                      JSON.stringify(entry),
                       "EX", String(PHOTO_PENDING_TTL_SECONDS)]);
     } catch (e) {}
   }
 }
-async function isPhotoCoordConsumed(userId, coord) {
-  if (!userId || !coord) return false;
+async function getPhotoCoordConsumed(userId) {
+  if (!userId) return null;
   const hit = photoCoordConsumed.get(userId);
-  if (hit && hit.expiry > Date.now() &&
-      hit.coord === normalizeCoord(coord)) return true;
-  if (hit && hit.expiry <= Date.now()) photoCoordConsumed.delete(userId);
+  if (hit && hit.expiry > Date.now()) return hit;
+  if (hit) photoCoordConsumed.delete(userId);
   if (redisConfig()) {
     try {
       const value = await redisCmd(["GET", photoConsumedKey(userId)]);
-      if (value && normalizeCoord(value) === normalizeCoord(coord)) {
+      if (value) {
+        let entry = null;
+        try {
+          const parsed = JSON.parse(value);
+          if (parsed && parsed.coord) {
+            entry = {
+              coord: normalizeCoord(parsed.coord),
+              species: String(parsed.species || "").toLowerCase(),
+              ts: Number(parsed.ts) || 0,
+            };
+          }
+        } catch (e) { /* 舊版純座標字串 */ }
+        if (!entry) {
+          entry = { coord: normalizeCoord(value), species: "", ts: 0 };
+        }
         photoCoordConsumed.set(userId, {
-          coord: normalizeCoord(coord),
+          ...entry,
           expiry: Date.now() + PHOTO_PENDING_TTL_SECONDS * 1000,
         });
-        return true;
+        return entry;
       }
     } catch (e) {}
   }
-  return false;
+  return null;
+}
+async function isPhotoCoordConsumed(userId, coord) {
+  if (!userId || !coord) return false;
+  const entry = await getPhotoCoordConsumed(userId);
+  return Boolean(entry && entry.coord === normalizeCoord(coord));
+}
+// 座標補送是否重複：同座標剛完成一筆同物種輸出（3 分鐘內）就抑制。
+// 不同物種同座標是另一隻，不擋；物種不明（舊標記／pending 欄位缺）
+// 只靠座標判斷。pending 欄位跨 request 合併失敗（等級／CP 誤讀
+// 衝突）時第二張已出無座標版，補送同座標不能再出第三筆。
+async function photoCoordAlreadyUsedFor(userId, coord, fields, report) {
+  const used = await getPhotoCoordConsumed(userId);
+  if (!used || used.coord !== normalizeCoord(coord)) return false;
+  if (used.ts && Date.now() - used.ts > PHOTO_COORD_USED_WINDOW_MS) {
+    return false;
+  }
+  if (!used.species) return true;
+  const species = consumedSpeciesOf(fields);
+  if (species) return species === used.species;
+  const head = String(report || "").split("\n")[0]
+    .replace(/\([^)]*\)/g, " ").toLowerCase();
+  return head.split(/[^a-z'-]+/).includes(used.species) ||
+    head.includes(used.species);
 }
 async function clearPhotoPending(userId) {
   if (!userId) return;
@@ -3211,19 +3263,20 @@ async function waitForSecondPhotoAndCoord(userId, fields, initialCoord) {
   return { coord, second };
 }
 
-// 新相片開始：清掉上一筆的 done/consumed 標記。使用者重貼同一張
-// 相片＋同一組座標實測時，舊 consumed 會把座標 webhook 擋掉、
-// 相片只能出無座標版（座標合併失敗主因）
-async function clearPhotoDoneConsumed(userId) {
+// 新相片開始：只清上一筆的 done 標記，consumed（已用座標＋物種）
+// 保留。重貼同一張相片＋同一組座標時座標 webhook 看到 claim 會
+// 登記等待合併，不需要清 consumed；清掉反而讓第二張截圖出
+// 無座標版後、同座標補送又出第三筆（信使鳥 CP938→CP48 實測）。
+async function clearPhotoDone(userId) {
   if (!userId) return;
   photoDoneMemory.delete(userId);
-  photoCoordConsumed.delete(userId);
   if (redisConfig()) {
     try {
-      await redisCmd(["DEL", photoDoneKey(userId), photoConsumedKey(userId)]);
+      await redisCmd(["DEL", photoDoneKey(userId)]);
     } catch (e) {}
   }
 }
+const clearPhotoDoneConsumed = clearPhotoDone;
 
 // OCR 原文除錯 log（截斷 500 字）：實測缺 CP/等級/性別/裝扮時，
 // 從 Vercel log 直接看 tesseract 讀到什麼，不用猜
@@ -3438,7 +3491,7 @@ async function processPhotoAsOwner(event, opts, recognized, signaturePromise) {
         fields, usedVision, coord, output: true, ts: Date.now(),
       });
       await clearPhotoPending(userId);
-      await markPhotoCoordConsumed(userId, coord);
+      await markPhotoCoordConsumed(userId, coord, fields);
       await setPhotoDone(userId, coord, "merged");
     }
     return { incompatibleExtras };
@@ -3465,7 +3518,7 @@ async function processPhotoAsOwner(event, opts, recognized, signaturePromise) {
   }
   if (coord) {
     await clearPhotoPending(userId);
-    await markPhotoCoordConsumed(userId, coord);
+    await markPhotoCoordConsumed(userId, coord, fields);
     await setPhotoDone(userId, coord, "merged");
   } else {
     await setPhotoPending(userId, report);
@@ -3624,11 +3677,26 @@ async function handleCoordOnlyEvent(event, opts, coord) {
           const reportToUse = pendingFields0 && pendingFields0.fields
             ? (synthesizePhotoReport(pendingFields0.fields) || taken)
             : taken;
+          // 同物種＋同座標剛出過完整版：這是同一筆的第二張截圖
+          // （pending 合併因等級／CP 誤讀衝突沒整合、已出無座標版），
+          // 補送同座標不再出第三筆。pending 保留，改補不同座標
+          // 仍可完成這一張。
+          if (await photoCoordAlreadyUsedFor(
+                userId, coord,
+                pendingFields0 && pendingFields0.fields, reportToUse)) {
+            console.log("[photo] coord supplement suppressed, " +
+              "same species+coord already output: " +
+              normalizeCoord(coord));
+            await setPhotoPending(userId, taken);
+            await clearWaitingCoord(userId, coord);
+            return true;
+          }
           if (pendingFields0 && pendingFields0.fields &&
               await claimPhotoOutput(userId, pendingFields0.fields,
                                      coord, reportToUse)) {
             await clearWaitingCoord(userId, coord);
-            await markPhotoCoordConsumed(userId, coord);
+            await markPhotoCoordConsumed(userId, coord,
+              pendingFields0 && pendingFields0.fields);
             await setPhotoDone(userId, coord, "merged");
             return true;
           }
@@ -3641,7 +3709,8 @@ async function handleCoordOnlyEvent(event, opts, coord) {
           await sendSpawnMessages(event, texts, mismatched, null, opts,
                                   borderRescueNote);
           await clearWaitingCoord(userId, coord);
-          await markPhotoCoordConsumed(userId, coord);
+          await markPhotoCoordConsumed(userId, coord,
+              pendingFields0 && pendingFields0.fields);
           await setPhotoDone(userId, coord, "merged");
           // pending 欄位同步座標：晚到的第二張截圖合併時沿用
           const pendingFields = await getPendingPhotoFields(userId);
@@ -4145,6 +4214,8 @@ export const _test = {
   validPhotoCp,
   COSTUME_CATALOG,
   clearPhotoDoneConsumed,
+  getPhotoCoordConsumed,
+  photoCoordAlreadyUsedFor,
   photoMemory,
   claimPhotoOutput,
   photoOutputMemory,
