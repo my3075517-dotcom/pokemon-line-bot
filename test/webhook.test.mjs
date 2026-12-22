@@ -4564,6 +4564,60 @@ async function postEvent(text, replyToken, userId) {
       "烏波 47% LVL 24.0 ATK 5 | DEF 1 | STA 15 CP 400 超巨大！")
       .costume_en, "",
       "Wooper IV47 triple CP mismatch costume not inferred");
+    // 實測 log：視覺模型 Paldean Wooper LV29 IV15/15/15 回
+    // cp:0、costume 空、gender:"female"、weather:false——
+    // cp <= 0 是缺失不是 CP 0，公式 CP531＋聖誕帽要補回來
+    const cp0Raw = {
+      species_en: "Wooper", form_en: "Paldean", costume_en: "",
+      gender: "female", weather: false, cp: 0, level: 29,
+      iv: [15, 15, 15], iv_percent: 100, pvp: [],
+    };
+    assert.strictEqual(_test.validPhotoCp(0), null, "cp0 missing");
+    assert.strictEqual(_test.validPhotoCp(-1), null, "cp-1 missing");
+    assert.strictEqual(_test.validPhotoCp("0"), null, "cp\"0\" missing");
+    assert.strictEqual(_test.validPhotoCp(531), 531, "cp531 kept");
+    const cp0Norm = _test.normalizePhotoFields(cp0Raw);
+    assert.strictEqual(cp0Norm.cp, null, "normalize cp0 -> null");
+    assert.strictEqual(cp0Norm.gender, "♀", "female -> ♀");
+    assert.strictEqual(cp0Norm.weather, "", "weather false -> empty");
+    assert.strictEqual(cp0Norm.form_en, "Paldean", "cp0 form Paldean");
+    const cp0Inferred = _test.applyWooperSantaHatInference(
+      { ...cp0Raw });
+    assert.strictEqual(cp0Inferred.costume_en, "Santa Hat",
+      "cp0 Paldean Wooper Santa Hat inference");
+    assert.strictEqual(cp0Inferred.cp, 531,
+      "cp0 formula CP531 backfilled");
+    const cp0Report = _test.synthesizePhotoReport(cp0Raw);
+    assert.ok(cp0Report.startsWith("Paldean Wooper (Santa Hat)\n") &&
+      cp0Report.includes("CP 531") &&
+      cp0Report.includes("Level 29") &&
+      cp0Report.includes("♀") &&
+      !cp0Report.includes("CP 0") &&
+      !/[☀☔⛅☁🪁⛄🌫]/.test(cp0Report),
+      "cp0 Wooper report Santa/CP531/female/no weather: " + cp0Report);
+    assert.strictEqual(_test.photoFieldsIncomplete(cp0Raw), false,
+      "cp0 formula-fillable not incomplete");
+    // cp0 不能擋第二張補 CP，也不能跟真 CP 衝突拆成兩筆
+    const cp0Merged = _test.mergePhotoFields(cp0Raw,
+      { species_en: "Wooper", form_en: "Paldean", cp: 531,
+        level: 29, iv: [15, 15, 15], size: "XXL" });
+    assert.ok(cp0Merged && cp0Merged.cp === 531 &&
+      cp0Merged.costume_en === "Santa Hat" &&
+      cp0Merged.gender === "♀" && cp0Merged.size === "XXL",
+      "cp0 merges with real CP531 second shot");
+    // OCR 讀到 CP 00 同樣視為缺失，公式補 CP531＋聖誕帽
+    const ocrCp0 = _test.extractPhotoFields(
+      "帕底亞烏波 ♀ 100% LVL 29.0 ATK 15 | DEF 15 | STA 15 CP 00");
+    assert.strictEqual(ocrCp0.cp, null, "OCR CP 00 -> null");
+    assert.strictEqual(ocrCp0.costume_en, "Santa Hat",
+      "OCR CP 00 Wooper Santa Hat inference");
+    assert.ok(_test.synthesizePhotoReport(ocrCp0).includes("CP 531"),
+      "OCR CP 00 formula CP531");
+    // 形態未定＋cp0 不靠公式猜帕底亞／聖誕帽
+    assert.strictEqual(_test.applyWooperSantaHatInference({
+      species_en: "Wooper", form_en: "", costume_en: "", cp: 0,
+      level: 29, iv: [15, 15, 15],
+    }).costume_en, "", "cp0 form unknown costume not guessed");
     console.log("OCR cent gender + Wooper Paldean/Santa inference ✓");
   }
 
