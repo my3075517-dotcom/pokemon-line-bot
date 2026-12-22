@@ -4491,6 +4491,48 @@ async function postEvent(text, replyToken, userId) {
     console.log("OCR nameLeft gender glyphs + CP level derive ✓");
   }
 
+  // nameLeft「. PEE w29 ¢&1」¢ 不在物種名前仍是 ♂；烏波 PvP 無
+  // 土王時 CP531 LV29 IV100 公式吻合判定帕底亞＋聖誕帽推論
+  {
+    const base = _test.extractPhotoFields(
+      "烏波 100% LVL 29.0 ATK 15 | DEF 15 | STA 15 CP 531");
+    assert.strictEqual(base.costume_en, "Santa Hat",
+      "Wooper OCR Santa Hat inference on CP formula match");
+    const merged = _test.mergeOcrCropFields(base,
+      [{ name: "nameLeft", text: ". PEE w29 ¢&1" }]);
+    assert.strictEqual(merged.gender, "♂",
+      "nameLeft cent glyph anywhere is male: . PEE w29 ¢&1");
+    assert.strictEqual(merged.form_en, "Paldean",
+      "Wooper CP531 LV29 IV100 form Paldean");
+    assert.strictEqual(merged.costume_en, "Santa Hat",
+      "Paldean Wooper costume Santa Hat");
+    const report = _test.synthesizePhotoReport(merged);
+    assert.ok(report.includes("Paldean Wooper (Santa Hat)") &&
+      report.includes("♂") && report.includes("CP 531") &&
+      report.includes("Level 29"),
+      "Wooper cent/Paldean/Santa report: " + report);
+    // 直接正規化（無 PvP 土王、無裝扮）也由 CP 公式判定形態，
+    // 但不推論裝扮（裝扮推論只在 OCR 抽取）
+    const direct = _test.normalizePhotoFields({
+      species_en: "Wooper", cp: 531, level: 29, iv: [15, 15, 15],
+    });
+    assert.strictEqual(direct.form_en, "Paldean",
+      "normalize Wooper CP formula form Paldean");
+    assert.strictEqual(direct.costume_en, "",
+      "normalize does not invent costume");
+    // CP 對不上公式不推論形態/裝扮；金額形狀 ¢ 不認性別
+    assert.strictEqual(_test.normalizePhotoFields({
+      species_en: "Wooper", cp: 532, level: 29, iv: [15, 15, 15],
+    }).form_en, "", "Wooper CP mismatch form not guessed");
+    assert.strictEqual(_test.extractPhotoFields(
+      "烏波 100% LVL 29.0 ATK 15 | DEF 15 | STA 15 CP 532").costume_en,
+      "", "Wooper CP mismatch costume not inferred");
+    assert.strictEqual(_test.mergeOcrCropFields(base,
+      [{ name: "nameLeft", text: "550¢ 烏波" }]).gender, "",
+      "amount cent glyph not gender");
+    console.log("OCR cent gender + Wooper Paldean/Santa inference ✓");
+  }
+
   console.log("\nALL TESTS PASSED");
 })().catch((e) => {
   console.error(e);
