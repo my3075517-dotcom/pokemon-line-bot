@@ -3151,7 +3151,7 @@ async function postEvent(text, replyToken, userId) {
     assert.deepStrictEqual(fields.iv, [15, 15, 15], "photo IV");
     assert.strictEqual(fields.iv_percent, 100, "photo IV%");
     const report = _test.synthesizePhotoReport(fields);
-    assert.ok(report.startsWith("Wooper\n"), "photo report: " + report);
+    assert.ok(report.startsWith("Paldean Wooper\n"), "photo report: " + report);
     assert.ok(/^GL#1$/m.test(report),
       "photo PvP Wooper GL#1 bare: " + report);
     assert.ok(report.includes("UL#1 as Clodsire"),
@@ -3174,7 +3174,7 @@ async function postEvent(text, replyToken, userId) {
     const msgs = replies[replies.length - 1].messages;
     assert.strictEqual(msgs[0].text, _test.PHOTO_OCR_NOTE,
       "photo OCR note first");
-    assert.ok(msgs[1].text.includes("#0194 烏波"),
+    assert.ok(msgs[1].text.includes("#0194 帕底亞烏波"),
       "photo spawn: " + msgs[1].text);
     assert.ok(msgs[1].text.includes("𝑰𝑽 💯 (A15/D15/S15)"), "photo IV line");
     assert.ok(msgs[1].text.includes("𝑪𝑷 476"), "photo CP line");
@@ -4367,6 +4367,58 @@ async function postEvent(text, replyToken, userId) {
     assert.strictEqual(replies.length, beforeDedupe + 2,
       "Delibird different coord: outputs again");
     console.log("photo output dedupe 3min claim (Delibird x4 -> 1) ✓");
+  }
+
+
+  // OCR 裁切重讀（2026-12-22 烏波實測）：全圖 raw 沒有超巨大/♂/帕底亞，
+  // banner 裁切補 XXL、nameLeft 補 ♂、overlay PvP 土王判定帕底亞
+  {
+    const rects = _test.ocrCropRects(1080, 2400);
+    const byName = Object.fromEntries(rects.map((r) => [r.name, r]));
+    assert.deepStrictEqual(
+      [byName.banner.left, byName.banner.top,
+       byName.banner.width, byName.banner.height, byName.banner.psm],
+      [129, 624, 821, 432, "7"], "banner crop rect");
+    assert.ok(byName.nameLeft.left < 200 && byName.nameLeft.top === 720,
+      "nameLeft crop covers gender+name");
+    assert.ok(byName.overlay.top < 200 && byName.nameBar.width > 1000,
+      "overlay/nameBar crop rects");
+    const png = Buffer.alloc(24);
+    png[0] = 0x89; png.write("PNG", 1, "ascii");
+    png.writeUInt32BE(1080, 16); png.writeUInt32BE(2400, 20);
+    assert.deepStrictEqual(_test.imageSize(png),
+      { width: 1080, height: 2400 }, "PNG imageSize");
+    const jpg = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8,
+      0x09, 0x60, 0x04, 0x38, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
+    assert.deepStrictEqual(_test.imageSize(jpg),
+      { width: 1080, height: 2400 }, "JPEG imageSize");
+
+    const fullRaw = "烏波 100% LVL 29.0 ATK 15 | DEF 15 | STA 15 " +
+      "烏波: GL#1 UL#1 土王: UL#1 CP 531 601";
+    const base = _test.extractPhotoFields(fullRaw);
+    assert.strictEqual(base.size, "", "full OCR misses banner");
+    assert.strictEqual(base.gender, "", "full OCR misses gender");
+    const merged = _test.mergeOcrCropFields(base,
+      ["超巨大！", "♂ 烏波 LVL29", "烏波 100% LVL 29.0"]);
+    assert.strictEqual(merged.species_en, "Wooper", "crop merge species");
+    assert.strictEqual(merged.form_en, "Paldean",
+      "Clodsire PvP label -> Paldean Wooper");
+    assert.strictEqual(merged.gender, "♂", "nameLeft crop gender");
+    assert.strictEqual(merged.size, "XXL", "banner crop XXL");
+    assert.strictEqual(merged.cp, 531, "crop merge CP not ball count");
+    assert.strictEqual(merged.level, 29, "crop merge level");
+    const report = _test.synthesizePhotoReport(merged);
+    assert.ok(report.includes("Paldean Wooper") &&
+      report.includes("♂") && report.includes("Size: XXL") &&
+      report.includes("UL#1 as Clodsire"),
+      "Wooper crop report: " + report);
+    const xxs = _test.mergeOcrCropFields(base, ["超迷你！", "♀ 烏波"]);
+    assert.strictEqual(xxs.size, "XXS", "banner crop XXS");
+    assert.strictEqual(xxs.gender, "♀", "nameLeft crop female");
+    const noBanner = _test.mergeOcrCropFields(base, ["", "♂ 烏波 LVL29"]);
+    assert.strictEqual(noBanner.size, "",
+      "one screenshot no banner text stays non-size, not guessed");
+    console.log("OCR crop passes Wooper banner/gender/Paldean ✓");
   }
 
   console.log("\nALL TESTS PASSED");
