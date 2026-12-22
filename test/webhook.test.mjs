@@ -4657,9 +4657,20 @@ async function postEvent(text, replyToken, userId) {
     assert.strictEqual(_test.genderFromColorCounts(1804, 0, 10285), "",
       "banner sky blue not male");
     assert.strictEqual(_test.genderFromColorCounts(4494, 0, 10285), "");
-    // 採樣區 x14-28% y30.5-35%
+    // 信使鳥♂實例：log 藍301/粉616，粉全是 IV100% 紅字；
+    // 紅字像素（r 高 b 低）不算粉，洋紅 ♀ 才算
+    assert.deepStrictEqual(_test.countGenderColorPixels(
+      [...px([107, 180, 212], 301), ...px([235, 90, 80], 616)], 3),
+      { blue: 301, pink: 0 }, "IV red text not pink");
+    assert.strictEqual(_test.genderFromColorCounts(296, 0, 9152), "♂",
+      "Delibird male blue296 pink0 after magenta fix");
+    assert.strictEqual(_test.genderFromColorCounts(0, 47, 9152), "♀",
+      "Exeggcute female magenta pink47");
+    assert.strictEqual(_test.genderFromColorCounts(0, 196, 9152), "♀",
+      "Delibird female magenta pink196");
+    // 採樣區 x14-28% y30.5-34.5%
     assert.deepStrictEqual(_test.genderColorRect(1000, 2000),
-      { left: 140, top: 610, width: 140, height: 90 });
+      { left: 140, top: 610, width: 140, height: 80 });
     assert.strictEqual(_test.genderColorRect(0, 0), null);
     console.log("OCR gender by color blue/pink ✓");
   }
