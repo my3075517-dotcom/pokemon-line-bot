@@ -1024,72 +1024,202 @@ const WEATHER_WORD = {
   windy: "🪁", snow: "⛄️", fog: "🌫️",
 };
 
-// 從 OCR 文字抽欄位：名稱（中文或英文）、CP、IV、等級、性別、PvP
+// 從 OCR 文字抽欄位：名稱（中文或英文）、CP、IV、等級、性別、PvP。
+// Pokemod 覆蓋層形狀（2026-12-22 信使鳥實例）：
+//   信使鳥 / 100% LVL 11.0 / ATK 15 | DEF 15 | STA 15 /
+//   信使鳥: LL#714 GL#1 UL#1 / 超巨大！
+// CP 被橫幅蓋住沒有 CP 字樣，靠等級＋三圍公式補 CP（344）。
+// PvP 列的物種標籤（信使鳥: LL#…、土王: UL#1）不是主怪名稱行，
+// 圖鑑資訊行（#0225 信使鳥 圖鑑…）更不能被當成一隻怪輸出。
 function extractPhotoFields(ocrText) {
   const raw = String(ocrText || "");
-  // 中文字間常被 OCR 塞空格（烏 波），先黏回去再比對名稱
+  // 全形英數/標點轉半形（１００％ ＬＶＬ １１．０、＃、：），
+  // 中文字間常被 OCR 塞空格（烏 波、超 巨 大），先黏回去再比對
   const squashed = raw
+    .replace(/[！-～]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/　/g, " ")
     .replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1")
     .replace(/士王/g, "土王"); // OCR 常把土王讀成士王
-  const cpM = squashed.match(/\bCP\s*(\d{2,5})\b/i);
-  const cp = cpM ? Number(cpM[1]) : null;
-  const cpIndex = cpM ? cpM.index : squashed.length;
-  // 主怪名稱：取 CP 之前最靠近 CP 的物種名（PvP 覆蓋層的進化名在更前面）
-  let species = null;
-  let bestDist = Infinity;
-  for (const sp of parser.species || []) {
-    for (const name of [sp.zh, sp.en]) {
-      if (!name || name.length < 2) continue;
-      let idx = squashed.indexOf(name);
-      while (idx !== -1) {
-        const dist = cpIndex - idx;
-        if (dist >= 0 && dist < bestDist) {
-          bestDist = dist;
-          species = sp;
-        }
-        idx = squashed.indexOf(name, idx + 1);
-      }
+  const lines = squashed.split(/\n+/);
+  const lineStarts = [];
+  {
+    let pos = 0;
+    for (const line of squashed.split("\n")) {
+      lineStarts.push(pos);
+      pos += line.length + 1;
     }
   }
+  const lineOf = (idx) => {
+    let li = 0;
+    for (let i = 0; i < lineStarts.length; i++) {
+      if (lineStarts[i] <= idx) li = i;
+    }
+    return li;
+  };
+
+  const cpM = squashed.match(/\bCP\s*[:.]?\s*(\d{2,5})\b/i);
+  const cp = cpM ? Number(cpM[1]) : null;
+  // 等級：LVL 11.0 / LVL11.5 / LV 11 / 等級11；OCR 把 LVL 讀成
+  // LV1/LVI 時（LV1 11.0）不能把那個 1 當等級
+  const lvM = squashed.match(/\bLV[LI1]\s*[:.]?\s*(\d{1,2}(?:\.\d)?)/i) ||
+    squashed.match(/\bLV\s*[:.]?\s*(\d{1,2}(?:\.\d)?)/i) ||
+    squashed.match(/等級\s*[:.]?\s*(\d{1,2}(?:\.\d)?)/);
+  const level = lvM ? Number(lvM[1]) : null;
+  // 三圍標籤：ATK 15 | DEF 15 | STA 15（分隔符/空格 OCR 亂讀都認）
+  const ivLabel = (labels) => {
+    const re = new RegExp(
+      "(?:" + labels + ")\\s*[:=]?\\s*(\\d{1,2})\\b", "i");
+    const m = squashed.match(re);
+    return m ? Number(m[1]) : null;
+  };
+  const atk = ivLabel("A\\s*T\\s*K|ATTACK|攻擊");
+  const def = ivLabel("D\\s*E\\s*F|DEFENSE|防禦");
+  const sta = ivLabel("S\\s*T\\s*A|STAMINA|耐力");
+  const labelIv = atk != null && def != null && sta != null
+    ? [atk, def, sta] : null;
   const ivM = squashed.match(/(\d{1,2})\s*\/\s*(\d{1,2})\s*\/\s*(\d{1,2})/);
-  const pctM = squashed.match(/(\d{1,3})\s*%/);
-  const lvM = squashed.match(/\bLVL?\s*(\d+(?:\.\d+)?)/i);
+  // IV%：狀態列電量等 % 也會被 OCR 讀進來，優先取最靠近
+  // 等級/三圍標籤的那個 %，沒有錨點才取第一個
+  const pctMatches = [...squashed.matchAll(/(\d{1,3})\s*%/g)];
+  const anchorIdx = [lvM, cpM].filter(Boolean)
+    .map((m) => m.index)
+    .concat(atk != null ? [squashed.search(/A\s*T\s*K|攻擊/i)] : [])
+    .filter((i) => i >= 0);
+  let pctM = null;
+  if (pctMatches.length && anchorIdx.length) {
+    pctM = pctMatches.reduce((best, m) => {
+      const dist = Math.min(...anchorIdx.map((a) => Math.abs(a - m.index)));
+      const bestDist = Math.min(
+        ...anchorIdx.map((a) => Math.abs(a - best.index)));
+      return dist < bestDist ? m : best;
+    });
+  } else if (pctMatches.length) {
+    pctM = pctMatches[0];
+  }
+  let ivPercent = pctM ? Number(pctM[1]) : null;
+  // 三圍優先序：ATK/DEF/STA 標籤 > 15/15/15 斜線 > 百分比推回
+  // （100% 就是 15/15/15、0% 就是 0/0/0）；誤讀超出 15 且
+  // 百分比 100% 時以百分比修正，公式補 CP 才不會整行消失
+  let iv = labelIv ||
+    (ivM ? [Number(ivM[1]), Number(ivM[2]), Number(ivM[3])] : null);
+  const ivValid = iv && iv.every((v) =>
+    Number.isInteger(v) && v >= 0 && v <= 15);
+  if (ivPercent === 100 && !ivValid) iv = [15, 15, 15];
+  else if (ivPercent === 0 && !ivValid) iv = [0, 0, 0];
+  else if (iv && !ivValid) iv = null;
+  // 三圍齊全但 % 對不上（狀態列電量 56% 被當 IV%）：以三圍推回 %
+  if (iv && iv.every((v) => Number.isInteger(v) && v >= 0 && v <= 15)) {
+    const derived = Math.round((iv[0] + iv[1] + iv[2]) / 45 * 100);
+    if (ivPercent == null || Math.abs(ivPercent - derived) > 1) {
+      ivPercent = derived;
+    }
+  }
+
   const gender = squashed.includes("♂") ? "♂"
     : squashed.includes("♀") ? "♀" : "";
   const hwM = squashed.match(/\bH(?:XXL|XXS|XL|XS)?\s*\/\s*W(?:XXL|XXS|XL|XS)?\b/i);
   const size = hwM ? hwM[0].replace(/\s+/g, "").toUpperCase()
     : /超巨大|It'?s huge/i.test(squashed) ? "XXL"
     : /超迷你|It'?s tiny/i.test(squashed) ? "XXS" : "";
-  const pvp = [];
-  const pvpRe = /(LL|GL|UL|ML)\s*#\s*(\d+)/g;
-  let pm;
-  while ((pm = pvpRe.exec(squashed)) !== null) {
-    // 排名前面的中文名是進化型（如 土王: GL#3357）
-    const before = squashed.slice(Math.max(0, pm.index - 12), pm.index);
-    let evo = null;
-    for (const sp of parser.species || []) {
-      if (sp.zh && before.includes(sp.zh) &&
-          (!species || sp.dex !== species.dex)) {
-        if (!evo || sp.zh.length > evo.zh.length) evo = sp;
+
+  // PvP 排名與該列標籤物種（信使鳥: LL#714…、土王: UL#1）：
+  // 標籤在排名同一列、排名之前的那個物種名
+  const rankMatches = [...squashed.matchAll(/\b(LL|GL|UL|ML)\s*#\s*(\d+)/g)];
+  const speciesMentions = [];
+  for (const sp of parser.species || []) {
+    for (const name of [sp.zh, sp.en]) {
+      if (!name || name.length < 2) continue;
+      let idx = squashed.indexOf(name);
+      while (idx !== -1) {
+        speciesMentions.push({ sp, name, idx, end: idx + name.length });
+        idx = squashed.indexOf(name, idx + 1);
       }
     }
-    pvp.push({ league: pm[1], rank: Number(pm[2]),
-               species_en: evo ? evo.en : (species ? species.en : ""),
-               evolution_en: evo ? evo.en : "" });
   }
-  // OCR 三圍誤讀（S28）或只讀到 100%：以百分比推回三圍，
-  // 之後 synthesizePhotoReport 才能公式補／校正 CP
-  let iv = ivM ? [Number(ivM[1]), Number(ivM[2]), Number(ivM[3])] : null;
-  const ivPercent = pctM ? Number(pctM[1]) : null;
-  const ivValid = iv && iv.every((v) =>
-    Number.isInteger(v) && v >= 0 && v <= 15);
-  if (ivPercent === 100 && !ivValid) iv = [15, 15, 15];
-  else if (ivPercent === 0 && !ivValid) iv = [0, 0, 0];
-  else if (iv && !ivValid) iv = null;
+  const pvpRaw = rankMatches.map((pm) => {
+    const li = lineOf(pm.index);
+    // 標籤沿用同列最近的物種名（土王: GL#3357 UL#1 兩列都是土王）
+    const segStart = lineStarts[li] || 0;
+    const label = speciesMentions
+      .filter((m) => m.idx >= segStart && m.end <= pm.index)
+      .sort((a, b) => b.end - a.end || b.name.length - a.name.length)[0];
+    return { league: pm[1], rank: Number(pm[2]),
+             labelEn: label ? label.sp.en : "" };
+  });
+
+  // 主怪名稱：覆蓋層錨點（等級/CP/三圍/%）附近的物種名；
+  // PvP 列標籤與圖鑑資訊行的物種名不算主怪（除非只剩它們）
+  const isPvpLabel = (m) => {
+    const after = squashed.slice(m.end, m.end + 24);
+    if (/^\s*[:：]\s*(LL|GL|UL|ML)\s*#/i.test(after)) return true;
+    const line = lines[lineOf(m.idx)] || "";
+    return /\b(LL|GL|UL|ML)\s*#\d+/.test(line) &&
+      !/\bLV[LI1]?\b|等級|%|\bCP\b|A\s*T\s*K/i.test(line);
+  };
+  const isPokedexLine = (m) => {
+    const line = lines[lineOf(m.idx)] || "";
+    return /圖鑑|pok[eé]dex/i.test(line) ||
+      /^\s*#\d{3,4}\b/.test(line) ||
+      /分類|身高|體重|特性/.test(line);
+  };
+  const anchors = anchorIdx.concat(pctM ? [pctM.index] : []);
+  const pickSpecies = (pool) => {
+    if (!pool.length) return null;
+    if (anchors.length) {
+      const anchor = Math.min(...anchors);
+      const before = pool.filter((m) => m.end <= anchor + 40);
+      if (before.length) {
+        return before.sort((a, b) =>
+          Math.abs(anchor - a.end) - Math.abs(anchor - b.end) ||
+          b.name.length - a.name.length)[0];
+      }
+      return pool.sort((a, b) =>
+        Math.abs(a.idx - anchor) - Math.abs(b.idx - anchor) ||
+        b.name.length - a.name.length)[0];
+    }
+    // 沒錨點取最早出現的（主怪名在覆蓋層最上面），不是最後一個
+    // （最後一個常是 PvP 列的進化型，如土王）
+    return pool.sort((a, b) => a.idx - b.idx ||
+      b.name.length - a.name.length)[0];
+  };
+  let main = pickSpecies(speciesMentions.filter(
+    (m) => !isPvpLabel(m) && !isPokedexLine(m)));
+  if (!main) {
+    // 只剩 PvP 列標籤（如 OCR 只讀到「信使鳥: LL#714 GL#1 UL#1」）：
+    // 有排名/體型等覆蓋層證據時仍是這隻怪
+    main = pickSpecies(speciesMentions.filter((m) => !isPokedexLine(m)));
+  }
+  // 沒有任何覆蓋層證據（CP/等級/三圍/%/PvP/體型全無）：
+  // 只是圖鑑資訊行或物種名，不輸出成一隻怪
+  const hasEvidence = cp != null || level != null || iv != null ||
+    ivPercent != null || pvpRaw.length > 0 || Boolean(size);
+  if (!hasEvidence) main = null;
+  const species = main ? main.sp : null;
+  // 地區形態中文前綴（帕底亞烏波）／英文前綴（Paldean Wooper）
+  let formEn = "";
+  if (main) {
+    const before = squashed.slice(Math.max(0, main.idx - 12), main.idx);
+    const zhForm = before.match(/(帕底亞|阿羅拉|伽勒爾|洗翠)\s*$/);
+    const enForm = before.match(/(Paldean|Alolan|Galarian|Hisuian)\s+$/i);
+    const formZh = { "帕底亞": "Paldean", "阿羅拉": "Alolan",
+                     "伽勒爾": "Galarian", "洗翠": "Hisuian" };
+    if (zhForm) formEn = formZh[zhForm[1]];
+    else if (enForm) {
+      formEn = enForm[1][0].toUpperCase() +
+        enForm[1].slice(1).toLowerCase();
+    }
+  }
+  const pvp = pvpRaw.map((p) => ({
+    league: p.league, rank: p.rank,
+    species_en: p.labelEn || (species ? species.en : ""),
+    evolution_en: p.labelEn && species &&
+        p.labelEn.toLowerCase() !== species.en.toLowerCase()
+      ? p.labelEn : "",
+  }));
   return {
     species_en: species ? species.en : "",
-    form_en: "", costume_zh: "", gender, weather: "", size,
-    cp, level: lvM ? Number(lvM[1]) : null,
+    form_en: formEn, costume_zh: "", gender, weather: "", size,
+    cp, level,
     iv_percent: ivPercent,
     iv,
     pvp,
