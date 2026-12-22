@@ -1077,12 +1077,21 @@ function extractPhotoFields(ocrText) {
                species_en: evo ? evo.en : (species ? species.en : ""),
                evolution_en: evo ? evo.en : "" });
   }
+  // OCR 三圍誤讀（S28）或只讀到 100%：以百分比推回三圍，
+  // 之後 synthesizePhotoReport 才能公式補／校正 CP
+  let iv = ivM ? [Number(ivM[1]), Number(ivM[2]), Number(ivM[3])] : null;
+  const ivPercent = pctM ? Number(pctM[1]) : null;
+  const ivValid = iv && iv.every((v) =>
+    Number.isInteger(v) && v >= 0 && v <= 15);
+  if (ivPercent === 100 && !ivValid) iv = [15, 15, 15];
+  else if (ivPercent === 0 && !ivValid) iv = [0, 0, 0];
+  else if (iv && !ivValid) iv = null;
   return {
     species_en: species ? species.en : "",
     form_en: "", costume_zh: "", gender, weather: "", size,
     cp, level: lvM ? Number(lvM[1]) : null,
-    iv_percent: pctM ? Number(pctM[1]) : null,
-    iv: ivM ? [Number(ivM[1]), Number(ivM[2]), Number(ivM[3])] : null,
+    iv_percent: ivPercent,
+    iv,
     pvp,
   };
 }
@@ -1191,7 +1200,7 @@ function normalizeFormName(value) {
 
 
 // CP 補算：超巨大／超迷你橫幅會蓋住 CP 條，截圖只剩等級＋IV 時，
-// 用 GO 種族值＋CPM 公式補 CP（只補缺失，畫面有 CP 絕不覆蓋）。
+// 用 GO 種族值＋CPM 公式補 CP（缺失補算，讀到的 CP 與公式不符也校正）。
 // 種族值來源 pokemon-go-api pokedex（2026-12-22 抓取，#0902 該來源缺，
 // 用 PvPoke gamemaster 雄性幽尾玄魚）；地區形態／形態／Mega 種族值不同另表。
 const BASE_STATS_BY_DEX = (
@@ -1370,7 +1379,11 @@ function photoBaseStats(f) {
   }
   return BASE_STATS_BY_DEX[sp.dex - 1] || null;
 }
-function calculatePhotoCp(f) {
+function calculatePhotoCp(rawF) {
+  // 直接呼叫也先正規化：IV 只讀到 100%／0% 時推回 15/15/15、0/0/0，
+  // 物種中文名也認，公式才不會因欄位形狀不同就不補 CP
+  const f = rawF && (rawF.species_en || rawF.species)
+    ? normalizePhotoFields(rawF) : rawF;
   if (!f || f.level == null || !Array.isArray(f.iv)) return null;
   const level = Number(f.level);
   const idx = Math.round((level - 1) * 2);
@@ -1471,11 +1484,29 @@ function normalizePhotoFields(f) {
   if (Array.isArray(f.iv) && f.iv.length === 3) {
     iv = f.iv.map(num);
     if (iv.some((v) => v == null)) iv = null;
+  } else if (typeof f.iv === "string") {
+    const m = f.iv.match(/(\d{1,2})\s*\/\s*(\d{1,2})\s*\/\s*(\d{1,2})/);
+    if (m) iv = [Number(m[1]), Number(m[2]), Number(m[3])];
   } else if (f.iv && typeof f.iv === "object") {
     iv = [num(f.iv.atk ?? f.iv.attack ?? f.iv.a),
           num(f.iv.def ?? f.iv.defense ?? f.iv.d),
           num(f.iv.sta ?? f.iv.stamina ?? f.iv.hp ?? f.iv.s)];
     if (iv.some((v) => v == null)) iv = null;
+  }
+  // IV 只讀到百分比：100% 就是 15/15/15、0% 就是 0/0/0，推回三圍
+  // 公式補 CP 才算得出來（橫幅蓋 CP 時常只剩 IV100%＋等級）。
+  // OCR 把三圍誤讀成 S28 等超出 15 的值、但百分比是 100% 時也以
+  // 百分比為準修正，不要讓 CP 整個消失。
+  const ivPercentRaw = num(f.iv_percent ?? f.ivPercent);
+  const ivValid = iv && iv.every((v) =>
+    Number.isInteger(v) && v >= 0 && v <= 15);
+  if (ivPercentRaw === 100 && !ivValid) iv = [15, 15, 15];
+  else if (ivPercentRaw === 0 && !ivValid) iv = [0, 0, 0];
+  else if (iv && !ivValid) iv = null;
+  // 物種被模型寫成中文名：換回英文，種族值／解析器才認得
+  if (species && !/^[A-Za-z]/.test(species)) {
+    const zhSpecies = (parser.species || []).find((s) => s.zh === species);
+    if (zhSpecies) species = zhSpecies.en;
   }
   const pvp = (Array.isArray(f.pvp) ? f.pvp : []).map((p) => ({
     league: String(p.league || "").trim().toUpperCase(),
@@ -1544,9 +1575,13 @@ function mergePhotoFields(rawA, rawB) {
 }
 // 欄位不完整（性別被橫幅蓋住、CP／等級／IV 缺）：可能還有第二張截圖，
 // 輸出前多等一陣子讓第二張合併進來，只出一筆完整版
-function photoFieldsIncomplete(f) {
-  return Boolean(f && (!f.gender || f.cp == null ||
-                       f.level == null || !f.iv));
+function photoFieldsIncomplete(rawF) {
+  const f = normalizePhotoFields(rawF);
+  if (!f) return false;
+  // CP 被橫幅蓋住但物種＋等級＋IV 齊全：公式補得出來，不算不完整，
+  // 不用為了 CP 多等第二張（性別等其他欄位缺才等）
+  const cpMissing = f.cp == null && calculatePhotoCp(f) == null;
+  return Boolean(!f.gender || cpMissing || f.level == null || !f.iv);
 }
 
 // 欄位 → 多行報怪文字，餵回既有 parseSpawnText（格式/署名/座標全沿用）
@@ -2346,9 +2381,14 @@ async function handleCoordOnlyEvent(event, opts, coord) {
         const taken = await takePhotoPending(userId);
         if (taken) {
           const pendingFields0 = await getPendingPhotoFields(userId);
+          // 座標後補也重新合成：pending 欄位齊全時公式補／校正 CP，
+          // 不沿用可能缺 CP 的舊 report 文字
+          const reportToUse = pendingFields0 && pendingFields0.fields
+            ? (synthesizePhotoReport(pendingFields0.fields) || taken)
+            : taken;
           if (pendingFields0 && pendingFields0.fields &&
               await claimPhotoOutput(userId, pendingFields0.fields,
-                                     coord, taken)) {
+                                     coord, reportToUse)) {
             await clearWaitingCoord(userId, coord);
             await markPhotoCoordConsumed(userId, coord);
             await setPhotoDone(userId, coord, "merged");
@@ -2357,7 +2397,7 @@ async function handleCoordOnlyEvent(event, opts, coord) {
           const signature = await getSavedSignature(userId);
           const { texts, mismatched, borderRescueNote } =
             await parseSpawnText(
-              taken + "\n" + coord,
+              reportToUse + "\n" + coord,
               event.timestamp || Date.now(),
               signature || DEFAULT_SIGNATURE);
           await sendSpawnMessages(event, texts, mismatched, null, opts,
