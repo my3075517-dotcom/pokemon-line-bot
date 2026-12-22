@@ -755,8 +755,11 @@ const KNOWN_COSTUMES =
   "loween=black tophat purple band;;Decidueye:Halloween=black tophat; orange;Floragato:Hat with Liko Pin=cream straw blue band;. If costume worn, costume_en must match one known form for "+
   "that species by visual look; if none match, describe plainly. ";
 const VISION_PROMPT =
-  "這是 Pokémon GO 捕捉畫面截圖。仔細看主怪名稱旁的性別符號、" +
-  "LVL 等級、右上天氣加成圖示、地區形態外觀與裝扮。" +
+  "這是 Pokémon GO 捕捉畫面截圖。性別只認主怪名稱旁實際看見的♀/♂符號，" +
+  "看不到或被橫幅蓋住就空字串，絕不依外觀猜；" +
+  "天氣只認畫面上的天氣加成圖示，藍天／背景不算，沒有圖示就空字串。" +
+  "裝扮照目錄該物種的 exact name 選；Delibird 只有 Bow，" +
+  "絕不寫 Winter/Holiday/Winter 2020。不要輸出屬性/type/types，系統自己判。" +
   "畫面中央若有體型橫幅文字要讀：超巨大！/It's huge! 是 XXL，超迷你！/It's tiny! 是 XXS；" +
   "覆蓋層若顯示 HXXL/WXXL 等身高體重標記照抄。沒有就不要猜體型。" +
   "裝扮照實際穿戴物品判斷，不要看到節慶裝扮就一律寫聖誕帽：" +
@@ -770,8 +773,8 @@ const VISION_PROMPT =
   "只回 JSON，不要其他文字：" +
   '{"species_en":"主怪英文名（不含地區前綴）",' +
   '"form_en":"地區形態英文 Paldean/Alolan/Galarian/Hisuian，無則空字串",' +
-  '"costume_en":"裝扮英文照目錄選最貼切；紅色聖誕帽寫 Santa Hat，大環白花圈加星星／拐杖糖寫 Holiday Wreath，頭側小蝴蝶結寫 Bow，無則空字串","gender":"♂或♀或⚲",' +
-  '"weather":"sunny/rainy/partly/cloudy/windy/snow/fog 或空字串（只看天氣加成圖示）",' +
+  '"costume_en":"裝扮英文照目錄 exact name；紅色聖誕帽寫 Santa Hat，大環白花圈加星星／拐杖糖寫 Holiday Wreath，信使鳥頭側小蝴蝶結只寫 Bow，無則空字串","gender":"名稱旁實際♂/♀符號，看不到空字串",' +
+  '"weather":"有天氣加成圖示才 sunny/rainy/partly/cloudy/windy/snow/fog，否則空字串",' +
   "\"size\":\"XXL（超巨大！/It's huge!）/XXS（超迷你！/It's tiny!）/HXXL/WXXL 等標記照抄，無則空字串\"," +
   '"cp":數字,"level":數字,"iv_percent":數字,"iv":[攻,防,體],' +
   '"pvp":[{"species_en":"該列標籤的寶可夢英文名（主怪或進化型，照畫面逐列填）",' +
@@ -1460,17 +1463,28 @@ function normalizePhotoFields(f) {
     if (!form) form = normalizeFormName(regionHead[1]);
     species = regionHead[2].trim();
   }
-  // 信使鳥節慶裝扮是頭側小蝴蝶結；模型若誤寫 Holiday Wreath 要收斂回 Bow
-  if (species.toLowerCase() === "delibird" && costume === "Holiday Wreath") {
-    costume = "Bow";
+  // 信使鳥目錄只有 Bow（頭側小蝴蝶結）；模型誤寫 Winter/Holiday/
+  // Winter 2020/Holiday Wreath 等節慶名，一律收斂回 Bow
+  if (species.toLowerCase() === "delibird") {
+    const rawCostume = [f.costume_en, f.costume, f.costume_zh,
+                        f.form_en, f.form, species, costume]
+      .map((v) => String(v || "")).join(" ");
+    if (costume === "Holiday Wreath" || /\bbow\b/i.test(rawCostume) ||
+        /winter|holiday|christmas|festive|聖誕|耶誕|假日|冬日|冬季/i
+          .test(rawCostume)) {
+      costume = "Bow";
+    }
   }
   const g = String(f.gender || "").trim().toLowerCase();
   const gender = g.includes("♂") || g === "male" || g === "m" ? "♂"
     : g.includes("♀") || g === "female" || g === "f" ? "♀"
     : g.includes("⚲") || g.includes("genderless") ? "⚲" : "";
+  // 天氣只接受允許集合的 exact 值；clear/partly cloudy/sunny day
+  // 等模型自創寫法一律拒絕（沒看到圖示就不該有天氣）
   const w = String(f.weather || "").trim().toLowerCase();
-  const weather = WEATHER_WORD[w] ? w
-    : Object.keys(WEATHER_WORD).find((k) => WEATHER_WORD[k] === f.weather) || "";
+  const weather = Object.prototype.hasOwnProperty.call(WEATHER_WORD, w) ? w
+    : Object.keys(WEATHER_WORD)
+        .find((k) => WEATHER_WORD[k] === String(f.weather || "").trim()) || "";
   let iv = null;
   if (Array.isArray(f.iv) && f.iv.length === 3) {
     iv = f.iv.map(num);
@@ -2008,6 +2022,75 @@ async function recognizePhoto(event, opts) {
   return { fields: normalizePhotoFields(fields), usedVision };
 }
 
+// ---- 相片輸出去重 claim（3 分鐘）----
+// 同一使用者同物種＋等級＋IV＋座標在 3 分鐘內重複輸出（兩張截圖、
+// 座標補送、webhook 重送曾一次出 4 筆）只出第一筆，後續完全抑制。
+// Redis SET NX claim 跨 instance；記憶體備援。第二張截圖合併後
+// 新增資訊（性別／XXL 等第一筆沒有的欄位）不是重複，照常出完整版。
+const PHOTO_OUTPUT_DEDUPE_TTL_SECONDS = 180;
+const photoOutputMemory = new Map(); // key -> {report, expiry}
+function photoOutputKey(userId, fields, coord) {
+  const f = normalizePhotoFields(fields);
+  if (!userId || !coord || !f || !f.species_en ||
+      f.level == null || !f.iv) return "";
+  const parts = String(coord).split(",").map((v) => Number(v.trim()));
+  const coordKey = parts.length === 2 && parts.every(Number.isFinite)
+    ? parts.map((v) => v.toFixed(5)).join(",")
+    : normalizeCoord(coord);
+  return "photo-output:" + userId + ":" +
+    [f.form_en, f.species_en.toLowerCase(), f.level,
+     f.iv.join("/"), coordKey].join("|");
+}
+function reportAddsInfo(prevReport, report) {
+  if (!prevReport || prevReport === report) return false;
+  const prevLines = new Set(String(prevReport).split("\n"));
+  return String(report).split("\n").some((line) => !prevLines.has(line));
+}
+// 回傳 true=重複、抑制輸出；false=第一筆（或新增資訊）照常輸出
+async function claimPhotoOutput(userId, fields, coord, report) {
+  const key = photoOutputKey(userId, fields, coord);
+  if (!key) return false;
+  const expiry = Date.now() + PHOTO_OUTPUT_DEDUPE_TTL_SECONDS * 1000;
+  if (redisConfig()) {
+    try {
+      const result = await redisCmd(
+        ["SET", key, report, "NX", "EX",
+         String(PHOTO_OUTPUT_DEDUPE_TTL_SECONDS)]);
+      if (result) {
+        photoOutputMemory.set(key, { report, expiry });
+        return false;
+      }
+      const existing = await redisCmd(["GET", key]);
+      if (existing && !reportAddsInfo(String(existing), report)) {
+        console.log("[photo] duplicate output suppressed (3min claim): " +
+          key);
+        return true;
+      }
+      if (existing) {
+        // 新增資訊的完整版：更新 claim，之後的重複照樣抑制
+        await redisCmd(["SET", key, report, "EX",
+                        String(PHOTO_OUTPUT_DEDUPE_TTL_SECONDS)]);
+        photoOutputMemory.set(key, { report, expiry });
+        return false;
+      }
+      // claim 剛過期：重新 claim 照常輸出
+      const retry = await redisCmd(
+        ["SET", key, report, "NX", "EX",
+         String(PHOTO_OUTPUT_DEDUPE_TTL_SECONDS)]);
+      if (retry) photoOutputMemory.set(key, { report, expiry });
+      return !retry;
+    } catch (e) { /* Redis 掛了退回記憶體 claim */ }
+  }
+  const mem = photoOutputMemory.get(key);
+  if (mem && mem.expiry > Date.now() &&
+      !reportAddsInfo(mem.report, report)) {
+    console.log("[photo] duplicate output suppressed (3min claim): " + key);
+    return true;
+  }
+  photoOutputMemory.set(key, { report, expiry });
+  return false;
+}
+
 // 第一張（claim owner）處理：合併同批第二張／處理中登記的第二張／
 // 2 分鐘內上一張 pending 欄位＋座標，只輸出一次。
 // 回傳 {incompatibleExtras}：同批但不是同一隻的相片，釋放 claim 後
@@ -2097,6 +2180,18 @@ async function processPhotoAsOwner(event, opts, recognized, signaturePromise) {
     return { incompatibleExtras };
   }
   if (!coord && prevMerged && prev.coord) coord = String(prev.coord).trim();
+  // 3 分鐘去重 claim：同物種＋等級＋IV＋座標已出過就不重複出
+  if (coord && await claimPhotoOutput(userId, fields, coord, report)) {
+    if (userId) {
+      await setPendingPhotoFields(userId, {
+        fields, usedVision, coord, output: true, ts: Date.now(),
+      });
+      await clearPhotoPending(userId);
+      await markPhotoCoordConsumed(userId, coord);
+      await setPhotoDone(userId, coord, "merged");
+    }
+    return { incompatibleExtras };
+  }
   const signature = await signaturePromise;
   const { texts, mismatched, borderRescueNote } = await parseSpawnText(
     coord ? report + "\n" + coord : report,
@@ -2268,6 +2363,15 @@ async function handleCoordOnlyEvent(event, opts, coord) {
       if (pendingReport) {
         const taken = await takePhotoPending(userId);
         if (taken) {
+          const pendingFields0 = await getPendingPhotoFields(userId);
+          if (pendingFields0 && pendingFields0.fields &&
+              await claimPhotoOutput(userId, pendingFields0.fields,
+                                     coord, taken)) {
+            await clearWaitingCoord(userId, coord);
+            await markPhotoCoordConsumed(userId, coord);
+            await setPhotoDone(userId, coord, "merged");
+            return true;
+          }
           const signature = await getSavedSignature(userId);
           const { texts, mismatched, borderRescueNote } =
             await parseSpawnText(
@@ -2762,6 +2866,8 @@ export const _test = {
   COSTUME_CATALOG,
   clearPhotoDoneConsumed,
   photoMemory,
+  claimPhotoOutput,
+  photoOutputMemory,
   photoFieldsMemory,
   photoSecondMemory,
   getPendingPhotoFields,
