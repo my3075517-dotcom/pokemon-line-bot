@@ -739,14 +739,15 @@ const GEMINI_LOW_THINKING = new Set([
 async function visionExtract(buf, mime) {
   const b64 = buf.toString("base64");
   if (process.env.GEMINI_API_KEY) {
-    // 免費模型 7 台全部同時開跑（使用者指定，不對沖、不排隊）：
-    // Helium/Hydrogen/3.8/3.6/3 Flash Preview/Flash-Latest/Lite
+    // 免費模型 9 台全部同時開跑（使用者指定，不對沖、不排隊）：
+    // Helium/Hydrogen/3.8/3.6/3 Flash Preview/Flash-Latest/3.5 Lite/3.1 Lite/2.5 Lite
     // 同一時間全部發出，先回有效 species JSON 者勝，其餘 abort。
-    // GEMINI_MODEL 若與這 7 台不同，只當全失敗後的額外備援。
+    // GEMINI_MODEL 若與這 9 台不同，只當全失敗後的額外備援。
     const strongModels = [
       "gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash",
       "gemini-3.6-flash", "gemini-3-flash-preview",
       "gemini-flash-latest", "gemini-3.5-flash-lite",
+      "gemini-3.1-flash-lite", "gemini-2.5-flash-lite",
     ];
     const fallbackModels = [...new Set([
       process.env.GEMINI_MODEL,
@@ -846,7 +847,7 @@ async function visionExtract(buf, mime) {
     try {
       return await raceStrong();
     } catch (e) {
-      winner = false; // 7 台全失敗，換 GEMINI_MODEL 備援（log 恢復）
+      winner = false; // 9 台全失敗，換 GEMINI_MODEL 備援（log 恢復）
     }
     for (const model of fallbackModels) {
       if (deadline - Date.now() < 500) break;
