@@ -807,7 +807,10 @@ async function visionExtract(buf, mime) {
     // 免費頂尖 16 次呼叫分兩批開跑（多台同時打曾全被免費額度擋）：
     // 10 台強台＋最強 6 台各再打一次（Helium、Hydrogen、3.8、
     // 3.6、3 Flash Preview、Robotics ER 2 第二份），全部頂尖、
-    // 不湊弱台。先 8 次，0.3 秒後再其餘 8 次；第一批先回有效 JSON 者勝，
+    // 不湊弱台。最強 4 台（Helium、Hydrogen、3.8、3.6）各兩份
+    // 先上，第一批 8 次；0.3 秒後其餘 8 次（3 Flash Preview、
+    // Robotics ER 2 各兩份＋Gemma 4 31B/26B＋3.7＋3.5）。
+    // 先回有效 JSON 者勝，
     // 後批直接取消不打，省額度。全部都要強的，不放弱備援
     // （Flash Latest、3.5 Flash-Lite 都不用；3.1 Flash-Lite、
     // Flash-Lite Latest、2.5 Flash、Gemma 3 27B 也不用）。
@@ -819,14 +822,15 @@ async function visionExtract(buf, mime) {
     // 0.3 秒後其餘 8 次），還失敗才掉 OCR。
     // GEMINI_MODEL 若與這 10 台不同，只當兩波全失敗後的額外備援。
     const strongModels = [
+      // 第一批：最強 4 台各兩份
       "gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash",
-      "gemini-3.6-flash", "gemini-3-flash-preview",
-      "gemini-robotics-er-2-preview", "gemma-4-31b-it",
-      "gemma-4-26b-a4b-it", "gemini-3.7-flash", "gemini-3.5-flash",
-      // 最強 6 台第二份，湊滿 16 次全頂尖
-      "gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash",
-      "gemini-3.6-flash", "gemini-3-flash-preview",
-      "gemini-robotics-er-2-preview",
+      "gemini-3.6-flash", "gemini-helium", "gemini-4-hydrogen",
+      "gemini-3.8-flash", "gemini-3.6-flash",
+      // 第二批：其餘強台，湊滿 16 次全頂尖
+      "gemini-3-flash-preview", "gemini-robotics-er-2-preview",
+      "gemini-3-flash-preview", "gemini-robotics-er-2-preview",
+      "gemma-4-31b-it", "gemma-4-26b-a4b-it",
+      "gemini-3.7-flash", "gemini-3.5-flash",
     ];
     const fallbackModels = [...new Set([
       process.env.GEMINI_MODEL,
