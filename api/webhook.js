@@ -1326,14 +1326,15 @@ async function genderByColor(buf) {
   return { gender: genderFromColorCounts(blue, pink), blue, pink };
 }
 
-// 天氣加成圖示判定（2026-12-22 信使鳥起風實例）：名稱列右上方
-// 白色圓圈圖示（約 x68–78% y25.5–31%，實測圓心約 x72% y28%），
-// 圓內圖騰顏色分天氣：黃=晴/多雲、深藍=雨、淺藍=雪、
-// 青綠=起風、灰=陰/霧。沒白圓就沒加成，絕不依背景天氣亂加
-// （烏波雨天背景但無圖示＝無加成）。分類再用物種屬性一致性
-// 過濾：圖示存在代表該天氣必加成此物種屬性，候選只剩屬性
-// 對應天氣，單一候選直接定，雙候選靠圖騰顏色分，分不出不猜。
-const WEATHER_ICON_REGION = { x0: 0.68, x1: 0.78, y0: 0.255, y1: 0.31 };
+// 天氣加成圖示判定（2026-12-22 信使鳥起風／烏波陰天實例）：
+// 名稱列右上方白色圓圈圖示（約 x68–78% y25.5–34%；信使鳥圓心
+// 約 x72% y28%，烏波圓心較低約 y30.5%，裁切下緣要到 34% 才不
+// 切掉白圓），圓內圖騰顏色分天氣：黃=晴/多雲、深藍=雨、
+// 淺藍=雪、青綠=起風、灰=陰/霧。沒白圓就沒加成，絕不依背景
+// 天氣亂加（烏波雨天背景但無圖示＝無加成）。分類再用物種屬性
+// 一致性過濾：圖示存在代表該天氣必加成此物種屬性，候選只剩
+// 屬性對應天氣，單一候選直接定，雙候選靠圖騰顏色分。
+const WEATHER_ICON_REGION = { x0: 0.68, x1: 0.78, y0: 0.255, y1: 0.34 };
 function weatherIconRect(width, height) {
   if (!width || !height) return null;
   const left = Math.floor(WEATHER_ICON_REGION.x0 * width);
@@ -1346,8 +1347,10 @@ function weatherIconRect(width, height) {
       (WEATHER_ICON_REGION.y1 - WEATHER_ICON_REGION.y0) * height)),
   };
 }
-// 分析裁切像素：先找白圓（亮且低飽和）佔比判存在，再只在
-// 白圓 bbox 內數圖騰顏色，避免藍天背景污染藍/青計數
+// 分析裁切像素：先找最大的亮色連通元件（白圓本體；天空雲朵／
+// CP 數字等其他亮像素不算），再只數被白圓包住的圖騰像素，
+// 避免藍天／草地背景污染藍/青/灰計數（烏波陰天圖示 bbox 曾被
+// 天空亮像素撐滿整裁切，灰雲圖騰被草地青綠淹沒）
 function analyzeWeatherIconPixels(data, channels, width, height) {
   const ch = channels || 3;
   const total = width * height;
@@ -1360,39 +1363,104 @@ function analyzeWeatherIconPixels(data, channels, width, height) {
   };
   const isLight = (r, g, b) =>
     Math.min(r, g, b) > 150 && Math.max(r, g, b) - Math.min(r, g, b) < 45;
-  let lightCount = 0, minX = width, maxX = -1, minY = height, maxY = -1;
+  const lightMask = new Uint8Array(total);
+  let lightCount = 0;
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const [r, g, b] = px(x, y);
       if (isLight(r, g, b)) {
+        lightMask[y * width + x] = 1;
         lightCount++;
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
       }
     }
   }
   const light = lightCount / total;
-  // 實測信使鳥白圓佔裁切約 24%、烏波無圖示 0%
-  if (light < 0.08 || maxX < 0) return { ...empty, light };
+  // 最大亮色連通元件＝白圓；實測信使鳥/烏波白圓佔裁切約 15%、
+  // 無圖示烏波亮像素僅 0.5%
+  const seen = new Uint8Array(total);
+  let best = [];
+  for (let start = 0; start < total; start++) {
+    if (!lightMask[start] || seen[start]) continue;
+    const comp = [];
+    const stack = [start];
+    seen[start] = 1;
+    while (stack.length) {
+      const cur = stack.pop();
+      comp.push(cur);
+      const cx = cur % width, cy = Math.floor(cur / width);
+      for (const [nx, ny] of [[cx + 1, cy], [cx - 1, cy],
+                              [cx, cy + 1], [cx, cy - 1]]) {
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        const ni = ny * width + nx;
+        if (lightMask[ni] && !seen[ni]) {
+          seen[ni] = 1;
+          stack.push(ni);
+        }
+      }
+    }
+    if (comp.length > best.length) best = comp;
+  }
+  if (light < 0.08 || best.length / total < 0.04) {
+    return { ...empty, light };
+  }
+  const circle = new Set(best);
+  let minX = width, maxX = -1, minY = height, maxY = -1;
+  for (const i of best) {
+    const x = i % width, y = Math.floor(i / width);
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  // bbox 內從邊界出發、繞不過白圓的非白像素＝圓外背景，排除；
+  // 剩下的非白像素才是被包住的圖騰
+  const exterior = new Set();
+  const queue = [];
+  const seedExterior = (x, y) => {
+    const i = y * width + x;
+    if (!circle.has(i) && !exterior.has(i)) {
+      exterior.add(i);
+      queue.push(i);
+    }
+  };
+  for (let x = minX; x <= maxX; x++) {
+    seedExterior(x, minY);
+    seedExterior(x, maxY);
+  }
+  for (let y = minY; y <= maxY; y++) {
+    seedExterior(minX, y);
+    seedExterior(maxX, y);
+  }
+  while (queue.length) {
+    const cur = queue.pop();
+    const cx = cur % width, cy = Math.floor(cur / width);
+    for (const [nx, ny] of [[cx + 1, cy], [cx - 1, cy],
+                            [cx, cy + 1], [cx, cy - 1]]) {
+      if (nx < minX || ny < minY || nx > maxX || ny > maxY) continue;
+      seedExterior(nx, ny);
+    }
+  }
   let yellow = 0, deepBlue = 0, paleBlue = 0, teal = 0, grey = 0;
   const greyRows = new Set();
   const innerTotal = (maxX - minX + 1) * (maxY - minY + 1);
   for (let y = minY; y <= maxY; y++) {
     for (let x = minX; x <= maxX; x++) {
+      const i = y * width + x;
+      if (circle.has(i) || exterior.has(i)) continue;
       const [r, g, b] = px(x, y);
       if (isLight(r, g, b)) continue;
       if (r > 180 && g > 130 && b < 130 && r > b + 70) yellow++;
-      else if (b > 100 && b > g + 30 && b > r + 50) deepBlue++;
-      else if (b > 150 && g > 130 && r > 80 && b > r + 25) paleBlue++;
-      else if (g > 80 && b > 80 && g > r + 20 && g >= b - 30) teal++;
+      // 灰色（低飽和）先判：陰天灰雲圖騰帶綠灰色，先判 teal
+      // 會被青綠條件整批吃掉（烏波 grey 曾只剩 0.002）
       else if (Math.min(r, g, b) > 55 && Math.min(r, g, b) < 175 &&
                Math.max(r, g, b) - Math.min(r, g, b) < 40) {
         grey++;
         greyRows.add(Math.floor((y - minY) /
           Math.max(1, (maxY - minY + 1) / 6)));
       }
+      else if (b > 100 && b > g + 30 && b > r + 50) deepBlue++;
+      else if (b > 150 && g > 130 && r > 80 && b > r + 25) paleBlue++;
+      else if (g > 80 && b > 80 && g > r + 20 && g >= b - 30) teal++;
     }
   }
   return {
@@ -1465,7 +1533,10 @@ function weatherIconScores(stats) {
     partly: Math.min(s.yellow || 0, (s.grey || 0) + 0.02) +
       ((s.yellow || 0) > 0.02 && (s.grey || 0) > 0.02 ? 0.05 : 0),
     rainy: s.deepBlue || 0,
-    snow: (s.paleBlue || 0) + (s.teal || 0) * 0.2,
+    // 起風圖騰是青綠漩渦＋淺青高光，淺藍計數會灌給雪；
+    // 有飽和青綠就扣雪分（信使鳥實測 teal .072/pale .087，
+    // 舊算法雪 .101 反壓起風 .072 而判不出）
+    snow: (s.paleBlue || 0) - (s.teal || 0),
     windy: s.teal || 0,
     cloudy: (s.grey || 0) * ((s.greyBands || 0) <= 3 ? 1 : 0.4),
     fog: (s.grey || 0) * ((s.greyBands || 0) >= 4 ? 1 : 0.4),
@@ -1480,9 +1551,10 @@ function weatherFromIconStats(stats, fields) {
   const pool = candidates.length ? candidates : Object.keys(scores);
   const ranked = pool.map((w) => [w, scores[w] || 0])
     .sort((a, b) => b[1] - a[1]);
-  // 分數太低或前二太接近不猜，寧缺勿錯
-  if (!ranked.length || ranked[0][1] < 0.03) return "";
-  if (ranked[1] && ranked[0][1] < ranked[1][1] * 1.5 + 0.01) return "";
+  // 分數太低或前二太接近不猜；門檻依實測放寬（信使鳥起風
+  // teal .072、烏波陰天 grey .069 都曾被舊門檻擋下）
+  if (!ranked.length || ranked[0][1] < 0.02) return "";
+  if (ranked[1] && ranked[0][1] < ranked[1][1] * 1.25 + 0.005) return "";
   return ranked[0][0];
 }
 async function weatherByIcon(buf, fields) {
@@ -1530,6 +1602,7 @@ async function ocrImageFields(buf) {
       " teal=" + (st.teal || 0).toFixed(3) +
       " yellow=" + (st.yellow || 0).toFixed(3) +
       " blue=" + (st.deepBlue || 0).toFixed(3) +
+      " pale=" + (st.paleBlue || 0).toFixed(3) +
       " grey=" + (st.grey || 0).toFixed(3) +
       " weather=" + (byIcon.weather || "-"));
     if (byIcon.weather) fields.weather = byIcon.weather;
