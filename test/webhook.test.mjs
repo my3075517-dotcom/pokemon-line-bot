@@ -3509,12 +3509,10 @@ async function postEvent(text, replyToken, userId) {
     assert.strictEqual(_test.normalizeCostumeName("花冠"), "Flower Crown");
 
     process.env.GEMINI_API_KEY = "test-gemini-key";
-    // 第一批 8 次都慢 → 0.3 秒後第二批 8 次啟動並勝出
+    // 第一批最強 4 台都慢 → 同批搶答勝出，後批完全不打
     geminiDelayByModel = { "gemini-helium": 800,
       "gemini-4-hydrogen": 800, "gemini-3.8-flash": 800,
-      "gemini-3.6-flash": 800, "gemini-3-flash-preview": 800,
-      "gemini-robotics-er-2-preview": 800, "gemma-4-31b-it": 800,
-      "gemma-4-26b-a4b-it": 800 };
+      "gemini-3.6-flash": 800 };
     const obj = {
       destination: "Utest",
       events: [
@@ -3555,32 +3553,18 @@ async function postEvent(text, replyToken, userId) {
       "vision signature fullwidth colon: " + out);
     assert.ok(!out.includes("फ़्रॉम:"),
       "vision signature no halfwidth colon: " + out);
-    // 免費頂尖 16 次分兩批：先 8 次，0.3 秒後其餘 8 次
-    // （10 台強台＋最強 6 台第二份）；
+    // 第一批只派最強 4 台立即搶答，先勝後批不打；
     // 不放付費／死／弱模型（Flash Latest、3.5 Flash-Lite、
     // 2.5 Pro 404、Robotics Streaming 400、3.1 Flash-Lite、
     // Flash-Lite Latest、2.5 Flash、Gemma 3 27B 都不用）；
     // Helium/Hydrogen/3.8 帶 thinkingLevel low
-    // 第一批最強 4 台各兩份，第二批其餘強台
     const tenModels = ["gemini-helium", "gemini-4-hydrogen",
-      "gemini-3.8-flash", "gemini-3.6-flash", "gemini-helium",
-      "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash",
-      "gemini-3-flash-preview", "gemini-robotics-er-2-preview",
-      "gemini-3-flash-preview", "gemini-robotics-er-2-preview",
-      "gemma-4-31b-it", "gemma-4-26b-a4b-it",
-      "gemini-3.7-flash", "gemini-3.5-flash"];
-    assert.strictEqual(geminiCalls.length, 16,
-      "16 top-tier calls launched in two batches: " +
-      geminiCalls.join(" "));
-    assert.ok(geminiCallTimes[7] - geminiCallTimes[0] < 200,
-      "first batch 8 launched together, spread " +
-      (geminiCallTimes[7] - geminiCallTimes[0]) + "ms");
-    assert.ok(geminiCallTimes[8] - geminiCallTimes[0] >= 250,
-      "second batch after 0.3s stagger, gap " +
-      (geminiCallTimes[8] - geminiCallTimes[0]) + "ms");
-    assert.ok(geminiCallTimes[15] - geminiCallTimes[8] < 200,
-      "second batch 8 launched together, spread " +
-      (geminiCallTimes[15] - geminiCallTimes[8]) + "ms");
+      "gemini-3.8-flash", "gemini-3.6-flash"];
+    assert.strictEqual(geminiCalls.length, 4,
+      "first batch strongest 4 only: " + geminiCalls.join(" "));
+    assert.ok(geminiCallTimes[3] - geminiCallTimes[0] < 200,
+      "first batch 4 launched together, spread " +
+      (geminiCallTimes[3] - geminiCallTimes[0]) + "ms");
     geminiDelayByModel = {};
     tenModels.forEach((m, i) => assert.ok(
       geminiCalls[i].includes("/" + m + ":"),
@@ -3593,20 +3577,12 @@ async function postEvent(text, replyToken, userId) {
       u.includes("flash-lite-latest") ||
       u.includes("/gemini-2.5-flash:") || u.includes("gemma-3")),
       "no paid/dead/weak models: " + geminiCalls.join(" "));
-    geminiBodies.slice(0, 16).forEach((b, i) => {
-      if ([0, 1, 2, 4, 5, 6].includes(i)) assert.strictEqual(
+    geminiBodies.slice(0, 4).forEach((b, i) => {
+      if ([0, 1, 2].includes(i)) assert.strictEqual(
         b.generationConfig.thinkingConfig.thinkingLevel, "low",
         tenModels[i] + " thinkingLevel low");
-      if ([9, 11, 12, 13].includes(i)) {
-        // Robotics/Gemma 可能拒 responseMimeType/thinkingConfig → 不帶
-        assert.strictEqual(b.generationConfig.responseMimeType, undefined,
-          tenModels[i] + " no responseMimeType");
-        assert.strictEqual(b.generationConfig.thinkingConfig, undefined,
-          tenModels[i] + " no thinkingConfig");
-      } else {
-        assert.strictEqual(b.generationConfig.responseMimeType,
-          "application/json", tenModels[i] + " JSON mime");
-      }
+      assert.strictEqual(b.generationConfig.responseMimeType,
+        "application/json", tenModels[i] + " JSON mime");
       assert.strictEqual(b.generationConfig.maxOutputTokens, 1024,
         "maxOutputTokens 1024 (thinking shares cap)");
     });
@@ -3705,19 +3681,20 @@ async function postEvent(text, replyToken, userId) {
       "coord-first merged output: " + firstOut);
     console.log("coord first + photo separate webhook -> one merged output ✓");
 
-    // 3) 第一批：Helium 503、其他強台搶答成功，只回一筆；
-    // 先勝就取消第二批，等過 0.3 秒也不補打後 8 次
+    // 3) 第一批：Helium 503、其他最強台搶答成功，只回一筆；
+    // 先勝就不打第二批，等一下也不補打
     geminiStatusQueue = [503, 200];
     const callsBefore503 = geminiCalls.length;
     const before503 = replies.length;
     await signedPost(photoObj("Usep503", "evt-503-1", "token-503"));
     await sleepMs(600);
     const retryCalls = geminiCalls.slice(callsBefore503);
-    assert.strictEqual(retryCalls.length, 8,
-      "early strong win cancels second batch: " + retryCalls.join(" "));
+    assert.strictEqual(retryCalls.length, 4,
+      "early strong win, second batch not launched: " +
+      retryCalls.join(" "));
     assert.ok(retryCalls[0].includes("gemini-helium") &&
-      retryCalls[4].includes("gemini-helium") &&
-      retryCalls[7].includes("gemini-3.6-flash"),
+      retryCalls[1].includes("gemini-4-hydrogen") &&
+      retryCalls[3].includes("gemini-3.6-flash"),
       "first batch launch order: " + retryCalls.join(" "));
     assert.strictEqual(replies.length, before503 + 1, "503 one reply");
     const out503 = replies[replies.length - 1].messages
@@ -3725,17 +3702,17 @@ async function postEvent(text, replyToken, userId) {
     assert.ok(out503.includes("帕底亞烏波（聖誕帽）") &&
       out503.includes("♂ ☀️ ☠️🌍"),
       "503 race vision result, no OCR: " + out503);
-    console.log("Gemini first-batch race 503, second batch cancelled ✓");
+    console.log("Gemini first-batch race 503, second batch not launched ✓");
 
     // 4) 前兩台 503、第三台成功；第一批內就勝出，不打第二批
     geminiStatusQueue = [503, 503, 200];
     const callsBeforeFb = geminiCalls.length;
     await signedPost(photoObj("Usep503fb", "evt-503-2", "token-503fb"));
     const fbCalls = geminiCalls.slice(callsBeforeFb);
-    assert.strictEqual(fbCalls.length, 8,
+    assert.strictEqual(fbCalls.length, 4,
       "503 race launches first batch only: " + fbCalls.join(" "));
     assert.ok(fbCalls[2].includes("gemini-3.8-flash") &&
-      fbCalls[7].includes("gemini-3.6-flash"),
+      fbCalls[3].includes("gemini-3.6-flash"),
       "first-batch order: " + fbCalls.join(" "));
     const outFb = replies[replies.length - 1].messages
       .map((m) => m.text).join("\n");
@@ -3818,7 +3795,7 @@ async function postEvent(text, replyToken, userId) {
     const before403 = replies.length;
     await signedPost(photoObj("Usep403", "evt-403-1", "token-403"));
     const calls403 = geminiCalls.slice(callsBefore403);
-    assert.strictEqual(calls403.length, 8,
+    assert.strictEqual(calls403.length, 4,
       "403 first batch only: " + calls403);
     assert.strictEqual(replies.length, before403 + 1, "403 one reply");
     const out403 = replies[replies.length - 1].messages
@@ -3827,62 +3804,56 @@ async function postEvent(text, replyToken, userId) {
       "403 race vision result, no OCR: " + out403);
     console.log("Gemini 403 race ✓");
 
-    // 8) 分批啟動：第一批 8 次都慢，0.3 秒後第二批
-    // 8 次啟動，第二批先勝
-    geminiDelayByModel = { "gemini-helium": 800,
-      "gemini-4-hydrogen": 800, "gemini-3.8-flash": 800,
-      "gemini-3.6-flash": 800, "gemini-3-flash-preview": 800,
-      "gemini-robotics-er-2-preview": 800, "gemma-4-31b-it": 800,
-      "gemma-4-26b-a4b-it": 800 };
-    geminiStatusQueue = Array(16).fill(200);
+    // 8) 第一批最強 4 台全失敗 → 才派第二批其餘強台 6 台，
+    // 第二批勝出、第三批不打；Robotics/Gemma 不帶
+    // responseMimeType/thinkingConfig（可能吃 400）
+    geminiStatusQueue = [...Array(4).fill(503), 200];
     const callsBeforeRace = geminiCalls.length;
-    const timesBeforeRace = geminiCallTimes.length;
+    const bodiesBeforeRace = geminiBodies.length;
     const beforeRace = replies.length;
-    const tRace = Date.now();
     await signedPost(photoObj("UsepRace", "evt-race-1", "token-race"));
-    const raceElapsed = Date.now() - tRace;
     const raceCalls = geminiCalls.slice(callsBeforeRace);
-    assert.strictEqual(raceCalls.length, 16,
-      "race launches 8+8: " + raceCalls.join(" "));
-    assert.ok(raceCalls[0].includes("/gemini-helium:") &&
-      raceCalls[4].includes("/gemini-helium:") &&
-      raceCalls[8].includes("/gemini-3-flash-preview:") &&
-      raceCalls[15].includes("/gemini-3.5-flash:"),
-      "first batch top-4 twice, second batch remainder: " +
+    assert.strictEqual(raceCalls.length, 10,
+      "first batch 4 all-fail -> second batch 6: " +
       raceCalls.join(" "));
-    const firstSpread = geminiCallTimes[timesBeforeRace + 7] -
-      geminiCallTimes[timesBeforeRace];
-    const staggerGap = geminiCallTimes[timesBeforeRace + 8] -
-      geminiCallTimes[timesBeforeRace];
-    const secondSpread = geminiCallTimes[timesBeforeRace + 15] -
-      geminiCallTimes[timesBeforeRace + 8];
-    assert.ok(firstSpread < 200,
-      "first batch 8 together, spread " + firstSpread + "ms");
-    assert.ok(staggerGap >= 250 && staggerGap < 550,
-      "second batch after 0.3s stagger, gap " + staggerGap + "ms");
-    assert.ok(secondSpread < 200,
-      "second batch 8 together, spread " + secondSpread + "ms");
-    // raceElapsed 含相片等座標 grace 300ms
-    assert.ok(raceElapsed >= 500 && raceElapsed < 850,
-      "second-batch strong wins after stagger: " + raceElapsed + "ms");
+    const batchModels = ["gemini-helium", "gemini-4-hydrogen",
+      "gemini-3.8-flash", "gemini-3.6-flash",
+      "gemini-3-flash-preview", "gemini-robotics-er-2-preview",
+      "gemma-4-31b-it", "gemma-4-26b-a4b-it",
+      "gemini-3.7-flash", "gemini-3.5-flash"];
+    batchModels.forEach((m, i) => assert.ok(
+      raceCalls[i].includes("/" + m + ":"),
+      "batch model " + i + " is " + m + ": " + raceCalls.join(" ")));
+    geminiBodies.slice(bodiesBeforeRace).forEach((b, i) => {
+      if ([5, 6, 7].includes(i)) {
+        assert.strictEqual(b.generationConfig.responseMimeType, undefined,
+          batchModels[i] + " no responseMimeType");
+        assert.strictEqual(b.generationConfig.thinkingConfig, undefined,
+          batchModels[i] + " no thinkingConfig");
+      } else {
+        assert.strictEqual(b.generationConfig.responseMimeType,
+          "application/json", batchModels[i] + " JSON mime");
+      }
+      assert.strictEqual(b.generationConfig.maxOutputTokens, 1024,
+        "maxOutputTokens 1024 (thinking shares cap)");
+    });
     assert.strictEqual(replies.length, beforeRace + 1, "race one reply");
     assert.ok(replies[replies.length - 1].messages
       .map((m) => m.text).join("\n")
-      .includes("帕底亞烏波（聖誕帽）"), "race vision result");
-    geminiDelayByModel = {};
-    console.log("Gemini 8+8 staggered race ✓");
+      .includes("帕底亞烏波（聖誕帽）"), "second batch vision result");
+    console.log("Gemini batch1 all-fail -> batch2 success ✓");
 
     // 9) 強台先回者勝；帽＋花圈正規化只留聖誕帽
     geminiDelayByModel = { "gemini-helium": 400,
       "gemini-4-hydrogen": 400, "gemini-3.8-flash": 400 };
     geminiCostumeByModel = { "gemini-3.6-flash":
       "Santa Hat and Holiday Wreath" };
-    geminiStatusQueue = Array(16).fill(200);
+    geminiStatusQueue = Array(4).fill(200);
     const callsBeforeTier = geminiCalls.length;
     const beforeTier = replies.length;
     const tTier = Date.now();
     await signedPost(photoObj("UsepTier", "evt-tier-1", "token-tier"));
-    assert.strictEqual(geminiCalls.length - callsBeforeTier, 8,
+    assert.strictEqual(geminiCalls.length - callsBeforeTier, 4,
       "first-batch strong win, second batch not launched");
     assert.strictEqual(replies.length, beforeTier + 1, "race one reply");
     assert.ok(Date.now() - tTier < 350,
@@ -3906,63 +3877,64 @@ async function postEvent(text, replyToken, userId) {
       .includes("帕底亞烏波（聖誕帽）"), "400 fallthrough vision result");
     console.log("Gemini 400 fallthrough ✓");
 
-    // 10) 第一波 16 次全失敗 → 第二波 16 次（同樣 8＋8
-    // 分批）也全失敗 → 才用 GEMINI_MODEL 額外備援（不同模型）
+    // 10) 三批全失敗（4＋6＋最強 6 台重打）→ 才用
+    // GEMINI_MODEL 額外備援（不同模型）
     process.env.GEMINI_MODEL = "gemini-env-fallback-test";
-    geminiStatusQueue = [...Array(32).fill(503), 200];
+    geminiStatusQueue = [...Array(16).fill(503), 200];
     const callsBeforeAllFail = geminiCalls.length;
-    const timesBeforeAllFail = geminiCallTimes.length;
     await signedPost(photoObj("UsepAllFail", "evt-allfail-1",
                               "token-allfail"));
     const allFailCalls = geminiCalls.slice(callsBeforeAllFail);
-    assert.strictEqual(allFailCalls.length, 33,
-      "two waves all-fail + env fallback: " + allFailCalls.join(" "));
-    assert.ok(allFailCalls[15].includes("gemini-3.5-flash") &&
-      allFailCalls[16].includes("gemini-helium") &&
-      allFailCalls[31].includes("gemini-3.5-flash") &&
-      allFailCalls[32].includes("gemini-env-fallback-test"),
-      "second wave strong, env fallback last: " +
+    assert.strictEqual(allFailCalls.length, 17,
+      "three batches all-fail + env fallback: " +
       allFailCalls.join(" "));
-    assert.ok(geminiCallTimes[timesBeforeAllFail + 8] -
-        geminiCallTimes[timesBeforeAllFail] >= 250,
-      "first wave second batch staggered");
-    assert.ok(geminiCallTimes[timesBeforeAllFail + 24] -
-        geminiCallTimes[timesBeforeAllFail + 16] >= 250,
-      "second wave second batch staggered");
+    const allBatchModels = ["gemini-helium", "gemini-4-hydrogen",
+      "gemini-3.8-flash", "gemini-3.6-flash",
+      "gemini-3-flash-preview", "gemini-robotics-er-2-preview",
+      "gemma-4-31b-it", "gemma-4-26b-a4b-it",
+      "gemini-3.7-flash", "gemini-3.5-flash",
+      "gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash",
+      "gemini-3.6-flash", "gemini-3-flash-preview",
+      "gemini-robotics-er-2-preview", "gemini-env-fallback-test"];
+    allBatchModels.forEach((m, i) => assert.ok(
+      allFailCalls[i].includes("/" + m + ":"),
+      "all-fail model " + i + " is " + m + ": " +
+      allFailCalls.join(" ")));
     assert.ok(replies[replies.length - 1].messages
       .map((m) => m.text).join("\n")
       .includes("帕底亞烏波（聖誕帽）"), "env fallback vision result");
     delete process.env.GEMINI_MODEL;
-    console.log("Gemini two waves all-fail -> GEMINI_MODEL fallback ✓");
+    console.log("Gemini three batches all-fail -> GEMINI_MODEL fallback ✓");
 
-    // 11) 第一波 16 次全失敗（14:12 烏波情境）→ 第二波
-    // 第一批就成功（後批取消），不掉 OCR、不用使用者重貼
-    geminiStatusQueue = [...Array(16).fill(503), 200];
+    // 11) 第一、二批全失敗（限流情境）→ 第三批最強 6 台
+    // 重打成功，不掉 OCR、不用使用者重貼
+    geminiStatusQueue = [...Array(10).fill(503), 200];
     const callsBeforeWave2 = geminiCalls.length;
     const beforeWave2 = replies.length;
     await signedPost(photoObj("UsepWave2", "evt-wave2-1", "token-wave2"));
     const wave2Calls = geminiCalls.slice(callsBeforeWave2);
-    assert.strictEqual(wave2Calls.length, 24,
-      "first wave 16 + second wave first batch 8 launched: " +
+    assert.strictEqual(wave2Calls.length, 16,
+      "batch1 4 + batch2 6 all-fail -> batch3 top-6 repeats: " +
       wave2Calls.join(" "));
-    assert.ok(wave2Calls[16].includes("gemini-helium") &&
+    assert.ok(wave2Calls[10].includes("gemini-helium") &&
+      wave2Calls[15].includes("gemini-robotics-er-2-preview") &&
       !wave2Calls.some((u) => u.includes("lite") ||
         u.includes("flash-latest") || u.includes("gemma-3")),
-      "second wave strong only: " + wave2Calls.join(" "));
+      "third batch top-6 repeats only: " + wave2Calls.join(" "));
     assert.strictEqual(replies.length, beforeWave2 + 1,
-      "second wave one reply");
+      "third batch one reply");
     const wave2Out = replies[replies.length - 1].messages
       .map((m) => m.text).join("\n");
     assert.ok(wave2Out.includes("帕底亞烏波（聖誕帽）") &&
       !wave2Out.includes("相片文字辨識"),
-      "second wave vision result, no OCR: " + wave2Out);
-    console.log("Gemini first wave all-fail -> second wave success ✓");
+      "third batch vision result, no OCR: " + wave2Out);
+    console.log("Gemini batch1+2 all-fail -> batch3 success ✓");
 
     // 12) 弱備援已全移除：整個測試過程沒打過弱台
     assert.ok(!geminiCalls.some((u) => u.includes("flash-latest") ||
       u.includes("flash-lite")),
       "no weak backup models ever: " + geminiCalls.join(" "));
-    console.log("Gemini 16 top-tier only, no weak backups ✓");
+    console.log("Gemini top-tier batches only, no weak backups ✓");
     delete process.env.GEMINI_API_KEY;
   }
 
