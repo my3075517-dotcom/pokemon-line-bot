@@ -3384,23 +3384,36 @@ async function postEvent(text, replyToken, userId) {
       "vision signature fullwidth colon: " + out);
     assert.ok(!out.includes("फ़्रॉम:"),
       "vision signature no halfwidth colon: " + out);
-    // 免費 9 台全部同時開跑：Helium 404，其餘搶答先回者勝；
+    // 免費 12 台全部同時開跑：Helium 404，其餘搶答先回者勝；
     // 不放付費模型；Helium/Hydrogen/3.8 帶 thinkingLevel low
-    const nineModels = ["gemini-helium", "gemini-4-hydrogen",
+    const twelveModels = ["gemini-helium", "gemini-4-hydrogen",
       "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash-preview",
-      "gemini-flash-latest", "gemini-3.5-flash-lite",
-      "gemini-3.1-flash-lite", "gemini-3.5-flash"];
-    assert.strictEqual(geminiCalls.length, 9,
-      "9 models launched at once: " + geminiCalls.join(" "));
-    nineModels.forEach((m, i) => assert.ok(
+      "gemini-robotics-er-2-preview", "gemma-4-31b-it",
+      "gemma-4-26b-a4b-it", "gemini-2.5-pro",
+      "gemini-robotics-er-2-streaming-preview", "gemini-3.7-flash",
+      "gemini-3.5-flash"];
+    assert.strictEqual(geminiCalls.length, 12,
+      "12 models launched at once: " + geminiCalls.join(" "));
+    twelveModels.forEach((m, i) => assert.ok(
       geminiCalls[i].includes(m), "model " + i + " is " + m));
     assert.ok(!geminiCalls.some((u) => u.includes("neon") ||
-      u.includes("carbon") || u.includes("3.8-pro")),
-      "no paid/nonexistent models: " + geminiCalls.join(" "));
-    geminiBodies.slice(0, 9).forEach((b, i) => {
+      u.includes("carbon") || u.includes("3.8-pro") ||
+      u.includes("lite") || u.includes("flash-latest")),
+      "no paid/weak models: " + geminiCalls.join(" "));
+    geminiBodies.slice(0, 12).forEach((b, i) => {
       if (i < 3) assert.strictEqual(
         b.generationConfig.thinkingConfig.thinkingLevel, "low",
-        nineModels[i] + " thinkingLevel low");
+        twelveModels[i] + " thinkingLevel low");
+      if ((i >= 5 && i <= 7) || i === 9) {
+        // Robotics/Gemma 可能拒 responseMimeType/thinkingConfig → 不帶
+        assert.strictEqual(b.generationConfig.responseMimeType, undefined,
+          twelveModels[i] + " no responseMimeType");
+        assert.strictEqual(b.generationConfig.thinkingConfig, undefined,
+          twelveModels[i] + " no thinkingConfig");
+      } else {
+        assert.strictEqual(b.generationConfig.responseMimeType,
+          "application/json", twelveModels[i] + " JSON mime");
+      }
       assert.strictEqual(b.generationConfig.maxOutputTokens, 1024,
         "maxOutputTokens 1024 (thinking shares cap)");
     });
@@ -3499,40 +3512,40 @@ async function postEvent(text, replyToken, userId) {
       "coord-first merged output: " + firstOut);
     console.log("coord first + photo separate webhook -> one merged output ✓");
 
-    // 3) 9 台同時：Helium 503，其他台搶答成功，只回一筆
+    // 3) 12 台同時：Helium 503，其他台搶答成功，只回一筆
     geminiStatusQueue = [503, 200];
     const callsBefore503 = geminiCalls.length;
     const before503 = replies.length;
     await signedPost(photoObj("Usep503", "evt-503-1", "token-503"));
     const retryCalls = geminiCalls.slice(callsBefore503);
-    assert.strictEqual(retryCalls.length, 9,
-      "503 still 9 launched: " + retryCalls.join(" "));
+    assert.strictEqual(retryCalls.length, 12,
+      "503 still 12 launched: " + retryCalls.join(" "));
     assert.ok(retryCalls[0].includes("gemini-helium") &&
-      retryCalls[8].includes("gemini-3.5-flash"),
-      "9-model launch order: " + retryCalls.join(" "));
+      retryCalls[11].includes("gemini-3.5-flash"),
+      "12-model launch order: " + retryCalls.join(" "));
     assert.strictEqual(replies.length, before503 + 1, "503 one reply");
     const out503 = replies[replies.length - 1].messages
       .map((m) => m.text).join("\n");
     assert.ok(out503.includes("帕底亞烏波（聖誕帽）") &&
       out503.includes("♂ ☀️ ☠️🌍"),
       "503 race vision result, no OCR: " + out503);
-    console.log("Gemini 9-model race 503 ✓");
+    console.log("Gemini 12-model race 503 ✓");
 
-    // 4) 前兩台 503、第三台成功；9 台仍全部同時發出
+    // 4) 前兩台 503、第三台成功；12 台仍全部同時發出
     geminiStatusQueue = [503, 503, 200];
     const callsBeforeFb = geminiCalls.length;
     await signedPost(photoObj("Usep503fb", "evt-503-2", "token-503fb"));
     const fbCalls = geminiCalls.slice(callsBeforeFb);
-    assert.strictEqual(fbCalls.length, 9,
-      "503 race launches 9: " + fbCalls.join(" "));
+    assert.strictEqual(fbCalls.length, 12,
+      "503 race launches 12: " + fbCalls.join(" "));
     assert.ok(fbCalls[2].includes("gemini-3.8-flash") &&
       fbCalls[4].includes("gemini-3-flash-preview"),
-      "9-model order: " + fbCalls.join(" "));
+      "12-model order: " + fbCalls.join(" "));
     const outFb = replies[replies.length - 1].messages
       .map((m) => m.text).join("\n");
     assert.ok(outFb.includes("帕底亞烏波（聖誕帽）"),
       "503 race vision result: " + outFb);
-    console.log("Gemini 9-model race fallback ✓");
+    console.log("Gemini 12-model race fallback ✓");
 
     // 5) 重貼同一張相片＋同一組座標（舊 consumed/done 還在）：
     // 座標先到也不能被舊標記擋掉，要等新相片合併只出一筆完整版
@@ -3590,7 +3603,7 @@ async function postEvent(text, replyToken, userId) {
     const before403 = replies.length;
     await signedPost(photoObj("Usep403", "evt-403-1", "token-403"));
     const calls403 = geminiCalls.slice(callsBefore403);
-    assert.strictEqual(calls403.length, 9, "403 9 launched: " + calls403);
+    assert.strictEqual(calls403.length, 12, "403 12 launched: " + calls403);
     assert.strictEqual(replies.length, before403 + 1, "403 one reply");
     const out403 = replies[replies.length - 1].messages
       .map((m) => m.text).join("\n");
@@ -3598,10 +3611,10 @@ async function postEvent(text, replyToken, userId) {
       "403 race vision result, no OCR: " + out403);
     console.log("Gemini 403 race ✓");
 
-    // 8) 9 台同時啟動（無對沖延遲）：前兩台慢，其他台先勝
+    // 8) 12 台同時啟動（無對沖延遲）：前兩台慢，其他台先勝
     geminiDelayByModel = { "gemini-helium": 800,
       "gemini-4-hydrogen": 800 };
-    geminiStatusQueue = [200, 200, 200, 200, 200, 200, 200, 200, 200];
+    geminiStatusQueue = Array(12).fill(200);
     const callsBeforeRace = geminiCalls.length;
     const timesBeforeRace = geminiCallTimes.length;
     const beforeRace = replies.length;
@@ -3609,12 +3622,12 @@ async function postEvent(text, replyToken, userId) {
     await signedPost(photoObj("UsepRace", "evt-race-1", "token-race"));
     const raceElapsed = Date.now() - tRace;
     const raceCalls = geminiCalls.slice(callsBeforeRace);
-    assert.strictEqual(raceCalls.length, 9,
-      "race launches 9: " + raceCalls.join(" "));
-    const launchSpread = geminiCallTimes[timesBeforeRace + 8] -
+    assert.strictEqual(raceCalls.length, 12,
+      "race launches 12: " + raceCalls.join(" "));
+    const launchSpread = geminiCallTimes[timesBeforeRace + 11] -
       geminiCallTimes[timesBeforeRace];
     assert.ok(launchSpread < 200,
-      "all 9 launched at once, spread " + launchSpread + "ms");
+      "all 12 launched at once, spread " + launchSpread + "ms");
     assert.ok(raceElapsed < 700,
       "race first-win beats slow models: " + raceElapsed + "ms");
     assert.strictEqual(replies.length, beforeRace + 1, "race one reply");
@@ -3622,58 +3635,61 @@ async function postEvent(text, replyToken, userId) {
       .map((m) => m.text).join("\n")
       .includes("帕底亞烏波（聖誕帽）"), "race vision result");
     geminiDelayByModel = {};
-    console.log("Gemini 9-model all-at-once race ✓");
+    console.log("Gemini 12-model all-at-once race ✓");
 
-    // 9) 弱台先回、強台後回（期限內）→ 用強台結果，不被弱台搶贏
+    // 9) 12 台都強：先回者勝不扣住；帽＋花圈正規化只留聖誕帽
     geminiDelayByModel = { "gemini-helium": 400, "gemini-4-hydrogen": 400,
       "gemini-3.8-flash": 400, "gemini-3.6-flash": 400,
-      "gemini-3-flash-preview": 400 };
-    geminiCostumeByModel = { "gemini-3.5-flash-lite":
+      "gemini-3-flash-preview": 400, "gemma-4-31b-it": 400,
+      "gemma-4-26b-a4b-it": 400, "gemini-2.5-pro": 400,
+      "gemini-robotics-er-2-streaming-preview": 400,
+      "gemini-3.7-flash": 400, "gemini-3.5-flash": 400 };
+    geminiCostumeByModel = { "gemini-robotics-er-2-preview":
       "Santa Hat and Holiday Wreath" };
-    geminiStatusQueue = [200, 200, 200, 200, 200, 200, 200, 200, 200];
+    geminiStatusQueue = Array(12).fill(200);
     const beforeTier = replies.length;
     const tTier = Date.now();
     await signedPost(photoObj("UsepTier", "evt-tier-1", "token-tier"));
-    assert.strictEqual(replies.length, beforeTier + 1, "tier one reply");
-    assert.ok(Date.now() - tTier >= 350,
-      "weak held until strong returns: " + (Date.now() - tTier) + "ms");
+    assert.strictEqual(replies.length, beforeTier + 1, "race one reply");
+    assert.ok(Date.now() - tTier < 350,
+      "first strong wins, not held: " + (Date.now() - tTier) + "ms");
     const tierOut = replies[replies.length - 1].messages
       .map((m) => m.text).join("\n");
     assert.ok(tierOut.includes("帕底亞烏波（聖誕帽）") &&
       !tierOut.includes("聖誕花圈"),
-      "strong result wins over weak: " + tierOut);
+      "hat+wreath normalized to hat: " + tierOut);
     geminiDelayByModel = {};
     geminiCostumeByModel = {};
-    console.log("Gemini tiered race weak held, strong wins ✓");
+    console.log("Gemini 12 strong first-win + hat/wreath normalize ✓");
 
-    // 9b) 強台全失敗 → 才接受扣住的弱台
-    geminiStatusQueue = [503, 503, 503, 503, 503, 200, 200, 200, 200];
-    const beforeWeak = replies.length;
-    await signedPost(photoObj("UsepWeak", "evt-weak-1", "token-weak"));
-    assert.strictEqual(replies.length, beforeWeak + 1, "weak one reply");
+    // 9b) 單台 400（設定不支援等）→ 其他台搶答，不掉 OCR
+    geminiStatusQueue = [400, 200];
+    const before400 = replies.length;
+    await signedPost(photoObj("Usep400", "evt-400-1", "token-400"));
+    assert.strictEqual(replies.length, before400 + 1, "400 one reply");
     assert.ok(replies[replies.length - 1].messages
       .map((m) => m.text).join("\n")
-      .includes("帕底亞烏波（聖誕帽）"), "weak accepted after strong fail");
-    console.log("Gemini tiered race weak after strong fail ✓");
+      .includes("帕底亞烏波（聖誕帽）"), "400 fallthrough vision result");
+    console.log("Gemini 400 fallthrough ✓");
 
-    // 10) 9 台全失敗 → 才用 GEMINI_MODEL 額外備援（不同模型）
+    // 10) 12 台全失敗 → 才用 GEMINI_MODEL 額外備援（不同模型）
     process.env.GEMINI_MODEL = "gemini-2.5-flash";
-    geminiStatusQueue = [503, 503, 503, 503, 503, 503, 503, 503, 503, 200];
+    geminiStatusQueue = [...Array(12).fill(503), 200];
     const callsBeforeAllFail = geminiCalls.length;
     await signedPost(photoObj("UsepAllFail", "evt-allfail-1",
                               "token-allfail"));
     const allFailCalls = geminiCalls.slice(callsBeforeAllFail);
-    assert.strictEqual(allFailCalls.length, 10,
+    assert.strictEqual(allFailCalls.length, 13,
       "all-fail + env fallback: " + allFailCalls.join(" "));
-    assert.ok(allFailCalls[8].includes("gemini-3.5-flash") &&
-      allFailCalls[9].includes("gemini-2.5-flash") &&
-      !allFailCalls[9].includes("lite"),
-      "env fallback only after 9 fail: " + allFailCalls.join(" "));
+    assert.ok(allFailCalls[11].includes("gemini-3.5-flash") &&
+      allFailCalls[12].includes("gemini-2.5-flash") &&
+      !allFailCalls[12].includes("lite"),
+      "env fallback only after 12 fail: " + allFailCalls.join(" "));
     assert.ok(replies[replies.length - 1].messages
       .map((m) => m.text).join("\n")
       .includes("帕底亞烏波（聖誕帽）"), "env fallback vision result");
     delete process.env.GEMINI_MODEL;
-    console.log("Gemini 9 all-fail -> GEMINI_MODEL fallback ✓");
+    console.log("Gemini 12 all-fail -> GEMINI_MODEL fallback ✓");
     delete process.env.GEMINI_API_KEY;
   }
 
