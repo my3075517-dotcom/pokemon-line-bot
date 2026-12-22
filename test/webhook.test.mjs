@@ -33,6 +33,7 @@ const geminiBodies = []; // 每次 Gemini 請求 body（驗 thinkingLevel 等）
 let geminiStatusQueue = []; // 指定接下來幾次 Gemini 回應狀態（503 重試測試）
 let geminiGate = null; // Promise：卡住 Gemini 回應，模擬相片 webhook 慢
 let geminiDelayByModel = {}; // model 子字串 -> 延遲 ms（對沖測試）
+let geminiCostumeByModel = {}; // model 子字串 -> costume_en（分級搶答測試）
 const geminiCallTimes = []; // 每次 Gemini 啟動時間（對沖間隔驗證）
 const GEO = {
   // San Marcos, California
@@ -389,8 +390,12 @@ global.fetch = async (url, opts) => {
       // 第一個模型 404（下架）→ 應退到下一個模型，不掉 OCR
       return { ok: false, status: 404, text: async () => "not found" };
     }
+    const costumeKey = Object.keys(geminiCostumeByModel)
+      .find((k) => u.includes(k));
     const vision = {
-      species_en: "Wooper", form_en: "Paldea", costume_en: "Holiday Hat",
+      species_en: "Wooper", form_en: "Paldea",
+      costume_en: costumeKey ? geminiCostumeByModel[costumeKey]
+        : "Holiday Hat",
       gender: "♂", weather: "sunny", cp: 513, level: 28,
       iv_percent: 100, iv: [15, 15, 15],
       pvp: [
@@ -3253,6 +3258,20 @@ async function postEvent(text, replyToken, userId) {
     assert.ok(!tangelaParsed.texts[0].includes("聖誕帽"),
       "Tangela output not 聖誕帽: " + tangelaParsed.texts[0]);
 
+    // 聖誕帽＋聖誕花圈同時出現（13:48 Lite 誤判）→ 只留聖誕帽
+    assert.strictEqual(
+      _test.normalizeCostumeName("Santa Hat and Holiday Wreath"),
+      "Santa Hat");
+    assert.strictEqual(
+      _test.normalizeCostumeName("Holiday Wreath"), "Holiday Wreath");
+    const hatWreath = _test.synthesizePhotoReport({
+      species_en: "Wooper", form_en: "Paldean",
+      costume_en: "Santa Hat and Holiday Wreath",
+      cp: 596, level: 35, iv: [15, 15, 15], pvp: [],
+    });
+    assert.ok(hatWreath.startsWith("Paldean Wooper (Santa Hat)"),
+      "hat+wreath keeps hat only: " + hatWreath);
+
     // 信使鳥頭側小蝴蝶結不是花圈：prompt 明示小結 vs 大環，
     // 模型就算誤寫 Holiday Wreath 也要收斂回 Bow；地名 Kramat Pela, Jakarta
     assert.ok(_test.VISION_PROMPT.includes("頭上／側邊小小兩片結") &&
@@ -3370,7 +3389,7 @@ async function postEvent(text, replyToken, userId) {
     const nineModels = ["gemini-helium", "gemini-4-hydrogen",
       "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash-preview",
       "gemini-flash-latest", "gemini-3.5-flash-lite",
-      "gemini-3.1-flash-lite", "gemini-2.5-flash-lite"];
+      "gemini-3.1-flash-lite", "gemini-3.5-flash"];
     assert.strictEqual(geminiCalls.length, 9,
       "9 models launched at once: " + geminiCalls.join(" "));
     nineModels.forEach((m, i) => assert.ok(
@@ -3489,7 +3508,7 @@ async function postEvent(text, replyToken, userId) {
     assert.strictEqual(retryCalls.length, 9,
       "503 still 9 launched: " + retryCalls.join(" "));
     assert.ok(retryCalls[0].includes("gemini-helium") &&
-      retryCalls[8].includes("gemini-2.5-flash-lite"),
+      retryCalls[8].includes("gemini-3.5-flash"),
       "9-model launch order: " + retryCalls.join(" "));
     assert.strictEqual(replies.length, before503 + 1, "503 one reply");
     const out503 = replies[replies.length - 1].messages
@@ -3605,6 +3624,38 @@ async function postEvent(text, replyToken, userId) {
     geminiDelayByModel = {};
     console.log("Gemini 9-model all-at-once race ✓");
 
+    // 9) 弱台先回、強台後回（期限內）→ 用強台結果，不被弱台搶贏
+    geminiDelayByModel = { "gemini-helium": 400, "gemini-4-hydrogen": 400,
+      "gemini-3.8-flash": 400, "gemini-3.6-flash": 400,
+      "gemini-3-flash-preview": 400 };
+    geminiCostumeByModel = { "gemini-3.5-flash-lite":
+      "Santa Hat and Holiday Wreath" };
+    geminiStatusQueue = [200, 200, 200, 200, 200, 200, 200, 200, 200];
+    const beforeTier = replies.length;
+    const tTier = Date.now();
+    await signedPost(photoObj("UsepTier", "evt-tier-1", "token-tier"));
+    assert.strictEqual(replies.length, beforeTier + 1, "tier one reply");
+    assert.ok(Date.now() - tTier >= 350,
+      "weak held until strong returns: " + (Date.now() - tTier) + "ms");
+    const tierOut = replies[replies.length - 1].messages
+      .map((m) => m.text).join("\n");
+    assert.ok(tierOut.includes("帕底亞烏波（聖誕帽）") &&
+      !tierOut.includes("聖誕花圈"),
+      "strong result wins over weak: " + tierOut);
+    geminiDelayByModel = {};
+    geminiCostumeByModel = {};
+    console.log("Gemini tiered race weak held, strong wins ✓");
+
+    // 9b) 強台全失敗 → 才接受扣住的弱台
+    geminiStatusQueue = [503, 503, 503, 503, 503, 200, 200, 200, 200];
+    const beforeWeak = replies.length;
+    await signedPost(photoObj("UsepWeak", "evt-weak-1", "token-weak"));
+    assert.strictEqual(replies.length, beforeWeak + 1, "weak one reply");
+    assert.ok(replies[replies.length - 1].messages
+      .map((m) => m.text).join("\n")
+      .includes("帕底亞烏波（聖誕帽）"), "weak accepted after strong fail");
+    console.log("Gemini tiered race weak after strong fail ✓");
+
     // 10) 9 台全失敗 → 才用 GEMINI_MODEL 額外備援（不同模型）
     process.env.GEMINI_MODEL = "gemini-2.5-flash";
     geminiStatusQueue = [503, 503, 503, 503, 503, 503, 503, 503, 503, 200];
@@ -3614,7 +3665,7 @@ async function postEvent(text, replyToken, userId) {
     const allFailCalls = geminiCalls.slice(callsBeforeAllFail);
     assert.strictEqual(allFailCalls.length, 10,
       "all-fail + env fallback: " + allFailCalls.join(" "));
-    assert.ok(allFailCalls[8].includes("gemini-2.5-flash-lite") &&
+    assert.ok(allFailCalls[8].includes("gemini-3.5-flash") &&
       allFailCalls[9].includes("gemini-2.5-flash") &&
       !allFailCalls[9].includes("lite"),
       "env fallback only after 9 fail: " + allFailCalls.join(" "));
