@@ -1109,8 +1109,9 @@ function ocrCropRects(width, height) {
 }
 // nameLeft 裁切的性別符號誤讀（2026-12-22 烏波 ♂ 實測）：
 // 名稱列左段開頭、物種名前的 ♂ 被 tesseract 讀成貨幣符號
-// ¥／¢／€（實例「¥ 馬波」「¢ 和」「¥miBwm30 CP550」）。
-// 只在 nameLeft 裁切、且符號位於開頭物種名前才認男，
+// ¥／¢／€（實例「¥ 馬波」「¢ 和」「¥miBwm30 CP550」、
+// 「說 ¥ 馬 波 uvw30」符號前帶雜字、物種名被空白拆開）。
+// 只在 nameLeft 裁切、且符號位於物種名前才認男，
 // 全圖/其他裁切出現 ¥¢€ 不算（可能是雜訊/金額）。
 // 雌性變體 ♀／우／o+ 明確出現時以雌性為準，不被貨幣符號蓋掉。
 function genderFromNameLeftCrop(text) {
@@ -1120,14 +1121,13 @@ function genderFromNameLeftCrop(text) {
   if (/♀|우|(?<![A-Za-z0-9])[oO]\+(?![A-Za-z0-9])/.test(firstLine)) {
     return "♀";
   }
-  // 開頭（可帶少量圖示雜訊）貨幣符號/♂，後接物種名（中文或英文）
-  if (/^\s*[^\w\u4e00-\u9fff¥¢€♂♀]{0,3}\s*[¥¢€♂]\s*(?=[\u4e00-\u9fffA-Za-z])/
+  // 符號前可帶雜字（圖示/背景誤讀，如「說 ¥ 馬 波 uvw30」），
+  // 後接物種名（中文可被空白拆開、或英文）；前綴不含數字，
+  // 避免金額形狀「550¥」誤認
+  if (/^[^\d¥¢€♂♀]{0,12}[¥¢€♂]\s*(?=[\u4e00-\u9fff](?:\s*[\u4e00-\u9fff])?|[A-Za-z])/
       .test(firstLine)) {
     return "♂";
   }
-  // 符號不在最開頭、但緊貼中文物種名前（名稱列左段前 16 字內）
-  const head = firstLine.slice(0, 16);
-  if (/[¥¢€♂]\s*(?=[\u4e00-\u9fff]{2,})/.test(head)) return "♂";
   return "";
 }
 // 裁切文字合併：banner 只補 size、nameLeft 補 gender 等空欄，
