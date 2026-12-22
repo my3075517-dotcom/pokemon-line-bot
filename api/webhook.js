@@ -754,6 +754,82 @@ const KNOWN_COSTUMES =
   "Mischief=purple flat hat striped;Froakie:Witch Hat=black pointed witchhat;Frogadier:Witch Hat=black witchhat orange band;Greninja:Witch Hat=black witchhat orange;Rowlet/Dartrix:Hal"+
   "loween=black tophat purple band;;Decidueye:Halloween=black tophat; orange;Floragato:Hat with Liko Pin=cream straw blue band;. If costume worn, costume_en must match one known form for "+
   "that species by visual look; if none match, describe plainly. ";
+
+// OCR 備援裝扮表：直接由上面 KNOWN_COSTUMES（317 種物種:裝扮組合）
+// 解析而來，備援跟視覺模型共用同一份清單、不會兩邊不同步。
+// 格式 Species[/Species]:Costume=造型描述,Costume2=描述;…
+// 描述裡可能有逗號（,NO red hat）或分號（Clone=no costume; jagged
+// black,Straw Hat=…），所以：含 "=" 的逗號段才是新裝扮；沒有 ":"
+// 的分號段是上一組物種的延續（皮卡丘 Straw Hat/Mimikyu Costume
+// 就藏在 Clone 描述的分號後面，漏掉會少 2 種變 315）。
+function parseKnownCostumes(text) {
+  const body = String(text || "")
+    .replace(/^Known costumed forms by species \(Costume=visual look, checked vs game sprites\): /, "")
+    .replace(/\. If costume worn.*$/, "");
+  const table = new Map(); // 物種英文小寫 -> [裝扮英文…]（去重）
+  let speciesList = [];
+  for (const entry of body.split(";")) {
+    const colon = entry.indexOf(":");
+    let costumePart = entry;
+    if (colon >= 0) {
+      speciesList = entry.slice(0, colon).split("/")
+        .map((s) => s.trim()).filter(Boolean);
+      costumePart = entry.slice(colon + 1);
+    }
+    if (!speciesList.length) continue;
+    const costumes = costumePart.split(",")
+      .filter((seg) => seg.includes("="))
+      .map((seg) => seg.slice(0, seg.indexOf("=")).trim()
+        .replace(/\s*\(all sizes\)$/i, ""))
+      .filter(Boolean);
+    for (const sp of speciesList) {
+      const key = sp.toLowerCase();
+      if (!table.has(key)) table.set(key, []);
+      for (const c of costumes) {
+        if (!table.get(key).includes(c)) table.get(key).push(c);
+      }
+    }
+  }
+  return table;
+}
+const OCR_COSTUME_TABLE = parseKnownCostumes(KNOWN_COSTUMES);
+
+// 活動期間已知扮裝（Winter Holiday 實測：OCR 文字看不到裝扮）：
+// 優先於通用表。烏波另有 Fashionable 一種，沒這層會被通用表
+// 誤推成 Fashionable；烏波聖誕帽只在 CP 公式吻合時推（見呼叫處）。
+const OCR_EVENT_COSTUMES = {
+  tangela: "Holiday Wreath",
+  tangrowth: "Holiday Wreath",
+  delibird: "Bow",
+};
+
+// OCR 裝扮推論：文字沒寫裝扮時，物種在表裡只有一種已知裝扮才補；
+// 多種（皮卡丘 80+、伊布 7 種…）不猜、留空靠 OCR 提醒請使用者確認。
+// 地區形態用「形態 物種」查（Paldean Wooper、Galarian Ponyta），
+// 查不到不退回原形態的裝扮，避免阿羅拉形態被套上原形態扮裝。
+function inferOcrCostume(speciesEn, formEn) {
+  if (!speciesEn) return "";
+  const event = OCR_EVENT_COSTUMES[speciesEn.toLowerCase()];
+  if (event && !formEn) return event;
+  if (formEn) {
+    const known = OCR_COSTUME_TABLE.get(
+      (formEn + " " + speciesEn).toLowerCase()) || [];
+    return known.length === 1 ? known[0] : "";
+  }
+  // 形態沒讀到：原形態裝扮＋地區形態裝扮一起算，總共只有一種
+  // 才推（烏波 Fashionable＋帕底亞聖誕帽＝兩種，不猜，聖誕帽
+  // 走 CP 公式那條；只有地區形態有裝扮的如伽勒爾蛇紋熊，
+  // 原形態不套用）。
+  const base = OCR_COSTUME_TABLE.get(speciesEn.toLowerCase()) || [];
+  if (!base.length) return "";
+  const all = new Set(base);
+  for (const form of ["paldean", "alolan", "galarian", "hisuian"]) {
+    for (const c of OCR_COSTUME_TABLE.get(
+        form + " " + speciesEn.toLowerCase()) || []) all.add(c);
+  }
+  return all.size === 1 ? base[0] : "";
+}
+
 const VISION_PROMPT =
   "這是 Pokémon GO 捕捉畫面截圖。性別只認主怪名稱旁實際看見的♀/♂符號，" +
   "看不到或被橫幅蓋住就空字串，絕不依外觀猜；" +
@@ -1564,9 +1640,9 @@ function extractPhotoFields(ocrText) {
   }
   // 裝扮：OCR 文字裡有寫才抽（蔓藤怪（聖誕花圈）、Tangrowth
   // (Holiday Wreath)、蝴蝶結…），長詞優先（聖誕花圈 > 花圈）。
-  // 文字沒寫時，Winter Holiday 期間實測三隻（蔓藤怪/巨蔓藤花圈、
-  // 信使鳥蝴蝶結）OCR 看不到裝扮、輸出一直缺，依已知扮裝補上；
-  // OCR 回覆本來就有「裝扮看不出來請確認」提醒兜底。
+  // 文字沒寫時依 OCR_COSTUME_TABLE（317 種組合）推論：物種只有
+  // 一種已知裝扮才補，多種不猜；OCR 回覆本來就有「裝扮看不出來
+  // 請確認」提醒兜底。
   let costumeEn = "";
   {
     const zhWords = Object.keys(COSTUME_EN)
@@ -1596,22 +1672,23 @@ function extractPhotoFields(ocrText) {
       }
     }
     if (!costumeEn && species) {
-      costumeEn = {
-        Tangela: "Holiday Wreath",
-        Tangrowth: "Holiday Wreath",
-        Delibird: "Bow",
-      }[species.en] || "";
-      // 帕底亞烏波聖誕帽同理（Winter Holiday 已知扮裝、OCR 看不到）；
+      // 帕底亞烏波聖誕帽（Winter Holiday 已知扮裝、OCR 看不到）；
       // 只在 CP＋等級＋IV 公式 exact match 時推論（例 CP531 LV29
       // IV100），欄位缺失/對不上不猜；形態由 normalize 依聖誕帽
       // 判定 Paldean。OCR 回覆的裝扮提醒照舊保留。
-      if (!costumeEn && species.en === "Wooper" && cp != null &&
+      // 要排在通用表前面：烏波在表裡只有 Fashionable 一種，
+      // 先查通用表會把聖誕帽烏波誤推成 Fashionable。
+      if (species.en === "Wooper" && cp != null &&
           level != null && Array.isArray(iv) &&
           calculateCpForFields({
             species_en: "Wooper", form_en: formEn, gender,
             level, iv,
           }) === cp) {
         costumeEn = "Santa Hat";
+      } else {
+        // 通用推論：317 種組合全表，物種只有一種已知裝扮才補
+        // （含活動已知蔓藤怪花圈／信使鳥蝴蝶結），多種不猜。
+        costumeEn = inferOcrCostume(species.en, formEn);
       }
     }
   }
@@ -3533,6 +3610,8 @@ export const _test = {
   normalizeFormName,
   VISION_PROMPT,
   KNOWN_COSTUMES,
+  OCR_COSTUME_TABLE,
+  inferOcrCostume,
   COSTUME_CATALOG,
   clearPhotoDoneConsumed,
   photoMemory,
