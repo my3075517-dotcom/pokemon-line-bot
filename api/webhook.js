@@ -1516,8 +1516,17 @@ function synthesizePhotoReport(rawFields) {
   } else if (f.iv_percent != null) {
     lines.push("IV" + f.iv_percent);
   }
-  // CP 被超巨大／超迷你橫幅蓋住時用等級＋IV 補算；有 CP 不覆蓋
-  const cp = f.cp != null ? f.cp : calculatePhotoCp(f);
+  // CP 核對：物種＋等級＋IV 齊全時公式 CP 為準（橫幅蓋住補算，
+  // 畫面數字誤讀如精靈球數量 601 被當 CP 也校正）；缺等級/IV 才用讀到的
+  const calcCp = calculatePhotoCp(f);
+  let cp = f.cp;
+  if (calcCp != null) {
+    if (cp != null && cp !== calcCp) {
+      console.log("[photo] CP corrected " + cp + " -> " + calcCp +
+        " (" + f.species_en + " LV" + f.level + ")");
+    }
+    cp = calcCp;
+  }
   if (cp != null) lines.push("CP " + cp);
   if (f.level != null) lines.push("Level " + f.level);
   const marks = [f.gender, WEATHER_WORD[f.weather] || ""]
