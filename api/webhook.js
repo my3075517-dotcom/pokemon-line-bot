@@ -698,6 +698,39 @@ const COSTUME_CATALOG =
   "圍巾繞頸、披風在背後、斗篷包住身體；帽子看形狀不要只寫Hat，"+
   "看不出種類才寫Hat/Cap。顏色重要時加顏色如 Red Bow、Blue Scarf。"+
   "多件裝扮用 and 連接，如 Santa Hat and Red Scarf。";
+
+// 全部已知扮裝（Bulbapedia Event Pokémon／9db，約330種）依物種分組，
+// 讓模型先對照該物種真的有的裝扮，不要亂猜。
+const KNOWN_COSTUMES =
+  "Known costumed forms by species: "+
+  "Bulbasaur/Ivysaur/Venusaur:Pikachu Visor,Party Hat;Bulbasaur:Shedinja costume;Venusaur:Clone;"+
+  "Charmander/Charmeleon/Charizard:Friede's Goggles,Pikachu Visor,Party Hat;Charmander:Cubone costume;Charizard:Clone;"+
+  "Squirtle/Wartortle/Blastoise:Pikachu Visor,Party Hat,Sunglasses;Squirtle:Halloween;Blastoise:Clone;"+
+  "Caterpie:Poké Ball Hat;Butterfree:Fashionable;Raticate:Party Hat;"+
+  "Pikachu:Selene hat,Elio hat,Selene beanie,Elio cap,PokéXciting Yellow/Blue/Red/Pink/Turquoise,Hat and Capelet,Astronaut,Orange Hanbok,World Championships 2026,Cosmog Spacesuit,Professor Willow Assistant,Marathon Visor,Fossil,Team Valor/Instinct/Mystic Hat,Baseball Shirt,Lyra/Ethan/Leaf/Red/Serena/Calem hat,Varsity Jacket,Indonesia 2025,Formal/Dapper Yellow/Red/Blue Accents,Kurta,Saree,Rosa/Nate Visor,Hilda/Hilbert hat,WCS 2022/2023/2024,Sun/Moon Crown,Horizons,Batik Shirt,Flying balloons,Akari Kerchief,Rei Cap,Holiday 2023,Dawn/Lucas Hat,Fall 2023,Amethyst/Aquamarine/Malachite/Pyrite/Quartz Crown,Berry Shirt,Cherry Blossoms,May Bow,Brendan Hat,Party Top Hat,Shaymin Scarf,Cake Costume,TCG Hat,Gracidea,Flying Okinawa,Halloween Mischief,GO Fest 2021,New Year Hat,Winter Carnival,Explorer,World Cap,Lucario/Rayquaza/Umbreon/Charizard Hat,Flower Hat,Safari,Party Hat 2020,Clone,Straw Hat,Mimikyu Costume,Beanie,Detective,Fragment Hat,Flower Crown,Summer,Original Cap,Party Hat,Witch Hat,Santa Hat;"+
+  "Raichu:Holiday 2023,Cherry Blossoms,New Year,World Cap,Beanie,Detective,Fragment Cap,Flower Crown,Summer,Original Cap,Party/Witch/Santa Hat;"+
+  "Nidorino:Party Hat;Nidoqueen/Nidoking:Crown;Vulpix/Ninetales:Spooky Festival;Jigglypuff/Wigglytuff:Ribbon;"+
+  "Zubat/Golbat/Crobat:Top Hat;Diglett/Dugtrio:Fashionable Hat;Psyduck:Swim Ring,Holiday Attire;Golduck:Holiday;"+
+  "Machamp:Modern Jacket;Ponyta/Rapidash:Candela motif;Ponyta Galarian:GO Fest;Slowpoke:Hat,2020/2021 glasses;Slowking:2022;"+
+  "Grimer/Muk:Party Hat;Gengar:Fall,Halloween,Spooky Festival,Party Hat;Cubone/Marowak:Cempasúchil Crown;"+
+  "Chansey/Blissey/Happiny:Flower Crown;Tangela/Tangrowth:Holiday Wreath;Electabuzz/Elekid/Electivire:Spark motif;"+
+  "Lapras:Blanche motif,Scarf;Ditto:Cap,Hat;Snorlax:Studded Jacket,Night Cap,Cowboy Hat;Dragonite:Fashionable;"+
+  "Eevee:Sun/Moon Crown,Explorer Hat,Cherry Blossoms,Holiday,Party Hat,Flower Crown;"+
+  "Vaporeon/Jolteon/Flareon/Leafeon/Glaceon/Sylveon:Explorer Hat,Cherry Blossoms,Holiday,Flower Crown;"+
+  "Espeon:Day Scarf,Explorer Hat,Cherry Blossoms,Holiday,Flower Crown;Umbreon:Night Scarf,Explorer Hat,Cherry Blossoms,Holiday,Flower Crown;"+
+  "Aerodactyl:Satchel;Hoothoot/Noctowl:New Year;Pichu:Cherry Blossoms,New Year,Flower Crown,Summer,Beanie,Original Cap,Party/Witch/Santa Hat;"+
+  "Togepi/Togetic/Togekiss:Flower Crown;Sudowoodo:Holiday;Wooper:Fashionable;Paldean Wooper:Santa Hat;Clodsire:Holiday;Quagsire:Fashionable;"+
+  "Wobbuffet:Party Hat;Sneasel:Fashion;Teddiursa/Ursaring/Ursaluna:Witch Hat;Galarian Corsola:Pink Sunglasses;"+
+  "Delibird:Bow;Stantler:Holiday;Smoochum:Bow;Zigzagoon Galarian:GO Fest;Wurmple:Party Hat;Kirlia:Top Hat;"+
+  "Gardevoir/Flygon:GO Fest;Slakoth/Vigoroth/Slaking:Visor;Sableye:Halloween;Duskull/Dusclops/Dusknoir:Cempasúchil Crown;"+
+  "Absol/Minccino/Cinccino:Fashionable;Spheal:Holiday;Turtwig/Chimchar/Piplup:Dawn/Lucas Hat;Piplup/Drifblim:Halloween Mischief;"+
+  "Shinx:Top Hat;Buneary/Lopunny:Flower Crown;Croagunk/Toxicroak:Backwards Cap;Blitzle:Fashionable;"+
+  "Cottonee/Whimsicott:Flower Crown;Cubchoo/Beartic:Holiday;Froakie/Frogadier/Greninja:Witch Hat;"+
+  "Dedenne:Holiday Attire;Noibat/Noivern:Headband;Rowlet/Dartrix/Decidueye:Halloween;Charjabug/Vikavolt:Holiday;"+
+  "Bewear:Wilderness Cape;Wooloo/Dubwool:Holiday Attire;Sinistea/Polteageist:Bow;Falinks:Train;"+
+  "Floragato:Hat with Liko Pin;Gimmighoul:Anniversary Coin. "+
+  "If the Pokémon wears a costume, costume_en must match one known form for that species; "+
+  "choose the closest visual match; if none match, describe the item plainly. ";
 const VISION_PROMPT =
   "這是 Pokémon GO 捕捉畫面截圖。仔細看主怪名稱旁的性別符號、" +
   "LVL 等級、右上天氣加成圖示、地區形態外觀與裝扮。" +
@@ -708,7 +741,7 @@ const VISION_PROMPT =
   "（如蔓藤怪、巨蔓藤的聖誕花圈），絕對不要寫 Santa Hat。" +
   "花圈只有大環圍住頭或身體才算；頭上／側邊小小兩片結加中間結是 Bow 蝴蝶結" +
   "（如信使鳥），不是花圈，絕對不要寫 Holiday Wreath。" +
-  COSTUME_CATALOG +
+  COSTUME_CATALOG + KNOWN_COSTUMES +
   "只回 JSON，不要其他文字：" +
   '{"species_en":"主怪英文名（不含地區前綴）",' +
   '"form_en":"地區形態英文 Paldean/Alolan/Galarian/Hisuian，無則空字串",' +
@@ -2119,6 +2152,7 @@ export const _test = {
   normalizeCostumeName,
   normalizeFormName,
   VISION_PROMPT,
+  KNOWN_COSTUMES,
   COSTUME_CATALOG,
   clearPhotoDoneConsumed,
   photoMemory,
