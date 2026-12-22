@@ -1281,9 +1281,12 @@ async function ocrCrop(buf, rect) {
 // 性別符號顏色判定（2026-12-22 使用者提供男女參考圖）：
 // 名稱列物種名左邊 ♂ 是亮藍色、♀ 是粉紅色，OCR 讀符號常誤讀
 // （¥¢€/우），改用 sharp 採樣該區像素數藍/粉，顏色決定性別，
-// 判不出才 fallback OCR 文字。區域 x18–24% y31–35%（參考圖實測：
-// 男圖藍 187/粉 0、女圖藍 0/粉 338，嚴格門檻避開深藍名稱列背景）
-const GENDER_COLOR_REGION = { x0: 0.18, x1: 0.24, y0: 0.31, y1: 0.35 };
+// 判不出才 fallback OCR 文字。區域 x14–28% y30.5–35%：符號位置
+// 隨物種名長度移動（實測烏波♂ x22–24%、信使鳥♀ x19–24%、
+// 蛋蛋♀ x24–26.2%，舊區 x18–24% 切掉蛋蛋符號只剩粉 2）；
+// 下緣 35% 避開下方 IV 紅字。實測新區：男藍285/粉0、
+// 女藍0/粉798、蛋蛋藍0/粉154。嚴格門檻避開深藍名稱列背景。
+const GENDER_COLOR_REGION = { x0: 0.14, x1: 0.28, y0: 0.305, y1: 0.35 };
 function genderColorRect(width, height) {
   if (!width || !height) return null;
   const left = Math.floor(GENDER_COLOR_REGION.x0 * width);
@@ -1308,8 +1311,12 @@ function countGenderColorPixels(data, channels) {
   }
   return { blue, pink };
 }
-function genderFromColorCounts(blue, pink) {
-  const MIN = 25, RATIO = 2.5;
+function genderFromColorCounts(blue, pink, totalPixels) {
+  const MIN = 12, RATIO = 2.5;
+  // 特尺橫幅圖性別未顯示，採樣區是藍天（實測藍 1804–4494，
+  // 佔區 17–44%），符號本身只佔 1.5–8%；佔比過高是背景不判，
+  // 交給第二張截圖合併，避免橫幅圖誤判 ♂ 蓋掉真性別
+  if (totalPixels && Math.max(blue, pink) > totalPixels * 0.12) return "";
   if (blue >= MIN && blue >= pink * RATIO) return "♂";
   if (pink >= MIN && pink >= blue * RATIO) return "♀";
   return "";
@@ -1323,7 +1330,8 @@ async function genderByColor(buf) {
     .extract(rect).removeAlpha().raw()
     .toBuffer({ resolveWithObject: true });
   const { blue, pink } = countGenderColorPixels(data, info.channels);
-  return { gender: genderFromColorCounts(blue, pink), blue, pink };
+  const total = info.width * info.height;
+  return { gender: genderFromColorCounts(blue, pink, total), blue, pink };
 }
 
 // 天氣加成圖示判定（2026-12-22 信使鳥起風／烏波陰天實例）：
