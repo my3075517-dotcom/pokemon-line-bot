@@ -1698,7 +1698,11 @@ function weatherIconScores(stats) {
   const gw = s.glyphW || 0, gh = s.glyphH || 0, ring = s.glyphRing || 0;
   const radial = gw > 1.2 && gh > 1.0;
   const flat = gh > 0 && gh < 0.9;
-  const kite = gw > 0 && gw < 1.05 && gh > 0.9;
+  // 起風風箏窄高（實測 glyphW .82-.85）；雪天雪人兩圓疊
+  // 較寬（glyphW 1.0/glyphH 1.43/ring .39，2026-12-23
+  // 信使鳥雪天實測曾被 kite 條件誤判起風）
+  const kite = gw > 0 && gw < 0.9 && gh > 0.9;
+  const snowman = gw >= 0.92 && gw <= 1.15 && gh > 1.3 && ring > 0.3;
   return {
     sunny: (s.yellow || 0) + (radial ? ring : ring * 0.2) -
       (flat ? (s.grey || 0) * 0.5 : 0),
@@ -1708,7 +1712,8 @@ function weatherIconScores(stats) {
     // 起風圖騰是青綠漩渦＋淺青高光，淺藍計數會灌給雪；
     // 有飽和青綠就扣雪分（信使鳥實測 teal .072/pale .087，
     // 舊算法雪 .101 反壓起風 .072 而判不出）
-    snow: (s.paleBlue || 0) - (s.teal || 0) + (radial ? ring * 0.5 : 0),
+    snow: (s.paleBlue || 0) - (s.teal || 0) +
+      (snowman ? ring * 0.2 : radial ? ring * 0.5 : 0),
     windy: (s.teal || 0) + (kite ? 0.05 : 0),
     cloudy: (s.grey || 0) * ((s.greyBands || 0) <= 3 ? 1 : 0.4) *
       (flat ? 1.5 : radial ? 0.3 : 1),
