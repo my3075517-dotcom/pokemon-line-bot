@@ -674,9 +674,7 @@ const COSTUME_CATALOG =
   "Witch Hat巫師帽(黑寬簷尖頂)、Detective Hat偵探帽、Straw Hat草帽、"+
   "Flower Crown花冠(小花繞頭頂一圈)、Top Hat高禮帽、Cowboy Hat牛仔帽、"+
   "Explorer Hat探險帽、Chef Hat廚師帽、Sailor Hat水手帽、Beanie毛帽、"+
-  "Baseball Cap棒球帽(前帽簷)、Ash/Original/Hoenn/Sinnoh/Unova/Kalos/"+
-  "Alola/Galar/Paldea/World Cap小智各世代帽子、Rayquaza/Umbreon/Charizard/"+
-  "Mimikyu/Slowpoke/Magikarp/Ditto/Eevee/Pikachu Hat寶可夢造型帽；"+
+  "Baseball Cap棒球帽(前帽簷)、Ash/World Cap小智帽、寶可夢造型帽；"+
   "頭飾 Holiday Wreath聖誕花圈(白蓬鬆環+星星/彩球/拐杖糖)、Flower Wreath花圈、"+
   "Flower Lei夏威夷花環(花串掛頸)、Crown皇冠、Tiara頭冠、Bow蝴蝶結(頭上/側邊小小兩片結+中間結)、"+
   "Hair Bow蝴蝶結髮飾、Ribbon緞帶(長條垂落)、Bow Tie領結(頸前小結)、"+
@@ -689,19 +687,18 @@ const COSTUME_CATALOG =
   "Santa Costume聖誕裝、Elf Costume精靈裝、Halloween Costume萬聖節裝扮、"+
   "Mimikyu Costume謎擬Q裝扮、Cosplay角色扮演、Rock Star搖滾明星、Pop Star流行巨星、"+
   "Belle貴婦、PhD博士、Libre摔角手、Detective偵探、Flying飛行、Surfing衝浪；"+
-  "配件 Swim Ring/Floatie游泳圈、Surfboard衝浪板、Balloon氣球、"+
+  "配件 Swim Ring游泳圈、Surfboard衝浪板、Balloon氣球、"+
   "Anniversary Balloons週年氣球、Backpack背包、Umbrella雨傘、Parasol陽傘、"+
-  "Bouquet花束、Candy Cane拐杖糖、Ornament裝飾球、Lantern燈籠、Medal獎牌。"+
+  "Bouquet花束、Candy Cane拐杖糖、Ornament裝飾球、Lantern燈籠。"+
   "區分：花冠是頭頂小花圈、花圈只有蓬鬆大環圍住頭/身體才算、夏威夷花環掛脖子；"+
   "蝴蝶結是頭上或側邊小小兩片結加中間結、沒有環繞的環（如信使鳥頭側小蝴蝶結），絕對不要寫 Holiday Wreath；"+
   "緞帶是長條、領結在頸前；墨鏡深色、眼鏡透明、護目鏡貼臉；"+
   "圍巾繞頸、披風在背後、斗篷包住身體；帽子看形狀不要只寫Hat，"+
-  "看不出種類才寫Hat/Cap。顏色重要時加顏色如 Red Bow、Blue Scarf。"+
-  "多件裝扮用 and 連接，如 Santa Hat and Red Scarf。";
+  "看不出才寫Hat/Cap。顏色重要時加顏色。多件用 and 連接。";
 
 // 全部已知扮裝＋造型描述（逐隻對照遊戲 sprite：PokeMiners pogo_assets、
 // Pokémon GO Wiki、Pokémon Database、GogoRaid、Leek Duck、官方 Winter Holiday 圖；
-// PokéXciting Yellow 無 sprite 為名稱推測）。約317種組合。
+// PokéXciting Yellow 無 sprite 為名稱推測）。330種組合。
 const KNOWN_COSTUMES =
   "Known costumed forms by species (Costume=visual look, checked vs game sprites): Nidorino/Grimer/Muk/Gengar:Party Hat=red cone white dots;Nidoqueen/Nidoking:Crown=gold;Vulpix/Nineta"+
   "les:Spooky Festival=black bat-wing;Jigglypuff/Wigglytuff:Ribbon=light-blue gingham bow;Zubat:Top Hat=black tophat+purple;Golbat/Crobat:Top Hat=black tophat+purple bow;Diglett:Fashi"+
@@ -709,11 +706,11 @@ const KNOWN_COSTUMES =
   "red-green;Machamp:Modern Jacket=brown-white open draped;Ponyta/Rapidash:Candela motif=red bandana neck;Galarian Ponyta/Galarian Zigzagoon/Gardevoir:GO Fest=white Meloetta;Slowpoke:"+
   "Hat=brown cowboy,2020 glasses=red novelty shaped 2020;Slowbro:2021 glasses=red-white novelty shaped;Slowking:2022 glasses=red novelty shaped;Gengar:Fall=white mini tophat+orange,Ha"+
   "lloween=black-gold witchhat and,Spooky Festival=black;Cubone/Marowak:Cempasúchil Crown=orange-red marigolds atop;Chansey/Blissey/Happiny/Togepi/Togetic/Togekiss:Flower Crown=pink-w"+
-  "hite-yellow;Tangela:Holiday Wreath=white garland ring+yellow star+candy cane,NO red hat;Tangrowth:Holiday Wreath=two white garlands+star+candy cane,NO red hat;Electabuzz/Elekid:Spa"+
+  "hite-yellow;Tangela:Holiday Wreath=white light-string garland+yellow star+candy cane,NO red hat;Tangrowth:Holiday Wreath=two white light garlands+star+candy cane,NO red hat;Electabuzz/Elekid:Spa"+
   "rk motif=yellow-black;Electivire:Spark motif=yellow-black armband+one;Lapras:Blanche motif=pink star hairpin beside,Scarf=blue striped bow neck;Ditto:Cap=white blue circular logo,H"+
   "at=white-yellow bucket grey;Snorlax:Studded Jacket=black leather silver,Night Cap=blue nightcap+white,Cowboy Hat=brown;Dragonite:Fashionable=black shades+black bowtie;Aerodactyl:Sa"+
   "tchel=brown strap neck;Hoothoot:New Year=gold tophat+gold bowtie;Noctowl:New Year=gold tophat;Sudowoodo:Holiday=teal light garland;Wooper/Quagsire:Fashionable=dark grey knit beanie"+
-  ";Paldean Wooper:Santa Hat=red pointed+white fur trim;Clodsire:Holiday=red Santahat+white fur;Wobbuffet/Wurmple:Party Hat=teal-green striped cone;Sneasel:Fashion=black knit beanie+b"+
+  ";Paldean Wooper:Santa Hat=red pointed+white fur trim;Clodsire:Santa Hat=red Santahat+white fur trim;Wobbuffet/Wurmple:Party Hat=teal-green striped cone;Sneasel:Fashion=black knit beanie+b"+
   "lack;Teddiursa/Ursaring:Witch Hat=floppy purple-pink;Ursaluna:Witch Hat=purple witchhat;Galarian Corsola:Pink Sunglasses=round shades over eyes;Delibird:Bow=tiny red-green bow on c"+
   "rest only;Stantler:Holiday=red collar with gold bells;Smoochum:Bow=black atop blonde hair;Kirlia:Top Hat=black bowler black bowtie;Flygon:GO Fest=white Meloetta hat;Slakoth/Vigorot"+
   "h/Slaking:Visor=light-blue white cap;Sableye:Halloween=purple pointed;Duskull:Cempasúchil Crown=orange marigold atop skull;Dusclops/Dusknoir:Cempasúchil Crown=orange marigolds;Abso"+
@@ -722,7 +719,7 @@ const KNOWN_COSTUMES =
   " flowers atop;Whimsicott:Flower Crown=orange-pink-yellow;Cubchoo/Beartic:Holiday=light-blue neck;Dedenne:Holiday Attire=red-white scarf cape+red;Eevee/Vaporeon/Jolteon/Flareon/Espe"+
   "on/Umbreon/Leafeon/Glaceon/Sylveon:Explorer Hat=cream pith-helmet safari,Cherry Blossoms=two big pink sakura,Holiday=green cap+red holly,NOT Santa,Flower Crown=many tiny pastel flo"+
   "wers;Eevee:Sun Crown=gold tiara+round,Moon Crown=blue-silver tiara+bright,Party Hat=tall red cone pale;Espeon:Day Scarf=orange-yellow neck brown;Umbreon:Night Scarf=dark-blue neck "+
-  "tail+white;Noibat:Headband=dark grey across;Noivern:Headband=same dark between;Charjabug:Holiday=red ribbon bow +gift-wrap;Vikavolt:Holiday=red ribbon bow on back;Bewear:Wilderness"+
+  "tail+white;Glaceon:Undersea Holiday=blue snowflake cape+red-green bowtie,NO cap;Noibat:Headband=dark grey across;Noivern:Headband=same dark between;Charjabug:Holiday=red ribbon bow +gift-wrap;Vikavolt:Holiday=red ribbon bow on back;Bewear:Wilderness"+
   " Cape=tan scarf-cape flowing;Wooloo:Holiday Attire=red Santa;Dubwool:Holiday Attire=red cap between;Sinistea:Bow (Phony)=dark purple beneath,Bow (Antique)=same dark purple beneath;"+
   "Polteageist:Bow (Phony)=dark purple front center,Bow (Antique)=same dark purple front;Falinks:Train=black locomotive and;Gimmighoul:9th Anniversary Coin=yellow behind back+number,1"+
   "0th Anniversary Coin=yellow behind back+number;Mewtwo:Armored=full dark grey-black;Pumpkaboo:Spooky Festival (all sizes)=black tophat+pink bowtie;Gourgeist:Spooky Festival (all siz"+
@@ -735,11 +732,11 @@ const KNOWN_COSTUMES =
   "al Yellow Accents=black suit+tall,Formal Red Accents=black suit+tall,Formal Blue Accents=black suit+tall,Dapper Yellow Accents=black,Dapper Red Accents=black,Dapper Blue Accents=bl"+
   "ack,Kurta=blue long tunic+gold vest,Saree=pink drape+gold,Rosa Visor=white-pink headband+pink,Nate Visor=red headband+white ball,Hilda hat=white-pink cap+pink,Hilbert hat=red-black"+
   " cap+black,WCS 2022=blue tophat+red band+blue,WCS 2023=pale short shirt+Pikachu,WCS 2024=blue snorkel,Sun Crown=gold orange medallion,Moon Crown=blue crescent forehead,Horizons=whi"+
-  "te captain cap+black,Batik Shirt=brown-black-cream diagonal,Flying balloons=below multicolored pastel,Akari Kerchief=white headscarf+tied,Rei Cap=red flat rounded top+no,Dawn Hat=w"+
+  "te captain cap+black,Batik Shirt=brown-black-cream diagonal,Flying=yellow-green-blue-pink balloons,Flying 5th Anniversary=gold 5+rainbow balloons,Flying Green=yellow-green-pink balloons,Flying Purple=yellow-pink-purple balloons,Flying Orange=orange-green-blue balloons,Flying Red=red-yellow-white-blue balloons,Akari Kerchief=white headscarf+tied,Rei Cap=red flat rounded top+no,Dawn Hat=w"+
   "hite beanie cap+pink,Lucas Hat=red flat cap+blue-white,Fall 2023=orange pumpkin-pattern,Amethyst Crown=tiara purple-pink gem,Aquamarine Crown=tiara cyan-blue gem,Malachite Crown=ti"+
-  "ara green gem forehead,Pyrite Crown=tiara gold-yellow gem,Quartz Crown=tiara pink gem forehead,Berry Shirt=green T-shirt+yellow-pink,May Bow=red-white bandana bowtied,Brendan Hat=b"+
+  "ara green gem forehead,Pyrite Crown=tiara gold-yellow gem,Quartz Crown=tiara pink gem forehead,Libre=red-white luchador mask+cape,Rock Star=black-red rock outfit,Pop Star=pink idol dress+bow,PhD=black graduation cap+gown,Kariyushi Shirt=floral Okinawa shirt,Purple Flower Shirt=purple floral,Blue Citrus Shirt=blue citrus,Berry Shirt=green T-shirt+yellow-pink,May Bow=red-white bandana bowtied,Brendan Hat=b"+
   "lack-white bandana,Party Top Hat=black tophat+gold,Shaymin Scarf=red-pink neck+brown,Cake Costume=white layered,TCG Hat=blue cap+white card-game,Gracidea=single pink flower beside,"+
-  "Flying Okinawa=below red-orange-yellow,Halloween Mischief=purple tophat+ghost,GO Fest 2021=white Meloetta,Winter Carnival=black tophat+white,Explorer=gray pith helmet+brown,Lucario"+
+  "Flying Okinawa=red-orange-yellow balloons,Halloween Mischief=purple tophat+ghost,GO Fest 2021=white Meloetta,Winter Carnival=black tophat+white,Explorer=gray pith helmet+brown,Lucario"+
   " Hat=blue-black hood+tall blue,Rayquaza Hat=green hood+yellow,Umbreon Hat=black hood+yellow-ringed,Charizard Hat=orange hood+horns+blue,Flower Hat=flat colorful,Safari=dark olive f"+
   "lat cap,Party Hat 2020=red cone cone+white stars,Clone=no clothing; jagged black,Straw Hat=tan wide brim+red band,Mimikyu Costume=cream rag scribbled;Pikachu/Raichu:Holiday 2023=Sa"+
   "ntahat+holly+wreath,World Cap=red-black black,Detective=brown deerstalker cap+ear,Fragment Hat=black cap+white circled;Pichu/Pikachu/Raichu:Cherry Blossoms=pink clustered beside he"+
@@ -755,7 +752,7 @@ const KNOWN_COSTUMES =
   "loween=black tophat purple band;;Decidueye:Halloween=black tophat; orange;Floragato:Hat with Liko Pin=cream straw blue band;. If costume worn, costume_en must match one known form for "+
   "that species by visual look; if none match, describe plainly. ";
 
-// OCR 備援裝扮表：直接由上面 KNOWN_COSTUMES（317 種物種:裝扮組合）
+// OCR 備援裝扮表：直接由上面 KNOWN_COSTUMES（330 種物種:裝扮組合）
 // 解析而來，備援跟視覺模型共用同一份清單、不會兩邊不同步。
 // 格式 Species[/Species]:Costume=造型描述,Costume2=描述;…
 // 描述裡可能有逗號（,NO red hat）或分號（Clone=no costume; jagged
@@ -919,7 +916,8 @@ const VISION_PROMPT =
   "天氣只認畫面上的天氣加成圖示，藍天／背景不算，沒有圖示就空字串。" +
   "裝扮照目錄該物種的 exact name 選；Delibird 只有 Bow，" +
   "絕不寫 Winter/Holiday/Winter 2020。不要輸出屬性/type/types，系統自己判。" +
-  "畫面中央若有體型橫幅文字要讀：超巨大！/It's huge! 是 XXL，超迷你！/It's tiny! 是 XXS；" +
+  "體型橫幅看到部分字也算：超巨／巨大／超巨大！/It's huge! 是 XXL，" +
+  "超迷／迷你／超迷你！/It's tiny! 是 XXS；迷你龍／迷你冰／迷你芙是物種名不是橫幅。" +
   "覆蓋層若顯示 HXXL/WXXL 等身高體重標記照抄。沒有就不要猜體型。" +
   "裝扮照實際穿戴物品判斷，不要看到節慶裝扮就一律寫聖誕帽：" +
   "只有頭上戴紅色尖頂、白色毛邊／毛球的帽子才是 Santa Hat" +
@@ -934,7 +932,7 @@ const VISION_PROMPT =
   '"form_en":"地區形態英文 Paldean/Alolan/Galarian/Hisuian，無則空字串",' +
   '"costume_en":"裝扮英文照目錄 exact name；紅色聖誕帽寫 Santa Hat，大環白花圈加星星／拐杖糖寫 Holiday Wreath，信使鳥頭側小蝴蝶結只寫 Bow，無則空字串","gender":"名稱旁實際♂/♀符號，看不到空字串",' +
   '"weather":"有天氣加成圖示才 sunny/rainy/partly/cloudy/windy/snow/fog，否則空字串",' +
-  "\"size\":\"XXL（超巨大！/It's huge!）/XXS（超迷你！/It's tiny!）/HXXL/WXXL 等標記照抄，無則空字串\"," +
+  "\"size\":\"XXL/XXS/HXXL/WXXL 等標記照抄，無則空字串\"," +
   '"cp":數字,"level":數字,"iv_percent":數字,"iv":[攻,防,體],' +
   '"pvp":[{"species_en":"該列標籤的寶可夢英文名（主怪或進化型，照畫面逐列填）",' +
   '"league":"GL/UL/ML/LL","rank":數字}]}';
@@ -1762,26 +1760,48 @@ async function weatherByIcon(buf, fields) {
 // ≥.168；12 張非橫幅兩模板最高 .228。合成超迷你（alpha .55
 // 疊非橫幅背景）XXS .371–.424、差距 ≥.107。門檻：勝者 ≥.34
 // 且領先 ≥.10 才判，否則不猜（一張非特尺不亂加）。
+// 部分字形（2026-12-23 使用者：都要看、有符號即可）：橫幅一邊
+// 被寶可夢／背景吃掉時全模板分數被稀釋，另比對兩字片段
+// 左段「超巨／超迷」(x0–58) 與右段「巨大／迷你」(x29–88)。
+// 20 張範例圖實測：14 張非橫幅片段最高 .245、領先最高 .056；
+// 6 張超巨大橫幅左段 .334–.729、右段 .427–.852、同段領先
+// 左 ≥.125／右 ≥.213。片段門檻：勝者 ≥.29 且同段領先 ≥.08，
+// 左右段判出不同體型視為衝突不判。單字「超」兩邊共用、
+// 「巨／迷」單字非橫幅最高 .298，都不單獨判。
 const SIZE_BANNER_TEMPLATE_W = 107, SIZE_BANNER_TEMPLATE_H = 30;
 const SIZE_BANNER_TEMPLATES = {
   XXL: "AAAAAAAAAj8/AgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAk3Nw0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAL//8LAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAL///OgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAv//wsAAAAASu/v7+/v7+/v7+/v79IAAAAAICcnJycnJycnJycnJycnJycnJycnJycnJwMAAAAAAAAAAAAAAAAAAAAz//80AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAC///CwAAAABP////////////////1AAAAADP////////////////////////////////EwAAAAAAAAAAAAAAAAAAADf//y4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD5fXz0AAAAAAAAL//8LAAAAAAAAAAAv/+0BAAAAXf/HAAAAAM////////////////////////////////8TAAAAAAAAAAAAAAAAAAAAPP//KQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAApP//nwAAz//////////////LAAAAAGX/tAAAAABu/7gAAAAAAAAAw/+TAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABK//8bAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACg//+bAADP/////////////8sAAAAAof96AAAAAID/pwAAAAAAAADD/5MAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAF7//wcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJv//5YAAAAAAAAL//8LAAAAAAAAABb3/SYAAAAAnP+NAAAAAAAAAMP/kwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAc//xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlf//kQAAAAAAAAv//wsAAAAAAAAAjv+tAAAAAADA/3MAAAAAAAAAw/+TAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACH/9wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACJ//+EAAAAAAAAC///CwAAAAAAAFv/+zMAAAAAE/X/RQAAAAAAAADD////////////////////////fwAAAAAAAApLS0tLS0tLS0tLS7f/2ktLS0tLS0tLS0tLSxIAAAAAAAAAAAAAAAAAAHz//3cAc////////////////2Z4+v9xAADD2tX3//INAAAAAAAAAMP///////////////////////9/AAAAAAAAI///////////////////////////////////PwAAAAAAAAAAAAAAAAAAcP//awBz////////////////7///oQAAAI7////gUwAAAAAAAAAAw/+pMzMzMzMzMzMzMzMzMzPZ/38AAAAAAAAj//////////////////////////////////8/AAAAAAAAAAAAAAAAAABj//9eAAULCwsLC6T/ZwsLCwtw/4QBAAAAAAcMBAAAAAAAAAAAAADD/5MAAAAAAAAAAAAAAAAAAM//fwAAAAAAAAAAAAAAAAAAAAAAKf////oXAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFf//1IAAAAAAAAAn/9fAAAAAAA1AAAAAAAAAAAAAAAAAAAAAAAAAMP/kwAAAAAAAAAAAAAAAAAAz/9/AAAAAAAAAAAAAAAAAAAAAAB0//78/3UAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAASv//RQAABS4fAACf/18AAAAAAEXf39/f39/f39/f3zQAAAAAAAAAw/+TAAAAAAAAAAAAAAAAAADP/38AAAAAAAAAAAAAAAAAAAAAAL7/xrD/2QAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA+//85AAAd/+kAAJ//XwAAAAAAT///////////////OwAAAAAAAADD/5MAAAAAAAAAAAAAAAAAAM//fwAAAAAAAAAAAAAAAAAAAAAO+v9xR///PgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADH//ywAACX/3wAAn/9fAAAAAABP/88AAAAAAAAD//87AAAAAAAAAMP/kwAAAAAAAAAAAAAAAAAAz/9/AAAAAAAAAAAAAAAAAAAAAFv//x4B3P+jAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJf//IAAALf/WAACf////////F0//zwAAAAAAAAP//zsAAAAAAAAAw/+oLy8vLy8vLy8vLy8vLy/Y/38AAAAAAAAAAAAAAAAAAAAAy//IAAB1//suAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY//8TAAA2/8wAAJ////////8XT//PAAAAAAAAA///OwAAAAAAAADD////////////////////////fwAAAAAAAAAAAAAAAAAAAET//2cAABT2/8UBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAz//wcAAEf/zwAAn/9fAAAAAABP/88AAAAAAAAD//87AAAAAAAAAMP///////////////////////9/AAAAAAAAAAAAAAAAAAAE1P/kBwAAAHz//2QAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAW9vAAAAXf/+GwCf/18AAAAAAE//zwAAAAAAAAP//zsAAAAAAAAAw/+TAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHf//2cAAAAABtf/7RQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABz//+CAJ//XwAAAAAAT//PAAAAAAAAA///OwAAAAAAAADD/5MAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA9+//HAgAAAAAAQP//uAYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAI////Ajn/9fAAAAAABP//////////////87AAAAAAAAAMP/kwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIuj/9SsAAAAAAAAAoP//rwQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwP/b/9Wt/18AAAAAAEfj4+Pj4+Pj4+Pj4zUAAAAAAAAAw/+TAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACjk//9WAAAAAAAAAAAPzv//qAIAAAAAAAAAAAAAAAAAAAAAAABE4+FAAALy/ynA////XwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADD/5MAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABD6v//egAAAAAAAAAAAAAV1///owgAAAAAAAAAAAAAAAAAAAAAANL//80AMv/oABLV///amGMzIhYLAQAAAAAAAAAAAAACBwAAD///////////////////////////////////AwAAAAAGiP7//3MAAAAAAAAAAAAAAAAb3///0y4AAAAAAAAAAAAAAAAAAAAA1P//zwCa/6YAAAZw7f///////////Pv5+fn6+/z9///OAQAP//////////////////////////////////8DAAACXN7///JZAAAAAAAAAAAAAAAAAAAj2f//+5odAAAAAAAAAAAAAAAAAABJ5eNED/b/QwAAAAAQWZHK+P///////////////////2QAAAM7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7OwAAAGH////KJAAAAAAAAAAAAAAAAAAAAAAIivz//VMAAAAAAAAAAAAAAAAAAAAAAAAAVMoBAAAAAAAAAAAADyAmKysrKysrKysrKysrCQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAI7iXgEAAAAAAAAAAAAAAAAAAAAAAAAANNKFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAABQUAAAAAAAAAAAAAAAAAAAAAAAAA",
   XXS: "AAAAAAAAAj8/AgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIBAAAAAAEDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAL//8LAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSivgUAAAAAAAAAAAAAAFbTrwAAAAAAAAAAAAAAAAAAAAAAVuaSAAAAL/K2EAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAv//wsAAAAASu/v7+/v7+/v7+/v79IAAAAAJO//nwAAAAAANicAAAAAZ//TAAAAAAavXAkAAAAAAAAAAAC+/6kAAABy/+EAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAC///CwAAAABP////////////////1AAAAAAASv3/dwAAAIX/vAAAAABn/9MAAAAAXf/2GAAAAAAAAAAAKP//PwAAALX/lwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD5fXz0AAAAAAAAL//8LAAAAAAAAAAAv/+0BAAAAXf/HAAAAAAAAfv/8PwAAI/v/RgAAAGf/0wAAAADL/48AAAAAAAAAAACU/9UAAAAJ8/9NAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAApP//nwAAz//////////////LAAAAAGX/tAAAAABu/7gAAAAAAAACwf/dBAAAnP/PAQAAZ//TAAAAO//3GQAAAAAAAAAAH/n/YQAAAFX/+AsAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACg//+bAADP/////////////8sAAAAAof96AAAAAID/pwAAAAAAAAAeyC4AAAAg+/9OAABn/9MAAAC6/5AAAAAAAAAAAACh/9sDAAAAr//DFxcXFxcXFxcXFxcYHAAAAAAAAAAAAAAAAAAAAJv//5YAAAAAAAAL//8LAAAAAAAAABb3/SYAAAAAnP+NAAAAAAAAAAAADwQAAACl/8UAAGf/0wAAQP/yFQAAAAAAAAAALP3/XAAAABP5////////////////////ogAAAAAAAAAAAAAAAAAAlf//kQAAAAAAAAv//wsAAAAAAAAAjv+tAAAAAADA/3MAAACP////////4jEAADb/5RMAZ//TAACs/3kAAAAAAAAAAAPH//cDAAAAgf////////////////////+CAAAAAAAAAAAAAAAAAACJ//+EAAAAAAAAC///CwAAAAAAAFv/+zMAAAAAE/X/RQAAAI/////////LBAAAAE8FAABn/9MAAAJJBwAAAAAAAAAAd///8wAAAA3u/4UAAAAAp/+TAAAAAADY/1EAAAAAAAAAAAAAAAAAAHz//3cAc////////////////2Z4+v9xAADD2tX3//INAAAAAAAAAFv/+CoLDw8PDw8PD3H/1g8PDw8PDw8PAwAAACz4///zAAAAfP/1FQAAAACn/5MAAAAABfv/IAAAAAAAAAAAAAAAAAAAcP//awBz////////////////7///oQAAAI7////gUwAAAAAAAAAV7P93ALP///////////////////////8/AAAU3P/7//MAACb3/48AAAAAAKf/kwAAAAAp/+sAAAAAAAAAAAAAAAAAAABj//9eAAULCwsLC6T/ZwsLCwtw/4QBAAAAAAcMBAAAAAAAAAAAAKf/yQMAs////////////////////////z8ACMX/+3T/8wAAwf/rEwAAAAAAp/+TAAAAAFX/tQAAAAAAAAAAAAAAAAAAAFf//1IAAAAAAAAAn/9fAAAAAAA1AAAAAAAAAAAAAAAAAAAAAABT//gqAAAAAAAAAAAR6/////5YAAAAAAAAAABY//9uM//zAABE7F0AAAAAAACn/5MAAAAFMY9cAAAAAAAAAAAAAAAAAAAASv//RQAABS4fAACf/18AAAAAAEXf39/f39/f39/f3zQAAAAAG+z/dwAAAAAAAAAAAJP///////g9AAAAAAAAAALQogAz//MAAAAcAACRqkoAAKf/kwAWre0RAAAAAAAAAAAAAAAAAAAAAAA+//85AAAd/+kAAJ//XwAAAAAAT///////////////OwAAABjP/8oDAAADAAAAAAAx/P6u/+DV/+0nAAAAAAAAADcIADP/8wAAAAAABvH/WwAAp/+TAALf/3YAAAAAAAAAAAAAAAAAAAAAADH//ywAACX/3wAAn/9fAAAAAABP/88AAAAAAAAD//87AAAAxf///////+w3AAAAD9r/jmf/0x7l/90WAAAAAAAAAAAAM//zAAAAAABI//kPAACn/5MAAHf/4gQAAAAAAAAAAAAAAAAAAAAAJf//IAAALf/WAACf////////F0//zwAAAAAAAAP//zsAAABk/+vj4+T//yEAAAGv/9EHZ//TAC/y/8gJAAAAAAAAAAAz//MAAAAAAJj/tgAAAKf/kwAAFPj/VQAAAAAAAAAAAAAAAAAAAAAY//8TAAA2/8wAAJ////////8XT//PAAAAAAAAA///OwAAAA0aAAAAMf/pAAAAi//3KwBn/9MAAEX6/60BAAAAAAAAADP/8wAAAAAB5/9kAAAAp/+TAAAAo//EAAAAAAAAAAAAAAAAAAAAAAz//wcAAEf/zwAAn/9fAAAAAABP/88AAAAAAAAD//87AAAAAAAAAAB8/7EAAIf//2wAAGf/0wAAAF///4kAAAAAAAAAM//zAAAAAD7//BUAAACn/5MAAAA4//8sAAAAAAAAAAAAAAAAAAAAAW9vAAAAXf/+GwCf/18AAAAAAE//zwAAAAAAAAP//zsAAAAAAAAAAMf/bQWV//+TAAAAZ//TAAAAAIn//1wAAAAAAAAz//MAAAAAs/+5AAAAAKf/kwAAAADc/38AAAAAAAAAAAAAAAAAAAAAAAAAAABz//+CAJ//XwAAAAAAT//PAAAAAAAAA///OwAAAAAAAAAk/foixf//oQEAAABn/9MAAAAAArX/9i8AAAAAADP/8wAAAC7//0QAAAAAp/+TAAAAAI3/0gAAAAAAAAAAAAAAAAAAAAAAAAAAAI////Ajn/9fAAAAAABP//////////////87AAAAAAAAAJ//sQCF/48CAAAAAGf/0wAAAAAAEuHIGAAAAAAAM//zAAABwv/MAAAAAACn/5MAAAAAP///GAAAAAAAAAAAAAAAAAAAAAAAAAAAwP/b/9Wt/18AAAAAAEfj4+Pj4+Pj4+Pj4zUAAAAAAAAh+/+WAABGAAAAAAAAZ//TAAAAAAAAJwgAAAAAAAAz//MAAGf//0EAAAAAAKf/kwAAAAAH+P9TAAAAAAAAAAAAAAAAAABE4+FAAALy/ynA////XwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA77///91AAAAAAAAAABn/9MAAAAAAAAAAAAAAAAAADP/8wAAE6OiAAAAAAAAp/+TAAAAAAC7pi4AAAAAAAAAAAAAAAAAANL//80AMv/oABLV///amGMzIhYLAQAAAAAAAAAAAAACBwAAAACI//pz9P+dKgAAAAAAAChjUgAAAAAAAAAAAAAAAAAAM//zAAAAAAYAAAAAAACn/5MAAAAAAAEAAAAAAAAAAAAAAAAAAAAA1P//zwCa/6YAAAZw7f///////////Pv5+fn6+/z9///OAQAAdf7/cQA88f//vIJZMR8XDwkKDBIZISs3RFVmBAAAAAAz//MAAAAAAAAAAAAAALT/jgAAAAAAAAAAAAAAAAAAAAAAAAAAAABJ5eNED/b/QwAAAAAQWZHK+P///////////////////2QAAaD//6sAAAAjlfT//////////////////////7QAAAAAADP/8wAAAAAAAAAj+vf7//9qAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVMoBAAAAAAAAAAAADyAmKysrKysrKysrKysrCQAAXf6SAwAAAAAAEVyIs9nl7vf+/fr39PHq49rOVwAAAAAAM//zAAAAAAAAAADH///+vQ4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKMzEAAAAAAAAAACY/NhEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
 };
+const SIZE_BANNER_SEGMENTS = [
+  { key: "", x0: 0, x1: SIZE_BANNER_TEMPLATE_W },
+  { key: "Left", x0: 0, x1: 59 },
+  { key: "Right", x0: 29, x1: 89 },
+];
 const sizeBannerTemplateCache = {};
-function sizeBannerTemplate(size) {
-  if (!sizeBannerTemplateCache[size]) {
+function sizeBannerTemplate(size, segment) {
+  const cacheKey = size + segment.key;
+  if (!sizeBannerTemplateCache[cacheKey]) {
     const raw = Buffer.from(SIZE_BANNER_TEMPLATES[size], "base64");
-    const mean = raw.reduce((a, b) => a + b, 0) / raw.length;
-    const centered = Float64Array.from(raw, (v) => v - mean);
+    const tw = segment.x1 - segment.x0, th = SIZE_BANNER_TEMPLATE_H;
+    const vals = new Float64Array(tw * th);
+    for (let y = 0; y < th; y++) {
+      for (let x = 0; x < tw; x++) {
+        vals[y * tw + x] = raw[y * SIZE_BANNER_TEMPLATE_W + segment.x0 + x];
+      }
+    }
+    const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
+    const centered = Float64Array.from(vals, (v) => v - mean);
     const norm = Math.sqrt(centered.reduce((a, v) => a + v * v, 0));
-    sizeBannerTemplateCache[size] = { centered, norm };
+    sizeBannerTemplateCache[cacheKey] = { centered, norm, tw };
   }
-  return sizeBannerTemplateCache[size];
+  return sizeBannerTemplateCache[cacheKey];
 }
 // data=灰階（channels 1）或 RGB raw，寬應約 434（模板比例）
 function analyzeSizeBannerPixels(data, channels, width, height) {
   const ch = channels || 1;
-  const scores = { XXL: -1, XXS: -1 };
+  const scores = { XXL: -1, XXS: -1, XXLLeft: -1, XXSLeft: -1,
+                   XXLRight: -1, XXSRight: -1 };
   if (!data || !width || !height) return scores;
   const lum = new Float64Array(width * height);
   for (let i = 0; i < width * height; i++) {
@@ -1789,34 +1809,37 @@ function analyzeSizeBannerPixels(data, channels, width, height) {
       : 0.299 * data[i * ch] + 0.587 * data[i * ch + 1] +
         0.114 * data[i * ch + 2];
   }
-  const tw = SIZE_BANNER_TEMPLATE_W, th = SIZE_BANNER_TEMPLATE_H;
+  const th = SIZE_BANNER_TEMPLATE_H;
   for (const size of ["XXL", "XXS"]) {
-    const { centered, norm } = sizeBannerTemplate(size);
-    let best = -1;
-    for (let oy = Math.floor(height * 0.28);
-         oy <= height * 0.345 && oy + th <= height; oy += 2) {
-      for (let ox = Math.floor(width * 0.28);
-           ox <= width * 0.40 && ox + tw <= width; ox += 2) {
-        let sum = 0;
-        for (let y = 0; y < th; y++) {
-          const row = (oy + y) * width + ox;
-          for (let x = 0; x < tw; x++) sum += lum[row + x];
-        }
-        const mean = sum / (tw * th);
-        let dot = 0, sq = 0;
-        for (let y = 0; y < th; y++) {
-          const row = (oy + y) * width + ox, trow = y * tw;
-          for (let x = 0; x < tw; x++) {
-            const d = lum[row + x] - mean;
-            dot += centered[trow + x] * d;
-            sq += d * d;
+    for (const segment of SIZE_BANNER_SEGMENTS) {
+      const { centered, norm, tw } = sizeBannerTemplate(size, segment);
+      let best = -1;
+      for (let oy = Math.floor(height * 0.28);
+           oy <= height * 0.345 && oy + th <= height; oy += 2) {
+        for (let ox = Math.floor(width * 0.28);
+             ox <= width * 0.40 &&
+             ox + SIZE_BANNER_TEMPLATE_W <= width; ox += 2) {
+          let sum = 0;
+          for (let y = 0; y < th; y++) {
+            const row = (oy + y) * width + ox + segment.x0;
+            for (let x = 0; x < tw; x++) sum += lum[row + x];
           }
+          const mean = sum / (tw * th);
+          let dot = 0, sq = 0;
+          for (let y = 0; y < th; y++) {
+            const row = (oy + y) * width + ox + segment.x0, trow = y * tw;
+            for (let x = 0; x < tw; x++) {
+              const d = lum[row + x] - mean;
+              dot += centered[trow + x] * d;
+              sq += d * d;
+            }
+          }
+          const corr = dot / (norm * (Math.sqrt(sq) || 1));
+          if (corr > best) best = corr;
         }
-        const corr = dot / (norm * (Math.sqrt(sq) || 1));
-        if (corr > best) best = corr;
       }
+      scores[size + segment.key] = best;
     }
-    scores[size] = best;
   }
   return scores;
 }
@@ -1825,7 +1848,15 @@ function sizeFromBannerScores(scores) {
   const xxl = s.XXL || 0, xxs = s.XXS || 0;
   if (xxl >= 0.34 && xxl >= xxs + 0.10) return "XXL";
   if (xxs >= 0.34 && xxs >= xxl + 0.10) return "XXS";
-  return "";
+  // 部分字形：全橫幅沒過門檻時，兩字片段（超巨／巨大／超迷／
+  // 迷你）任一段清楚也算；左右段意見不同就不猜
+  const verdicts = new Set();
+  for (const key of ["Left", "Right"]) {
+    const segXxl = s["XXL" + key] || 0, segXxs = s["XXS" + key] || 0;
+    if (segXxl >= 0.29 && segXxl >= segXxs + 0.08) verdicts.add("XXL");
+    if (segXxs >= 0.29 && segXxs >= segXxl + 0.08) verdicts.add("XXS");
+  }
+  return verdicts.size === 1 ? [...verdicts][0] : "";
 }
 async function sizeByBanner(buf) {
   const sharp = await loadSharp();
@@ -1853,6 +1884,10 @@ async function ocrImageFields(buf) {
       const sc = byBanner.scores || {};
       console.log("[photo-ocr] size-banner xxl=" +
         (sc.XXL || 0).toFixed(3) + " xxs=" + (sc.XXS || 0).toFixed(3) +
+        " xxlL=" + (sc.XXLLeft || 0).toFixed(3) +
+        " xxsL=" + (sc.XXSLeft || 0).toFixed(3) +
+        " xxlR=" + (sc.XXLRight || 0).toFixed(3) +
+        " xxsR=" + (sc.XXSRight || 0).toFixed(3) +
         " size=" + (byBanner.size || "-"));
       if (byBanner.size) fields.size = byBanner.size;
     } catch (e) {
@@ -1945,11 +1980,14 @@ const WEATHER_WORD = {
 };
 
 // 體型橫幅 OCR 變體：超巨大常被讀成超巨太／超臣大／起巨大，
-// 超迷你常被讀成超述你／超迷爾；英文 It's huge/tiny 也認
+// 超迷你常被讀成超述你／超迷爾；英文 It's huge/tiny 也認。
+// 部分字也算（2026-12-23 使用者：有符號即可）：只讀到超巨／
+// 巨大就是 XXL、超迷／迷你就是 XXS。守衛：迷你龍／迷你冰／
+// 迷你芙是物種名、極巨大地是招式名，都不是橫幅，不誤判。
 const SIZE_XXL_RE =
-  /(?:超|起|趙)[巨臣][大太犬天]|超大[!！]|it'?s\s*huge|its\s*huge|\bhuge\b/i;
+  /(?:超|起|趙)[巨臣][大太犬天]|超大[!！]|超巨|(?<!極)巨大|it'?s\s*huge|its\s*huge|\bhuge\b/i;
 const SIZE_XXS_RE =
-  /(?:超|起|趙)[迷述谜][你妳尔兒爾]|it'?s\s*tiny|its\s*tiny|\btiny\b/i;
+  /(?:超|起|趙)[迷述谜][你妳尔兒爾]|超迷|迷你(?![龍龙冰芙])|it'?s\s*tiny|its\s*tiny|\btiny\b/i;
 
 // 性別符號 OCR 變體：♂ 常被讀成 σ/δ/↗/o7，♀ 常被讀成 우/o+
 function genderFromText(value) {
@@ -2260,7 +2298,7 @@ function extractPhotoFields(ocrText) {
   }
   // 裝扮：OCR 文字裡有寫才抽（蔓藤怪（聖誕花圈）、Tangrowth
   // (Holiday Wreath)、蝴蝶結…），長詞優先（聖誕花圈 > 花圈）。
-  // 文字沒寫時依 OCR_COSTUME_TABLE（317 種組合）推論：物種只有
+  // 文字沒寫時依 OCR_COSTUME_TABLE（330 種組合）推論：物種只有
   // 一種已知裝扮才補，多種不猜；OCR 回覆本來就有「裝扮看不出來
   // 請確認」提醒兜底。
   let costumeEn = "";
@@ -2306,7 +2344,7 @@ function extractPhotoFields(ocrText) {
           }).costume_en) {
         costumeEn = "Santa Hat";
       } else {
-        // 通用推論：317 種組合全表，物種只有一種已知裝扮才補
+        // 通用推論：330 種組合全表，物種只有一種已知裝扮才補
         // （含活動已知蔓藤怪花圈／信使鳥蝴蝶結），多種不猜。
         costumeEn = inferOcrCostume(species.en, formEn);
       }
@@ -2757,7 +2795,9 @@ function derivePhotoLevel(rawF) {
 // 體型：截圖橫幅「超巨大！」=XXL、「超迷你！」=XXS（英文 It's huge!/tiny!），
 // 覆蓋層 HXXL/WXXL 等標記照原樣保留；模型寫法不一都收斂
 function normalizeSize(value) {
-  const raw = String(value || "").trim();
+  // 模型可能把橫幅寫成「超 巨」帶空格，中文字間空格先黏回去
+  const raw = String(value || "").trim()
+    .replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1");
   if (!raw) return "";
   const hw = raw.match(/\bH(?:XXL|XXS|XL|XS)?\s*\/\s*W(?:XXL|XXS|XL|XS)?\b/i);
   if (hw) return hw[0].replace(/\s+/g, "").toUpperCase();
@@ -2832,6 +2872,11 @@ function normalizePhotoFields(f) {
   // Holiday Hat 已由 normalizeCostumeName 收斂。這是物種專屬規則，
   // 伊布等真正名為 Holiday 的裝扮不受影響。形態漏寫時，烏波
   // 出現此節慶裝扮也可判定為帕底亞版。
+  if (species.toLowerCase() === "clodsire" &&
+      /^(holiday|holidays|christmas|festive|假日|聖誕|耶誕)$/i
+        .test(costume.trim())) {
+    costume = "Santa Hat";
+  }
   if ((species.toLowerCase() === "wooper" || species === "烏波" ||
        species === "帕底亞烏波") &&
       (!form || form === "Paldean") &&
@@ -3654,6 +3699,15 @@ async function recognizePhoto(event, opts) {
         if (usedVision && fields && !fields.size) {
           try {
             const byBanner = await sizeByBanner(buf);
+            const sc = byBanner.scores || {};
+            console.log("[photo-vision] size-banner xxl=" +
+              (sc.XXL || 0).toFixed(3) +
+              " xxs=" + (sc.XXS || 0).toFixed(3) +
+              " xxlL=" + (sc.XXLLeft || 0).toFixed(3) +
+              " xxsL=" + (sc.XXSLeft || 0).toFixed(3) +
+              " xxlR=" + (sc.XXLRight || 0).toFixed(3) +
+              " xxsR=" + (sc.XXSRight || 0).toFixed(3) +
+              " size=" + (byBanner.size || "-"));
             if (byBanner.size) fields.size = byBanner.size;
           } catch (e) {
             console.error("size banner failed:", e && e.message);
@@ -4566,6 +4620,7 @@ export const _test = {
   weatherByIcon,
   analyzeSizeBannerPixels,
   sizeFromBannerScores,
+  SIZE_BANNER_TEMPLATES,
   sizeByBanner,
   photoBaseStats,
   BASE_STATS_BY_DEX,
