@@ -3424,6 +3424,53 @@ async function postEvent(text, replyToken, userId) {
     assert.strictEqual(
       _test.extractPhotoFields("烏波 CP 596 超迷你！ 100% 15/15/15").size,
       "XXS", "OCR 超迷你 XXS");
+    // 部分字也算（2026-12-23 使用者：都要看、有符號即可）：
+    // OCR／視覺只讀到超巨／巨大／超迷／迷你就判特尺
+    for (const [word, size] of [["超巨", "XXL"], ["巨大", "XXL"],
+                                ["超迷", "XXS"], ["迷你", "XXS"],
+                                ["超 巨", "XXL"], ["迷 你！", "XXS"]]) {
+      assert.strictEqual(_test.normalizeSize(word), size,
+        "vision partial banner " + word);
+      assert.strictEqual(_test.extractPhotoFields(
+        "信使鳥 CP 344 LVL11 100% 15/15/15 " + word).size, size,
+        "OCR partial banner " + word);
+      assert.strictEqual(_test.normalizePhotoFields(
+        { species_en: "Delibird", size: word }).size, size,
+        "vision fields partial banner " + word);
+    }
+    for (const word of ["超巨／巨大", "超迷／迷你", "迷你龍／迷你冰／迷你芙是物種名不是橫幅"]) {
+      assert.ok(_test.VISION_PROMPT.includes(word),
+        "vision prompt partial banner: " + word);
+    }
+    // 守衛：迷你龍／迷你冰／迷你芙是物種名、極巨大地是招式，
+    // 不是橫幅，不能誤判特尺；真橫幅在這些物種身上照判
+    for (const text of ["迷你龍 CP 500 LVL20 100% 15/15/15",
+                        "迷你冰 CP 500 LVL20 100% 15/15/15",
+                        "迷你芙 CP 500 LVL20 100% 15/15/15",
+                        "信使鳥 極巨大地 CP 344 LVL11 100%"]) {
+      assert.strictEqual(_test.extractPhotoFields(text).size, "",
+        "no false size: " + text);
+    }
+    assert.strictEqual(_test.normalizeSize("迷你龍"), "");
+    assert.strictEqual(_test.normalizeSize("極巨大地"), "");
+    assert.strictEqual(_test.extractPhotoFields(
+      "迷你龍 CP 500 LVL20 100% 15/15/15 超巨大！").size, "XXL",
+      "Dratini with real XXL banner");
+    assert.strictEqual(_test.extractPhotoFields(
+      "迷你龍 CP 500 LVL20 100% 15/15/15 超迷").size, "XXS",
+      "Dratini with partial XXS banner");
+    // banner 裁切只讀到部分字也要補進主欄位；兩張合併不漏性別
+    const cropPartial = _test.mergeOcrCropFields(
+      _test.extractPhotoFields("信使鳥 CP 344 LVL11 100% 15/15/15"),
+      [{ name: "banner", text: "超巨" }]);
+    assert.strictEqual(cropPartial.size, "XXL", "banner crop partial 超巨");
+    const mergedPartial = _test.mergePhotoFields(
+      _test.extractPhotoFields(
+        "信使鳥 100% LVL 11.0 ATK 15 | DEF 15 | STA 15 巨大"),
+      _test.extractPhotoFields("♀ 信使鳥 LVL11 IV100% 15/15/15 CP 344"));
+    assert.ok(mergedPartial.size === "XXL" &&
+      mergedPartial.gender === "♀",
+      "partial banner merges with gender shot");
 
     // CP 補算：超巨大／超迷你橫幅蓋住 CP，只剩等級＋IV 時補算
     assert.strictEqual(_test.BASE_STATS_BY_DEX.length, 1025,
@@ -3742,8 +3789,8 @@ async function postEvent(text, replyToken, userId) {
     }
     // 全部已知扮裝目錄（依物種）要進 vision prompt
     for (const word of ["Paldean Wooper:Santa Hat",
-                        "Tangela:Holiday Wreath=white garland ring+yellow star+candy cane",
-                        "Tangrowth:Holiday Wreath=two white garlands",
+                        "Tangela:Holiday Wreath=white light-string garland+yellow star+candy cane",
+                        "Tangrowth:Holiday Wreath=two white light garlands",
                         "Delibird:Bow=tiny red-green bow on crest only",
                         "Holiday=green cap+red holly,NOT Santa",
                         "Mewtwo:Armored", "Pumpkaboo:Spooky Festival",
@@ -4711,20 +4758,40 @@ async function postEvent(text, replyToken, userId) {
     console.log("OCR cent gender + Wooper Paldean/Santa inference ✓");
   }
 
-  // OCR 備援裝扮表：317 種物種:裝扮組合全表（由 KNOWN_COSTUMES
+  // OCR 備援裝扮表：330 種物種:裝扮組合全表（由 KNOWN_COSTUMES
   // 解析，與視覺模型共用）；只有一種已知裝扮才推論，多種不猜
   {
     const table = _test.OCR_COSTUME_TABLE;
     let combos = 0;
     for (const list of table.values()) combos += list.length;
-    assert.strictEqual(combos, 317,
-      "OCR costume table holds all 317 combos, got " + combos);
+    assert.strictEqual(combos, 330,
+      "OCR costume table holds all 330 combos, got " + combos);
     assert.ok(table.get("pikachu").includes("Straw Hat") &&
       table.get("pikachu").includes("Mimikyu Costume"),
       "Pikachu costumes after Clone semicolon not lost");
     assert.strictEqual(table.get("tangela")[0], "Holiday Wreath");
     assert.strictEqual(table.get("delibird")[0], "Bow");
     assert.strictEqual(table.get("paldean wooper")[0], "Santa Hat");
+    // Winter Holiday 2026 四隻 + 冰伊布海底假日 + 皮卡丘漏項
+    assert.strictEqual(table.get("tangrowth")[0], "Holiday Wreath");
+    assert.strictEqual(table.get("clodsire")[0], "Santa Hat",
+      "Clodsire red hat is Santa Hat, not Holiday/假日");
+    assert.strictEqual(_test.inferOcrCostume("Clodsire", ""), "Santa Hat");
+    assert.strictEqual(_test.normalizePhotoFields({
+      species_en: "Clodsire", costume_en: "Holiday",
+      cp: 100, level: 20, iv: [15, 15, 15],
+    }).costume_en, "Santa Hat", "Clodsire Holiday normalized");
+    assert.ok(table.get("glaceon").includes("Undersea Holiday") &&
+      table.get("glaceon").includes("Holiday"),
+      "Glaceon cape vs green cap are distinct costumes");
+    for (const c of ["Libre", "Rock Star", "Pop Star", "PhD",
+        "Kariyushi Shirt", "Purple Flower Shirt", "Blue Citrus Shirt",
+        "Flying", "Flying 5th Anniversary", "Flying Green",
+        "Flying Purple", "Flying Orange", "Flying Red",
+        "Flying Okinawa"]) {
+      assert.ok(table.get("pikachu").includes(c),
+        "Pikachu costume catalog: " + c);
+    }
     // 單一裝扮推論 / 多種不猜 / 形態不誤套
     assert.strictEqual(_test.inferOcrCostume("Nidorino", ""), "Party Hat");
     assert.strictEqual(_test.inferOcrCostume("Mewtwo", ""), "Armored");
@@ -4765,7 +4832,7 @@ async function postEvent(text, replyToken, userId) {
     assert.strictEqual(_test.extractPhotoFields(
       "尼多力諾（聖誕帽） ♂ LVL 20 100% 15/15/15 CP 1000").costume_en,
       "Santa Hat", "OCR costume text wins over inference");
-    console.log("OCR costume catalog 317 inference ✓");
+    console.log("OCR costume catalog 330 inference ✓");
   }
 
   // 性別顏色判定：♂ 亮藍、♀ 粉紅（使用者參考圖實測男藍187/粉0、
@@ -5224,23 +5291,59 @@ async function postEvent(text, replyToken, userId) {
   }
 
 
-  // 特尺橫幅像素回歸（18 張範例圖實測相關分數）：5 張超巨大
-  // 判 XXL、13 張非橫幅不判（含 2026-12-23 小炭仔 0.185/0.199）；
-  // 合成超迷你分數判 XXS
+  // 特尺橫幅像素回歸（20 張範例圖實測相關分數）：6 張超巨大
+  // 判 XXL、14 張非橫幅不判（含 2026-12-23 小炭仔 0.185/0.199、
+  // 信使鳥雪天非橫幅張 0.177/0.183、雪天超巨大張 0.585/0.353）；
+  // 部分字形片段（左超巨／超迷、右巨大／迷你）一起鎖住：
+  // 非橫幅片段最高 0.245 不能誤判，合成超迷你分數判 XXS。
+  // [XXL, XXS, XXLLeft, XXSLeft, XXLRight, XXSRight, size]
   {
     const bannerRows = [
-      [0.182, 0.169, ""], [0.160, 0.211, ""], [0.167, 0.199, ""],
-      [0.202, 0.184, ""], [0.165, 0.190, ""], [0.197, 0.171, ""],
-      [0.555, 0.295, "XXL"], [0.364, 0.196, "XXL"],
-      [0.566, 0.349, "XXL"], [0.195, 0.178, ""], [0.228, 0.173, ""],
-      [0.574, 0.277, "XXL"], [0.189, 0.170, ""], [0.663, 0.328, "XXL"],
-      [0.171, 0.185, ""], [0.191, 0.192, ""], [0.204, 0.192, ""],
-      [0.185, 0.199, ""],
+      [0.182, 0.169, 0.154, 0.154, 0.202, 0.199, ""],
+      [0.160, 0.211, 0.176, 0.162, 0.162, 0.226, ""],
+      [0.167, 0.199, 0.208, 0.179, 0.218, 0.200, ""],
+      [0.202, 0.184, 0.208, 0.178, 0.202, 0.179, ""],
+      [0.165, 0.190, 0.181, 0.158, 0.186, 0.233, ""],
+      [0.197, 0.171, 0.194, 0.152, 0.235, 0.179, ""],
+      [0.555, 0.295, 0.537, 0.391, 0.717, 0.246, "XXL"],
+      [0.364, 0.196, 0.334, 0.209, 0.427, 0.214, "XXL"],
+      [0.566, 0.349, 0.662, 0.469, 0.711, 0.236, "XXL"],
+      [0.195, 0.178, 0.200, 0.198, 0.244, 0.205, ""],
+      [0.228, 0.173, 0.203, 0.152, 0.189, 0.159, ""],
+      [0.574, 0.277, 0.618, 0.331, 0.664, 0.204, "XXL"],
+      [0.189, 0.170, 0.178, 0.169, 0.218, 0.183, ""],
+      [0.663, 0.328, 0.725, 0.451, 0.852, 0.262, "XXL"],
+      [0.171, 0.185, 0.192, 0.190, 0.189, 0.195, ""],
+      [0.191, 0.192, 0.168, 0.157, 0.194, 0.169, ""],
+      [0.204, 0.192, 0.160, 0.179, 0.197, 0.245, ""],
+      [0.185, 0.199, 0.221, 0.168, 0.203, 0.213, ""],
+      [0.177, 0.183, 0.180, 0.191, 0.197, 0.226, ""],
+      [0.585, 0.353, 0.729, 0.510, 0.728, 0.201, "XXL"],
     ];
-    bannerRows.forEach(([xxl, xxs, size], i) => {
-      assert.strictEqual(_test.sizeFromBannerScores({ XXL: xxl, XXS: xxs }),
-        size, "banner regression row " + i);
+    assert.strictEqual(bannerRows.length, 20, "banner regression 20 images");
+    bannerRows.forEach(([xxl, xxs, xxlL, xxsL, xxlR, xxsR, size], i) => {
+      assert.strictEqual(_test.sizeFromBannerScores({
+        XXL: xxl, XXS: xxs, XXLLeft: xxlL, XXSLeft: xxsL,
+        XXLRight: xxlR, XXSRight: xxsR,
+      }), size, "banner regression row " + i);
     });
+    // 部分字形救回：全橫幅沒過 0.34、兩字片段清楚就判
+    assert.strictEqual(_test.sizeFromBannerScores(
+      { XXL: 0.30, XXS: 0.24, XXLLeft: 0.32, XXSLeft: 0.22 }),
+      "XXL", "partial left 超巨 rescues");
+    assert.strictEqual(_test.sizeFromBannerScores(
+      { XXL: 0.22, XXS: 0.31, XXLRight: 0.20, XXSRight: 0.33 }),
+      "XXS", "partial right 迷你 rescues");
+    assert.strictEqual(_test.sizeFromBannerScores(
+      { XXL: 0.28, XXS: 0.20, XXLLeft: 0.289, XXSLeft: 0.15 }),
+      "", "partial below 0.29 no guess");
+    assert.strictEqual(_test.sizeFromBannerScores(
+      { XXL: 0.28, XXS: 0.26, XXLLeft: 0.32, XXSLeft: 0.25 }),
+      "", "partial lead below 0.08 no guess");
+    assert.strictEqual(_test.sizeFromBannerScores(
+      { XXL: 0.30, XXS: 0.30, XXLLeft: 0.40, XXSLeft: 0.20,
+        XXLRight: 0.20, XXSRight: 0.40 }),
+      "", "partial segments conflict no guess");
     // 合成超迷你（alpha .55 疊非橫幅背景實測 .371–.424）
     for (const [xxl, xxs] of [[0.276, 0.410], [0.258, 0.371],
                               [0.317, 0.424]]) {
@@ -5263,6 +5366,33 @@ async function postEvent(text, replyToken, userId) {
       { XXL: 0.339, XXS: 0.1 }), "", "below threshold no guess");
     assert.strictEqual(_test.sizeFromBannerScores(
       { XXL: 0.5, XXS: 0.45 }), "", "close scores no guess");
+    // 噪聲背景＋只剩半邊橫幅（alpha .3）：全模板分數被稀釋到
+    // 門檻下，兩字片段要救回（左超巨 XXL、右迷你 XXS）
+    for (const [tplSize, x0, x1, expect] of [
+      ["XXL", 0, 59, "XXL"], ["XXS", 29, 89, "XXS"],
+    ]) {
+      const tpl = Buffer.from(
+        _test.SIZE_BANNER_TEMPLATES[tplSize], "base64");
+      const noisy = new Uint8Array(W * H);
+      let seed = 12345;
+      for (let i = 0; i < W * H; i++) {
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        noisy[i] = 90 + (seed / 2147483648 - 0.5) * 160;
+      }
+      for (let y = 0; y < 30; y++) {
+        for (let x = x0; x < x1; x++) {
+          const idx = (290 + y) * W + 141 + x;
+          const t = tpl[y * 107 + x] / 255;
+          noisy[idx] = noisy[idx] + 0.3 * t * (255 - noisy[idx]);
+        }
+      }
+      const partialScores = _test.analyzeSizeBannerPixels(noisy, 1, W, H);
+      assert.ok(partialScores[tplSize] < 0.34,
+        "half banner full score diluted: " + partialScores[tplSize]);
+      assert.strictEqual(_test.sizeFromBannerScores(partialScores),
+        expect, "half banner partial glyph " + tplSize + ": " +
+        JSON.stringify(partialScores));
+    }
     // 兩張合併：橫幅張 size 由像素補、性別張補 ♀，一筆 XXL
     const merged = _test.mergePhotoFields(
       { ..._test.extractPhotoFields(
