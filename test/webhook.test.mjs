@@ -4899,10 +4899,100 @@ async function postEvent(text, replyToken, userId) {
     console.log("OCR weather boost icon present/classify ✓");
   }
 
+  // 主怪不能是 PvP 進化列（2026-12-23 小炭仔實測：♀ LV33
+  // CP550 IV100，PvP 小炭仔 GL#1 UL#1／大炭車 GL#2632 UL#1／
+  // 巨炭山 UL#994，LINE 把大炭車當主怪、CP 公式改成 1361）
+  {
+    const pvpRows = [
+      { species_en: "Rolycoly", league: "GL", rank: 1 },
+      { species_en: "Rolycoly", league: "UL", rank: 1 },
+      { species_en: "Carkol", league: "GL", rank: 2632 },
+      { species_en: "Carkol", league: "UL", rank: 1 },
+      { species_en: "Coalossal", league: "UL", rank: 994 },
+    ];
+    // OCR 全文：主怪小炭仔、CP550 公式吻合
+    const ocr = _test.extractPhotoFields(
+      "小炭仔\n100% LVL 33.0\nATK 15 | DEF 15 | STA 15\n" +
+      "小炭仔: GL#1 UL#1\n大炭車: GL#2632 UL#1\n巨炭山: UL#994\n" +
+      "♀ 小炭仔 LVL33 CP 550\nIV100% 15/15/15");
+    assert.strictEqual(ocr.species_en, "Rolycoly", "ocr main Rolycoly");
+    assert.strictEqual(ocr.cp, 550);
+    assert.strictEqual(ocr.level, 33);
+    assert.strictEqual(ocr.gender, "♀");
+    // 視覺模型把進化列大炭車／巨炭山當主怪：CP 公式＋列序換回
+    for (const wrong of ["Carkol", "Coalossal"]) {
+      const fixed = _test.normalizePhotoFields({
+        species_en: wrong, gender: "♀", weather: "partly",
+        cp: 550, level: 33, iv_percent: 100, iv: [15, 15, 15],
+        pvp: pvpRows,
+      });
+      assert.strictEqual(fixed.species_en, "Rolycoly",
+        "evolution row " + wrong + " corrected to Rolycoly");
+      const report = _test.synthesizePhotoReport(fixed);
+      assert.ok(report.startsWith("Rolycoly"), "head Rolycoly: " + report);
+      assert.ok(report.includes("CP 550"), "CP550 kept: " + report);
+      assert.ok(!report.includes("1361") && !report.includes("2117"),
+        "CP not formula-corrupted: " + report);
+      assert.ok(report.includes("GL#1") &&
+        report.includes("UL#1 as Carkol"),
+        "pvp rows remapped: " + report);
+    }
+    // CP 被蓋住（null）也靠 PvP 列序換回，公式補 CP550
+    const covered = _test.synthesizePhotoReport({
+      species_en: "Carkol", gender: "♀", cp: null, level: 33,
+      iv_percent: 100, iv: [15, 15, 15], pvp: pvpRows,
+    });
+    assert.ok(covered.startsWith("Rolycoly") &&
+      covered.includes("CP 550"), "covered CP row-order fix: " + covered);
+    // PvP 列序被模型打亂但 CP 公式證明主怪正確：不換
+    const scrambled = _test.normalizePhotoFields({
+      species_en: "Rolycoly", gender: "♀", cp: 550, level: 33,
+      iv_percent: 100, iv: [15, 15, 15],
+      pvp: [pvpRows[3], pvpRows[0], pvpRows[4]],
+    });
+    assert.strictEqual(scrambled.species_en, "Rolycoly",
+      "CP evidence protects true main");
+    // 真大炭車（CP1361 公式吻合）不誤換
+    const trueCarkol = _test.synthesizePhotoReport({
+      species_en: "Carkol", gender: "♀", cp: 1361, level: 33,
+      iv_percent: 100, iv: [15, 15, 15],
+      pvp: [pvpRows[2], pvpRows[3], pvpRows[4]],
+    });
+    assert.ok(trueCarkol.startsWith("Carkol") &&
+      trueCarkol.includes("CP 1361"), "true Carkol kept: " + trueCarkol);
+    // OCR 只讀到進化列＋CP550：不認大炭車，留給裁切／合併
+    const labelOnly = _test.extractPhotoFields(
+      "大炭車: GL#2632 UL#1\n巨炭山: UL#994\nCP 550 LVL33 100%");
+    assert.strictEqual(labelOnly.species_en, "",
+      "evolution labels only, CP mismatch, no main");
+    // 同類：土王／巨蔓藤當主怪也要換回烏波／蔓藤怪
+    const wooperFixed = _test.normalizePhotoFields({
+      species_en: "Clodsire", costume_en: "Santa Hat", gender: "♂",
+      cp: 531, level: 29, iv_percent: 100, iv: [15, 15, 15],
+      pvp: [{ species_en: "Wooper", league: "GL", rank: 1 },
+            { species_en: "Wooper", league: "UL", rank: 1 },
+            { species_en: "Clodsire", league: "UL", rank: 1 }],
+    });
+    assert.strictEqual(wooperFixed.species_en, "Wooper");
+    assert.strictEqual(wooperFixed.form_en, "Paldean");
+    assert.strictEqual(wooperFixed.costume_en, "Santa Hat");
+    const tangelaFixed = _test.normalizePhotoFields({
+      species_en: "Tangrowth", costume_en: "Holiday Wreath",
+      gender: "♂", cp: 1278, level: 20,
+      iv_percent: 100, iv: [15, 15, 15],
+      pvp: [{ species_en: "Tangela", league: "UL", rank: 8 },
+            { species_en: "Tangrowth", league: "UL", rank: 3059 }],
+    });
+    assert.strictEqual(tangelaFixed.species_en, "Tangela");
+    console.log("main species never PvP evolution row " +
+      "(Rolycoly CP550) ✓");
+  }
+
   // 全部範例圖回歸（2026-12-22 使用者 23 張截圖、17 張不重複
-  // 逐張量測）：性別顏色（連通元件過濾後 blue/pink）＋天氣圖示
-  // 統計（present/teal/pale/grey/bands/圖騰形狀）一起鎖住，
-  // 修一個不能壞另一個。banner=特尺橫幅圖，性別未顯示不套顏色。
+  // ＋2026-12-23 小炭仔 1 張，共 18 張逐張量測）：性別顏色
+  // （連通元件過濾後 blue/pink）＋天氣圖示統計（present/teal/
+  // pale/grey/bands/圖騰形狀）一起鎖住，修一個不能壞另一個。
+  // banner=特尺橫幅圖，性別未顯示不套顏色。
   {
     const TOTAL = 122 * 76;
     // [species, form, blue, pink, banner, weatherStats, gender, weather]
@@ -4951,6 +5041,12 @@ async function postEvent(text, replyToken, userId) {
         { present: true, teal: 0.038, paleBlue: 0.027, grey: 0.051,
           greyBands: 4, glyphW: 0.821, glyphH: 1.25, glyphRing: 0.169 },
         "♂", "windy"],
+      // 2026-12-23 小炭仔♀ LV33 CP550：pink 27、多雲圖示
+      // （岩石屬性多雲加成）、無特尺橫幅
+      ["Rolycoly", "", 0, 27, false,
+        { present: true, teal: 0.003, paleBlue: 0, grey: 0.091,
+          greyBands: 4, glyphW: 1.569, glyphH: 1.216, glyphRing: 0.525 },
+        "♀", "partly"],
     ];
     rows.forEach(([species, form, blue, pink, banner, stats,
                    gender, weather], i) => {
@@ -5018,13 +5114,27 @@ async function postEvent(text, replyToken, userId) {
     });
     assert.ok(drowzee.includes("Drowzee") && drowzee.includes("♀"),
       "drowzee female kept");
-    console.log("regression 17 example images gender/weather/" +
+    // 小炭仔一張完整：♀ 多雲 CP550 LV33，主怪不是大炭車
+    const rolycoly = _test.synthesizePhotoReport({
+      ..._test.extractPhotoFields(
+        "小炭仔 100% LVL 33.0 ATK 15 | DEF 15 | STA 15\n" +
+        "小炭仔: GL#1 UL#1\n大炭車: GL#2632 UL#1\n巨炭山: UL#994\n" +
+        "♀ 小炭仔 LVL33 CP 550 IV100% 15/15/15"),
+      weather: "partly",
+    });
+    for (const part of ["Rolycoly", "♀ ⛅", "CP 550", "Level 33",
+                        "GL#1", "UL#1 as Carkol"]) {
+      assert.ok(rolycoly.includes(part), "rolycoly combined: " + part);
+    }
+    assert.ok(!rolycoly.includes("Size:"), "rolycoly non-size");
+    console.log("regression 18 example images gender/weather/" +
       "costume/XXL ✓");
   }
 
 
-  // 特尺橫幅像素回歸（17 張範例圖實測相關分數）：5 張超巨大
-  // 判 XXL、12 張非橫幅不判；合成超迷你分數判 XXS
+  // 特尺橫幅像素回歸（18 張範例圖實測相關分數）：5 張超巨大
+  // 判 XXL、13 張非橫幅不判（含 2026-12-23 小炭仔 0.185/0.199）；
+  // 合成超迷你分數判 XXS
   {
     const bannerRows = [
       [0.182, 0.169, ""], [0.160, 0.211, ""], [0.167, 0.199, ""],
@@ -5033,6 +5143,7 @@ async function postEvent(text, replyToken, userId) {
       [0.566, 0.349, "XXL"], [0.195, 0.178, ""], [0.228, 0.173, ""],
       [0.574, 0.277, "XXL"], [0.189, 0.170, ""], [0.663, 0.328, "XXL"],
       [0.171, 0.185, ""], [0.191, 0.192, ""], [0.204, 0.192, ""],
+      [0.185, 0.199, ""],
     ];
     bannerRows.forEach(([xxl, xxs, size], i) => {
       assert.strictEqual(_test.sizeFromBannerScores({ XXL: xxl, XXS: xxs }),
