@@ -5012,6 +5012,66 @@ async function postEvent(text, replyToken, userId) {
       "(Rolycoly CP550) ✓");
   }
 
+  // 進化家族全圖鑑（2026-12-23 使用者要求看圖鑑記憶進去 LINE，
+  // 常把進化前後搞混）：#0001-#1025 進化前一階表＋家族推導，
+  // PvP 標籤沒讀全時 CP 公式在家族直系內唯一吻合換回主怪。
+  {
+    assert.strictEqual(_test.EVOLUTION_PARENT_BY_DEX.length, 1025,
+      "evolution table covers all dex");
+    assert.deepStrictEqual(_test.evolutionFamily("Carkol").family,
+      ["Rolycoly", "Carkol", "Coalossal"], "Rolycoly family");
+    assert.strictEqual(_test.evolutionFamily("Tangrowth").parentName,
+      "Tangela", "Tangrowth parent");
+    assert.strictEqual(_test.evolutionFamily("Clodsire").parentName,
+      "Wooper", "Clodsire parent Wooper");
+    assert.strictEqual(_test.evolutionFamily("Eevee").children.length, 8,
+      "Eevee 8 evolutions");
+    assert.ok(_test.isEvolutionRelative(837, 839), "Rolycoly~Coalossal");
+    assert.ok(!_test.isEvolutionRelative(134, 135),
+      "Vaporeon/Jolteon siblings not direct");
+    assert.ok(_test.VISION_PROMPT.includes("畫面中央被抓的") &&
+      _test.VISION_PROMPT.includes("不要用進化型名稱"),
+      "vision prompt main is caught one");
+    assert.ok(_test.VISION_PROMPT.length < 12000, "prompt length");
+    // 無 PvP 標籤、主怪誤認進化型：家族＋CP 公式換回
+    const noLabels = _test.normalizePhotoFields({
+      species_en: "Carkol", gender: "♀", cp: 550, level: 33,
+      iv_percent: 100, iv: [15, 15, 15], pvp: [],
+    });
+    assert.strictEqual(noLabels.species_en, "Rolycoly",
+      "family CP cross-check Carkol->Rolycoly");
+    const tang = _test.normalizePhotoFields({
+      species_en: "Tangrowth", costume_en: "Holiday Wreath",
+      gender: "♂", cp: 1278, level: 20,
+      iv_percent: 100, iv: [15, 15, 15], pvp: [],
+    });
+    assert.strictEqual(tang.species_en, "Tangela",
+      "family CP cross-check Tangrowth->Tangela");
+    // 真進化型 CP 公式吻合不誤換
+    const realCarkol = _test.normalizePhotoFields({
+      species_en: "Carkol", gender: "♀", cp: 1361, level: 33,
+      iv_percent: 100, iv: [15, 15, 15], pvp: [],
+    });
+    assert.strictEqual(realCarkol.species_en, "Carkol",
+      "real Carkol stays");
+    // CP 誤讀（球數 601）家族無吻合：主怪不換，公式校正 CP
+    const ball = _test.normalizePhotoFields({
+      species_en: "Tangela", gender: "♂", cp: 601, level: 8,
+      iv_percent: 100, iv: [15, 15, 15], pvp: [],
+    });
+    assert.strictEqual(ball.species_en, "Tangela", "ball CP no swap");
+    // 兩張合併一邊進化前一邊進化後（無 PvP 標籤）：家族合併一筆
+    const merged = _test.mergePhotoFields(
+      { species_en: "Rolycoly", gender: "♀", cp: 550, level: 33,
+        iv_percent: 100, iv: [15, 15, 15], size: "XXL", pvp: [] },
+      { species_en: "Carkol", gender: "", cp: null, level: 33,
+        iv_percent: 100, iv: [15, 15, 15], pvp: [] });
+    assert.ok(merged && merged.species_en === "Rolycoly" &&
+      merged.size === "XXL" && merged.gender === "♀",
+      "family merge one output Rolycoly");
+    console.log("evolution family all-dex + CP cross-check ✓");
+  }
+
   // 全部範例圖回歸（2026-12-22 使用者 23 張截圖、17 張不重複
   // ＋2026-12-23 小炭仔 1 張＋信使鳥雪天 2 張，共 20 張逐張量測）：性別顏色
   // （連通元件過濾後 blue/pink）＋天氣圖示統計（present/teal/
