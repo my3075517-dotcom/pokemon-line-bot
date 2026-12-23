@@ -3213,8 +3213,10 @@ async function postEvent(text, replyToken, userId) {
       synth.includes("UL#1 as Clodsire") &&
       !synth.includes("GL#1 as Clodsire"),
       "vision synth PvP per-league species: " + synth);
-    // Holiday Hat → Santa Hat（聖誕帽，不是假日帽）；Paldea → Paldean
-    for (const costume of ["Holiday Hat", "holiday hat", "Christmas Hat",
+    // Holiday／Holiday Hat → Santa Hat（聖誕帽，不是假日／假日帽）；
+    // Paldea → Paldean。帕底亞烏波的節慶扮裝只有聖誕帽。
+    for (const costume of ["Holiday", "holiday", "假日",
+                           "Holiday Hat", "holiday hat", "Christmas Hat",
                            "假日帽"]) {
       const h = _test.synthesizePhotoReport({
         species_en: "Wooper", form_en: "Paldea", costume_en: costume,
@@ -3230,6 +3232,28 @@ async function postEvent(text, replyToken, userId) {
     });
     assert.ok(paren.startsWith("Paldean Wooper (Santa Hat)"),
       "species parenthetical Holiday Hat: " + paren);
+    for (const fields of [
+      { species_en: "Wooper (Holiday)", form_en: "Paldean" },
+      { species_en: "Wooper", form_en: "Holiday" },
+      { species_en: "Wooper", costume_en: "Holiday" },
+    ]) {
+      const holiday = _test.synthesizePhotoReport({
+        ...fields, cp: 513, level: 28, iv: [15, 15, 15], pvp: [],
+      });
+      assert.ok(holiday.startsWith("Paldean Wooper (Santa Hat)"),
+        "Paldean Wooper Holiday normalized: " + holiday);
+      const parsed = await _test.parseSpawnText(holiday, Date.now(), "");
+      assert.ok(parsed.texts[0].includes("帕底亞烏波（聖誕帽）") &&
+        !parsed.texts[0].includes("（假日）"),
+        "Paldean Wooper output 聖誕帽 not 假日: " + parsed.texts[0]);
+    }
+    // 物種專屬：伊布 Holiday 是正式裝扮名，不可誤改聖誕帽
+    const eeveeHoliday = _test.synthesizePhotoReport({
+      species_en: "Eevee", costume_en: "Holiday",
+      cp: 500, level: 20, iv: [15, 15, 15], pvp: [],
+    });
+    assert.ok(eeveeHoliday.startsWith("Eevee (Holiday)"),
+      "Eevee Holiday costume unchanged: " + eeveeHoliday);
     // 蔓藤怪白花圈＋星星／拐杖糖＝聖誕花圈，不是聖誕帽：
     // prompt 必須明示只有紅色帽子才是 Santa Hat
     assert.ok(_test.VISION_PROMPT.includes("Holiday Wreath") &&
