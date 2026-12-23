@@ -2681,8 +2681,9 @@ function normalizePhotoFields(f) {
   if (!costume && costumeZh) costume = normalizeCostumeName(costumeZh);
   // form 欄位被模型塞裝扮（如 form_en: "Holiday Hat"）→ 挪到裝扮
   if (!form && !costume) {
-    const asCostume = normalizeCostumeName(f.form_en || f.form);
-    if (asCostume && asCostume !== String(f.form_en || f.form || "").trim()) {
+    const rawForm = String(f.form_en || f.form || "").trim();
+    const asCostume = normalizeCostumeName(rawForm);
+    if (asCostume && (asCostume !== rawForm || /^holiday$/i.test(rawForm))) {
       costume = asCostume;
     }
   }
@@ -2692,7 +2693,9 @@ function normalizePhotoFields(f) {
     const innerForm = normalizeFormName(paren[2]);
     const innerCostume = normalizeCostumeName(paren[2]);
     if (innerForm && !form) { form = innerForm; species = paren[1].trim(); }
-    else if (innerCostume && innerCostume !== paren[2].trim() && !costume) {
+    else if (innerCostume && !costume &&
+             (innerCostume !== paren[2].trim() ||
+              /^holiday$/i.test(paren[2].trim()))) {
       costume = innerCostume;
       species = paren[1].trim();
     }
@@ -2721,6 +2724,20 @@ function normalizePhotoFields(f) {
           .test(rawCostume)) {
       costume = "Bow";
     }
+  }
+  // 帕底亞烏波的 Winter Holiday 扮裝只有聖誕帽；模型只寫
+  // Holiday（或假日）時解析器會翻成「假日」，須收斂成 Santa Hat。
+  // Holiday Hat 已由 normalizeCostumeName 收斂。這是物種專屬規則，
+  // 伊布等真正名為 Holiday 的裝扮不受影響。形態漏寫時，烏波
+  // 出現此節慶裝扮也可判定為帕底亞版。
+  if ((species.toLowerCase() === "wooper" || species === "烏波" ||
+       species === "帕底亞烏波") &&
+      (!form || form === "Paldean") &&
+      /^(holiday|holidays|christmas|festive|假日|聖誕|耶誕)$/i
+        .test(costume.trim())) {
+    costume = "Santa Hat";
+    form = "Paldean";
+    if (species === "烏波" || species === "帕底亞烏波") species = "Wooper";
   }
   const gender = genderFromText(f.gender);
   // 天氣只接受允許集合的 exact 值；clear/partly cloudy/sunny day
