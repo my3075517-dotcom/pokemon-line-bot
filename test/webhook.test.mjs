@@ -2421,6 +2421,30 @@ async function postEvent(text, replyToken, userId) {
     console.log("Coordinate half-up rounding 5dp (decimal string) ✓");
   }
 
+  // Encounter Ping 標頭（使用者名稱＋標題）不是怪，不可自成假的一筆推走座標
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    const parsed = parser.parseAll(
+      "tam102378\nEncounter Ping!\n" +
+      "Pokemon: Gastly (92:1038:0:1)\nIV: 15/15/15\nLevel: 35\nCP: 1141\n\n" +
+      "Location: 22.583682,88.353947\nTimestamp: 21:25:13\nCooldown end: 23:12:11\n" +
+      "圖片\ntam102378\nEncounter Ping!\n" +
+      "Pokemon: Delibird (225:2671:0:1)\nIV: 15/15/15\nLevel: 35\nCP: 1016\n\n" +
+      "Location: 27.665703,-97.340136\nTimestamp: 21:25:14\nCooldown end: 23:12:11");
+    assert.strictEqual(parsed.spawns.length, 2,
+      "Encounter Ping headers make no bogus spawn: " + parsed.spawns.length);
+    parser.assignCoords(parsed.spawns, parsed.coords);
+    const gastly = parser.formatSpawn(parsed.spawns[0], "sig");
+    const delibird = parser.formatSpawn(parsed.spawns[1], "sig");
+    assert.ok(gastly.includes("#0092 鬼斯") && gastly.endsWith("22.58368,88.35395"),
+      "Gastly keeps own coord: " + gastly);
+    assert.ok(delibird.includes("#0225 信使鳥（蝴蝶結）") &&
+      delibird.endsWith("27.66570,-97.34014"),
+      "Delibird keeps own coord: " + delibird);
+    console.log("Encounter Ping header strip ✓");
+  }
+
   // 解析紀錄：怪訊解析有 log＋Redis parse-log，署名登記不記
   {
     const logs = [];
