@@ -910,9 +910,10 @@ function applyWooperSantaHatInference(fields) {
 }
 
 const VISION_PROMPT =
-  "這是 Pokémon GO 捕捉畫面截圖。主怪是名稱列／覆蓋層最上方那隻，" +
-  "PvP 框第一列是主怪、後面列是進化型，絕不能把進化列當主怪" +
-  "（如小炭仔主怪、PvP 列大炭車／巨炭山只是進化排名）。" +
+  "這是 Pokémon GO 捕捉畫面截圖。species_en 只能是畫面中央被抓的" +
+  "那隻／名稱列主怪，絕不是 PvP 框後面列的進化型；PvP 框第一列" +
+  "是主怪、後面列是進化排名（如小炭仔主怪，大炭車／巨炭山只是" +
+  "進化列）。進化前後外形相近也照名稱列，不要用進化型名稱。" +
   "性別只認主怪名稱旁實際看見的♀/♂符號，" +
   "看不到或被橫幅蓋住就空字串，絕不依外觀猜；" +
   "天氣只認畫面上的天氣加成圖示，藍天／背景不算，沒有圖示就空字串。" +
@@ -2431,6 +2432,102 @@ function normalizeFormName(value) {
 }
 
 
+// 進化家族（2026-12-23 使用者要求看圖鑑記憶進去 LINE：常把進化
+// 前後搞混）。全圖鑑 #0001-#1025 每隻的進化前一階圖鑑編號
+// （0=家族起點），來源 PokeAPI pokemon_species.csv
+// evolves_from_species_id（2026-12-23 抓取）。由此推家族成員、
+// 直系進化前／後，normalize 用 CP 公式在家族內交叉核對主怪：
+// 模型把進化列當主怪時，即使 PvP 標籤沒讀全，CP 公式唯一吻合
+// 家族直系成員就換回（小炭仔 CP550 被認成大炭車即此型）。
+const EVOLUTION_PARENT_BY_DEX = (
+  "0,1,2,0,4,5,0,7,8,0,10,11,0,13,14,0,16,17,0,19,0,21,0,23,172,25,0,27,0,29,30,0,32,33,173,35,0,37,174" +
+  ",39,0,41,0,43,44,0,46,0,48,0,50,0,52,0,54,0,56,0,58,0,60,61,0,63,64,0,66,67,0,69,70,0,72,0,74,75,0,7" +
+  "7,0,79,0,81,0,0,84,0,86,0,88,0,90,0,92,93,0,0,96,0,98,0,100,0,102,0,104,236,236,0,0,109,0,111,440,0," +
+  "0,0,116,0,118,0,120,439,0,238,239,240,0,0,0,129,0,0,0,133,133,133,0,0,138,0,140,0,446,0,0,0,0,147,14" +
+  "8,0,0,0,152,153,0,155,156,0,158,159,0,161,0,163,0,165,0,167,42,0,170,0,0,0,0,175,0,177,0,179,180,44," +
+  "298,183,438,61,0,187,188,0,0,191,0,0,194,133,133,0,79,0,0,360,0,0,204,0,0,95,0,209,0,123,0,0,0,0,216" +
+  ",0,218,0,220,0,0,223,0,458,0,0,228,117,0,231,137,0,0,0,236,0,0,0,0,113,0,0,0,0,246,247,0,0,0,0,252,2" +
+  "53,0,255,256,0,258,259,0,261,0,263,0,265,266,265,268,0,270,271,0,273,274,0,276,0,278,0,280,281,0,283" +
+  ",0,285,0,287,288,0,290,290,0,293,294,0,296,0,0,0,300,0,0,0,304,305,0,307,0,309,0,0,0,0,406,0,316,0,3" +
+  "18,0,320,0,322,0,0,325,0,0,328,329,0,331,0,333,0,0,0,0,0,339,0,341,0,343,0,345,0,347,0,349,0,0,0,353" +
+  ",0,355,0,433,0,0,0,361,0,363,364,0,366,366,0,0,0,371,372,0,374,375,0,0,0,0,0,0,0,0,0,0,0,387,388,0,3" +
+  "90,391,0,393,394,0,396,397,0,399,0,401,0,403,404,0,315,0,408,0,410,0,412,412,0,415,0,0,418,0,420,0,4" +
+  "22,190,0,425,0,427,200,198,0,431,0,0,434,0,436,0,0,0,0,0,0,443,444,0,0,447,0,449,0,451,0,453,0,0,456" +
+  ",0,0,459,215,82,108,112,114,125,126,176,193,133,133,207,221,233,281,299,356,361,0,0,0,0,0,0,0,0,0,0," +
+  "0,0,0,0,0,0,0,495,496,0,498,499,0,501,502,0,504,0,506,507,0,509,0,511,0,513,0,515,0,517,0,519,520,0," +
+  "522,0,524,525,0,527,0,529,0,0,532,533,0,535,536,0,0,0,540,541,0,543,544,0,546,0,548,0,0,551,552,0,55" +
+  "4,0,0,557,0,559,0,0,562,0,564,0,566,0,568,0,570,0,572,0,574,575,0,577,578,0,580,0,582,583,0,585,0,0," +
+  "588,0,590,0,592,0,0,595,0,597,0,599,600,0,602,603,0,605,0,607,608,0,610,611,0,613,0,0,616,0,0,619,0," +
+  "0,622,0,624,0,0,627,0,629,0,0,0,633,634,0,636,0,0,0,0,0,0,0,0,0,0,0,0,0,650,651,0,653,654,0,656,657," +
+  "0,659,0,661,662,0,664,665,0,667,0,669,670,0,672,0,674,0,0,677,0,679,680,0,682,0,684,0,686,0,688,0,69" +
+  "0,0,692,0,694,0,696,0,698,133,0,0,0,0,704,705,0,0,708,0,710,0,712,0,714,0,0,0,0,0,0,0,722,723,0,725," +
+  "726,0,728,729,0,731,732,0,734,0,736,737,0,739,0,0,742,0,744,0,0,747,0,749,0,751,0,753,0,755,0,757,0," +
+  "759,0,761,762,0,0,0,0,767,0,769,0,0,772,0,0,0,0,0,0,0,0,0,782,783,0,0,0,0,0,789,790,790,0,0,0,0,0,0," +
+  "0,0,0,0,0,803,0,0,0,0,808,0,810,811,0,813,814,0,816,817,0,819,0,821,822,0,824,825,0,827,0,829,0,831," +
+  "0,833,0,835,0,837,838,0,840,840,0,843,0,0,846,0,848,0,850,0,852,0,854,0,856,857,0,859,860,264,52,222" +
+  ",83,122,562,0,868,0,0,0,872,0,0,0,0,0,878,0,0,0,0,0,0,885,886,0,0,0,0,891,0,0,0,0,0,0,234,123,217,55" +
+  "0,215,211,0,0,906,907,0,909,910,0,912,913,0,915,0,917,0,919,0,921,922,0,924,0,926,0,928,929,0,0,932," +
+  "933,0,935,935,0,938,0,940,0,942,0,944,0,946,0,948,0,0,951,0,953,0,955,0,957,958,0,960,0,0,963,0,965," +
+  "0,0,0,969,0,971,0,0,974,0,0,0,57,194,203,206,625,0,0,0,0,0,0,0,0,0,0,0,0,0,996,997,0,999,0,0,0,0,0,0" +
+  ",0,0,0,0,840,0,1012,0,0,0,0,884,1011,0,0,0,0,0,0"
+).split(",").map(Number);
+const EVOLUTION_CHILDREN_BY_DEX = {};
+EVOLUTION_PARENT_BY_DEX.forEach((parent, i) => {
+  if (parent) (EVOLUTION_CHILDREN_BY_DEX[parent] =
+    EVOLUTION_CHILDREN_BY_DEX[parent] || []).push(i + 1);
+});
+function speciesDexByName(name) {
+  const raw = String(name || "").trim();
+  if (!raw) return 0;
+  const zh = (parser.species || []).find((sp) => sp.zh === raw);
+  if (zh) return zh.dex;
+  const key = normalizeSpeciesKey(raw);
+  const sp = (parser.species || []).find(
+    (x) => normalizeSpeciesKey(x.en) === key);
+  return sp ? sp.dex : 0;
+}
+function evolutionAncestors(dex) {
+  const out = [];
+  let cur = EVOLUTION_PARENT_BY_DEX[dex - 1] || 0;
+  while (cur) { out.push(cur); cur = EVOLUTION_PARENT_BY_DEX[cur - 1] || 0; }
+  return out;
+}
+function evolutionDescendants(dex) {
+  const out = [];
+  const queue = [...(EVOLUTION_CHILDREN_BY_DEX[dex] || [])];
+  while (queue.length) {
+    const cur = queue.shift();
+    out.push(cur);
+    queue.push(...(EVOLUTION_CHILDREN_BY_DEX[cur] || []));
+  }
+  return out;
+}
+// 直系進化關係（進化前／進化後，含跨世代如蔓藤怪→巨蔓藤、
+// 帕底亞烏波→土王）；分支兄弟（伊布各進化型彼此）不算直系，
+// CP 巧合吻合兄弟型不換主怪，避免誤換。
+function isEvolutionRelative(dexA, dexB) {
+  if (!dexA || !dexB || dexA === dexB) return false;
+  return evolutionAncestors(dexA).includes(dexB) ||
+    evolutionAncestors(dexB).includes(dexA);
+}
+function evolutionFamily(nameOrDex) {
+  const dex = typeof nameOrDex === "number"
+    ? nameOrDex : speciesDexByName(nameOrDex);
+  if (!dex || dex < 1 || dex > EVOLUTION_PARENT_BY_DEX.length) return null;
+  const nameOf = (d) => (parser.species[d - 1] || {}).en || "";
+  const ancestors = evolutionAncestors(dex);
+  const root = ancestors.length ? ancestors[ancestors.length - 1] : dex;
+  return {
+    dex, name: nameOf(dex),
+    parent: EVOLUTION_PARENT_BY_DEX[dex - 1] || 0,
+    parentName: nameOf(EVOLUTION_PARENT_BY_DEX[dex - 1] || 0),
+    children: (EVOLUTION_CHILDREN_BY_DEX[dex] || []).map(nameOf),
+    ancestors: ancestors.map(nameOf),
+    descendants: evolutionDescendants(dex).map(nameOf),
+    family: [root, ...evolutionDescendants(root)].map(nameOf),
+  };
+}
+
 // CP 補算：超巨大／超迷你橫幅會蓋住 CP 條，截圖只剩等級＋IV 時，
 // 用 GO 種族值＋CPM 公式補 CP（缺失補算，讀到的 CP 與公式不符也校正）。
 // 種族值來源 pokemon-go-api pokedex（2026-12-22 抓取，#0902 該來源缺，
@@ -2847,8 +2944,24 @@ function normalizePhotoFields(f) {
       }
     }
     const mainKey = out.species_en.toLowerCase();
-    if (out.species_en && labels.length &&
-        labels.some((l) => l.toLowerCase() !== mainKey)) {
+    // 家族直系成員也進候選池：PvP 標籤沒讀全時，CP 公式在
+    // 進化前／後裡唯一吻合也能換回主怪（圖鑑家族表交叉核對）
+    const mainDex = speciesDexByName(out.species_en);
+    const familyNames = mainDex
+      ? [...evolutionAncestors(mainDex),
+         ...evolutionDescendants(mainDex)]
+          .map((d) => (parser.species[d - 1] || {}).en || "")
+          .filter(Boolean)
+      : [];
+    const candidates = [...labels];
+    for (const name of familyNames) {
+      if (!candidates.some((l) =>
+          l.toLowerCase() === name.toLowerCase())) {
+        candidates.push(name);
+      }
+    }
+    if (out.species_en && candidates.length &&
+        candidates.some((l) => l.toLowerCase() !== mainKey)) {
       const cpEvidence = out.cp != null && out.level != null &&
         Array.isArray(out.iv);
       const calcFor = (name, withForm) => calculateCpForFields({
@@ -2857,15 +2970,15 @@ function normalizePhotoFields(f) {
       });
       const calcMain = cpEvidence ? calcFor(out.species_en, true) : null;
       const matching = cpEvidence
-        ? labels.filter((l) => l.toLowerCase() !== mainKey &&
+        ? candidates.filter((l) => l.toLowerCase() !== mainKey &&
             (calcFor(l, false) === out.cp ||
              calcFor(l, true) === out.cp))
         : [];
-      const first = labels[0];
+      const first = labels[0] || "";
       let corrected = "";
       if (cpEvidence && calcMain !== out.cp && matching.length === 1) {
         corrected = matching[0];
-      } else if (first.toLowerCase() !== mainKey &&
+      } else if (first && first.toLowerCase() !== mainKey &&
           labels.some((l) => l.toLowerCase() === mainKey) &&
           !(cpEvidence && calcMain === out.cp &&
             calcFor(first, false) !== out.cp &&
@@ -2881,8 +2994,15 @@ function normalizePhotoFields(f) {
           calcFor(corrected, false) !== out.cp;
         out.species_en = corrected;
         if (!keepForm) out.form_en = "";
+        // PvP 列標籤全是誤認的主怪名（模型把每列都寫成進化型）：
+        // 那些列其實是主怪排名，全部重映射回主怪、不寫 as 進化型
+        const allLabelsOldMain = labels.length &&
+          labels.every((l) => l.toLowerCase() === mainKey);
         out.pvp = out.pvp.map((p) => {
           const name = labelEn(p.species_en || p.evolution_en);
+          if (allLabelsOldMain) {
+            return { ...p, species_en: corrected, evolution_en: "" };
+          }
           return {
             ...p,
             species_en: name || corrected,
@@ -2955,6 +3075,20 @@ function mergePhotoFields(rawA, rawB) {
       mainSide = a; evoSide = b;
     } else if (isEvoOf(b, a) && !isEvoOf(a, b)) {
       mainSide = b; evoSide = a;
+    } else if (isEvolutionRelative(speciesDexByName(a.species_en),
+                                   speciesDexByName(b.species_en))) {
+      // 圖鑑家族直系：兩張一邊認進化前、一邊認進化後。CP 公式
+      // 證據優先（公式吻合那邊是主怪）；無證據時進化前為主怪
+      // （誤認來自 PvP 後面進化列，進化前不會出現在進化列）。
+      const cpOk = (side) => side.cp != null && side.level != null &&
+        Array.isArray(side.iv) &&
+        calculateCpForFields(side) === side.cp;
+      if (cpOk(a) && !cpOk(b)) { mainSide = a; evoSide = b; }
+      else if (cpOk(b) && !cpOk(a)) { mainSide = b; evoSide = a; }
+      else if (evolutionAncestors(speciesDexByName(b.species_en))
+          .includes(speciesDexByName(a.species_en))) {
+        mainSide = a; evoSide = b;
+      } else { mainSide = b; evoSide = a; }
     } else {
       return null;
     }
@@ -4439,6 +4573,10 @@ export const _test = {
   normalizeFormName,
   VISION_PROMPT,
   KNOWN_COSTUMES,
+  EVOLUTION_PARENT_BY_DEX,
+  evolutionFamily,
+  isEvolutionRelative,
+  speciesDexByName,
   OCR_COSTUME_TABLE,
   inferOcrCostume,
   applyWooperSantaHatInference,
