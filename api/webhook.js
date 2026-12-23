@@ -910,7 +910,10 @@ function applyWooperSantaHatInference(fields) {
 }
 
 const VISION_PROMPT =
-  "這是 Pokémon GO 捕捉畫面截圖。性別只認主怪名稱旁實際看見的♀/♂符號，" +
+  "這是 Pokémon GO 捕捉畫面截圖。主怪是名稱列／覆蓋層最上方那隻，" +
+  "PvP 框第一列是主怪、後面列是進化型，絕不能把進化列當主怪" +
+  "（如小炭仔主怪、PvP 列大炭車／巨炭山只是進化排名）。" +
+  "性別只認主怪名稱旁實際看見的♀/♂符號，" +
   "看不到或被橫幅蓋住就空字串，絕不依外觀猜；" +
   "天氣只認畫面上的天氣加成圖示，藍天／背景不算，沒有圖示就空字串。" +
   "裝扮照目錄該物種的 exact name 選；Delibird 只有 Bow，" +
@@ -2203,8 +2206,11 @@ function extractPhotoFields(ocrText) {
     // Pokemod PvP 框第一列是主怪、後面才是進化型，取最早的標籤，
     // 絕不能讓進化標籤（巨蔓藤: UL#3059）搶成主怪。
     // 只剩進化列、且 CP 與該物種公式對不上（CP1278 是蔓藤怪
-    // LV20、不是巨蔓藤的 1731）時寧可不認主怪，留給第二張
-    // 截圖合併補齊，也不要輸出錯誤的進化型。
+    // LV20、不是巨蔓藤的 1731；2026-12-23 小炭仔 CP550 LV33
+    // 只讀到大炭車／巨炭山列、大炭車公式 1361 對不上）時寧可
+    // 不認主怪，留給裁切重讀／第二張截圖合併補齊，也不要
+    // 輸出錯誤的進化型＋被公式改錯的 CP。不限單一標籤：
+    // 第一列（主怪列）被 OCR 吃掉時剩下的全是進化列。
     const labelPool = speciesMentions
       .filter((m) => !isPokedexLine(m))
       .sort((a, b) => a.idx - b.idx);
@@ -2215,10 +2221,7 @@ function extractPhotoFields(ocrText) {
             species_en: candidate.sp.en, level, iv,
           })
         : null;
-      const distinctLabels = new Set(
-        labelPool.map((m) => m.sp.en.toLowerCase()));
-      if (!(distinctLabels.size === 1 && calcCp != null &&
-            calcCp !== cp)) {
+      if (!(calcCp != null && calcCp !== cp)) {
         main = candidate;
       }
     }
@@ -2782,6 +2785,101 @@ function normalizePhotoFields(f) {
     iv_percent: num(f.iv_percent ?? f.ivPercent),
     iv, pvp,
   };
+  // 主怪絕不能是 PvP 進化列（2026-12-23 小炭仔實測：♀ LV33
+  // CP550 IV100，PvP 列小炭仔 GL#1 UL#1／大炭車 GL#2632 UL#1／
+  // 巨炭山 UL#994，LINE 把大炭車當主怪、CP 被公式改成 1361）。
+  // Pokemod PvP 框第一列是主怪、後面才是進化型；再用 CP 公式
+  // 交叉核對：主怪公式 CP 對不上、且恰好一個 PvP 標籤物種
+  // 公式吻合（小炭仔 LV33 IV100 = 550）就換回該物種。
+  // CP 缺失（橫幅蓋住）時靠列序：第一列標籤與主怪不同、且
+  // 主怪出現在後面的進化列，就以第一列為主怪。反之 CP 公式
+  // 證明主怪正確、第一列對不上（模型 PvP 列序亂掉）時不換，
+  // 避免把正確主怪換成進化型。換完 PvP 列 evolution 標籤
+  // 依新主怪重映射（小炭仔列變主怪排名、大炭車／巨炭山列
+  // 變進化排名），合成報怪才不會寫 GL#1 as 小炭仔。
+  {
+    const labelEn = (value) => {
+      let name = String(value || "").trim();
+      if (!name) return "";
+      if (!/^[A-Za-z]/.test(name)) {
+        const zh = (parser.species || []).find((s) => s.zh === name);
+        if (zh) name = zh.en;
+      }
+      for (const prefix of FORM_PREFIXES) {
+        if (name.toLowerCase().startsWith(prefix.toLowerCase() + " ")) {
+          name = name.slice(prefix.length).trim();
+        }
+      }
+      const region = name.match(/^(Paldea|Alola|Galar|Hisui)\s+(.+)$/i);
+      if (region) name = region[2].trim();
+      const paren = name.match(/^(.*?)\s*\([^)]+\)\s*$/);
+      if (paren) name = paren[1].trim();
+      return name;
+    };
+    const labels = [];
+    for (const p of out.pvp) {
+      const name = labelEn(p.species_en || p.evolution_en);
+      if (name && !labels.some((l) =>
+          l.toLowerCase() === name.toLowerCase())) {
+        labels.push(name);
+      }
+    }
+    const mainKey = out.species_en.toLowerCase();
+    if (out.species_en && labels.length &&
+        labels.some((l) => l.toLowerCase() !== mainKey)) {
+      const cpEvidence = out.cp != null && out.level != null &&
+        Array.isArray(out.iv);
+      const calcFor = (name, withForm) => calculateCpForFields({
+        ...out, species_en: name,
+        form_en: withForm ? out.form_en : "",
+      });
+      const calcMain = cpEvidence ? calcFor(out.species_en, true) : null;
+      const matching = cpEvidence
+        ? labels.filter((l) => l.toLowerCase() !== mainKey &&
+            (calcFor(l, false) === out.cp ||
+             calcFor(l, true) === out.cp))
+        : [];
+      const first = labels[0];
+      let corrected = "";
+      if (cpEvidence && calcMain !== out.cp && matching.length === 1) {
+        corrected = matching[0];
+      } else if (first.toLowerCase() !== mainKey &&
+          labels.some((l) => l.toLowerCase() === mainKey) &&
+          !(cpEvidence && calcMain === out.cp &&
+            calcFor(first, false) !== out.cp &&
+            calcFor(first, true) !== out.cp)) {
+        // 列序證據：主怪在進化列位置；CP 證據若指向第一列
+        // （matching 含 first）或 CP 缺失都換，CP 證明主怪
+        // 正確且第一列對不上時上面條件擋下不換
+        corrected = first;
+      }
+      if (corrected) {
+        const keepForm = cpEvidence &&
+          calcFor(corrected, true) === out.cp &&
+          calcFor(corrected, false) !== out.cp;
+        out.species_en = corrected;
+        if (!keepForm) out.form_en = "";
+        out.pvp = out.pvp.map((p) => {
+          const name = labelEn(p.species_en || p.evolution_en);
+          return {
+            ...p,
+            species_en: name || corrected,
+            evolution_en: name &&
+                name.toLowerCase() !== corrected.toLowerCase()
+              ? name : "",
+          };
+        });
+        // 換回烏波時形態判定重跑（聖誕帽／土王列 → 帕底亞）
+        if (!out.form_en &&
+            out.species_en.toLowerCase() === "wooper" &&
+            (out.costume_en === "Santa Hat" || out.pvp.some((p) =>
+              /clodsire/i.test(p.evolution_en || "") ||
+              /clodsire/i.test(p.species_en || "")))) {
+          out.form_en = "Paldean";
+        }
+      }
+    }
+  }
   // 烏波形態補判定：PvP 沒土王、裝扮也沒讀到時，CP＋等級＋IV
   // 公式 exact match（例 CP531 LV29 IV100）依 Winter Holiday
   // 已知扮裝判定帕底亞烏波；對不上/欄位缺失不猜
