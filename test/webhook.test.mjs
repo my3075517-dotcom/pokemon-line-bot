@@ -1007,6 +1007,47 @@ async function postEvent(text, replyToken, userId) {
       "Pokemon: Type (772:1:0:3)\nIV: 15/15/15\nLevel: 33\nCP: 2005\n\n" +
       "Location: 48.804369,2.116533\nTimestamp: 19:17:43",
       ["#0772 屬性：空", "⚲ ⚪"]],
+    // 暴力攻X (dex:form:costume:gender) 形態／裝扮代碼（pogo-protos enum）
+    ["暴力攻 form 1080 Mr Mime normal",
+      "Pokemon: Mr. (122:1080:0:2)\nIV: 15/15/15\nLevel: 33\nCP: 2005\n\n" +
+      "Location: 48.804369,2.116533\nTimestamp: 19:17:43",
+      ["#0122 魔牆人偶", "♀ 🔮🧚"]],
+    ["暴力攻 form 2339 Galarian Mr Mime",
+      "Pokemon: Mr. (122:2339:0:2)\nIV: 15/15/15\nLevel: 33\nCP: 2005\n\n" +
+      "Location: 48.804369,2.116533\nTimestamp: 19:17:43",
+      ["#0122 伽勒爾魔牆人偶", "♀ ❄️🔮"]],
+    ["暴力攻 form 3370 Wooper Paldea Winter2026 聖誕帽",
+      "Pokemon: Wooper (194:3370:0:1)\nIV: 15/15/15\nLevel: 30\nCP: 577\n\n" +
+      "Location: 48.804369,2.116533\nTimestamp: 19:17:43",
+      ["#0194 帕底亞烏波（聖誕帽）", "♂ ☠️🌍"]],
+    ["暴力攻 form 3371 Clodsire winter 聖誕帽",
+      "Pokemon: Clodsire (980:3371:0:1)\nIV: 15/15/15\nLevel: 30\nCP: 2005\n\n" +
+      "Location: 48.804369,2.116533\nTimestamp: 19:17:43",
+      ["#0980 土王（聖誕帽）", "♂ ☠️🌍"]],
+    ["暴力攻 form 3372/3373 Tangela/Tangrowth 聖誕花圈",
+      "Pokemon: Tangela (114:3372:0:1)\nIV: 15/15/15\nLevel: 30\nCP: 2005\n\n" +
+      "Location: 48.804369,2.116533\nTimestamp: 19:17:43\n" +
+      "Pokemon: Tangrowth (465:3373:0:1)\nIV: 15/15/15\nLevel: 30\nCP: 2005\n\n" +
+      "Location: 48.804369,2.116533\nTimestamp: 19:17:43",
+      ["#0114 蔓藤怪（聖誕花圈）", "#0465 巨蔓藤（聖誕花圈）"]],
+    ["暴力攻 form 2671 Delibird 蝴蝶結",
+      "Pokemon: Delibird (225:2671:0:2)\nIV: 15/15/15\nLevel: 30\nCP: 938\n\n" +
+      "Location: 48.804369,2.116533\nTimestamp: 19:17:43",
+      ["#0225 信使鳥（蝴蝶結）", "♀ ❄️🪽"]],
+    ["暴力攻 form 2829/2830 Origin",
+      "Pokemon: Dialga (483:2829:0:3)\nIV: 15/15/15\nLevel: 25\nCP: 2005\n\n" +
+      "Location: 48.804369,2.116533\nTimestamp: 19:17:43\n" +
+      "Pokemon: Palkia (484:2830:0:3)\nIV: 15/15/15\nLevel: 25\nCP: 2005\n\n" +
+      "Location: 48.804369,2.116533\nTimestamp: 19:17:43",
+      ["#0483 帝牙盧卡（起源）", "⚲ ⚙️🐉", "#0484 帕路奇亞（起源）", "💧🐉"]],
+    ["暴力攻 costume 1 Holiday 2016",
+      "Pokemon: Pikachu (25:598:1:1)\nIV: 15/15/15\nLevel: 30\nCP: 938\n\n" +
+      "Location: 48.804369,2.116533\nTimestamp: 19:17:43",
+      ["#0025 皮卡丘（假日2016）", "♂ ⚡️"]],
+    ["暴力攻 form 對不上物種不硬套",
+      "Pokemon: Mr. Rime (866:1080:0:1)\nIV: 15/15/15\nLevel: 33\nCP: 2005\n\n" +
+      "Location: 48.804369,2.116533\nTimestamp: 19:17:43",
+      ["#0866 踏冰人偶", "♂ ❄️🔮"]],
     ["Galarian + PvP 無地區前綴進化",
       ":flag_gb: ***Galarian Zigzagoon*** <a:263:123> IV100 (A15/D15/S15) **CP400** **L20** ♂ (DSP in 25m) - *London*\n" +
       "**Great League Rank 1**\nEvolution: **Obstagoon L25.0 CP1500**\n\n51.5074,-0.1278",
@@ -5405,6 +5446,18 @@ async function postEvent(text, replyToken, userId) {
     console.log("size banner pixel template XXL/XXS regression ✓");
   }
 
+  // 暴力攻X enum 覆蓋：Form 到 3387、Costume 0-87（76 無此值）
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    assert.strictEqual(parser.pogoFormById[3387], "TSAREENA_FEB_2027");
+    assert.strictEqual(parser.pogoFormById[3370], "WOOPER_PALDEA_WINTER_2026_01");
+    assert.strictEqual(Object.keys(parser.pogoFormById).length, 1517);
+    assert.strictEqual(parser.pogoCostumeById[87], "SPRING_2026_B");
+    assert.strictEqual(parser.pogoCostumeById[76], undefined);
+    assert.strictEqual(Object.keys(parser.pogoCostumeById).length, 87);
+    console.log("暴力攻X form/costume enum embedded ✓");
+  }
   console.log("\nALL TESTS PASSED");
 })().catch((e) => {
   console.error(e);
