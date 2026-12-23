@@ -5013,7 +5013,7 @@ async function postEvent(text, replyToken, userId) {
   }
 
   // 全部範例圖回歸（2026-12-22 使用者 23 張截圖、17 張不重複
-  // ＋2026-12-23 小炭仔 1 張，共 18 張逐張量測）：性別顏色
+  // ＋2026-12-23 小炭仔 1 張＋信使鳥雪天 2 張，共 20 張逐張量測）：性別顏色
   // （連通元件過濾後 blue/pink）＋天氣圖示統計（present/teal/
   // pale/grey/bands/圖騰形狀）一起鎖住，修一個不能壞另一個。
   // banner=特尺橫幅圖，性別未顯示不套顏色。
@@ -5071,6 +5071,14 @@ async function postEvent(text, replyToken, userId) {
         { present: true, teal: 0.003, paleBlue: 0, grey: 0.091,
           greyBands: 4, glyphW: 1.569, glyphH: 1.216, glyphRing: 0.525 },
         "♀", "partly"],
+      // 2026-12-23 信使鳥♀ LV29 CP906 雪天雪人圖示＋超巨大
+      // 橫幅兩張：雪人 glyphW 1.0/glyphH 1.43/ring .39，
+      // 曾誤判起風；橫幅張無圖示、性別不套
+      ["Delibird", "", 0, 153, false,
+        { present: true, teal: 0.051, paleBlue: 0.058, grey: 0.04,
+          greyBands: 4, glyphW: 1.0, glyphH: 1.429, glyphRing: 0.394 },
+        "♀", "snow"],
+      ["Delibird", "", 0, 0, true, { present: false }, "", ""],
     ];
     rows.forEach(([species, form, blue, pink, banner, stats,
                    gender, weather], i) => {
@@ -5151,7 +5159,7 @@ async function postEvent(text, replyToken, userId) {
       assert.ok(rolycoly.includes(part), "rolycoly combined: " + part);
     }
     assert.ok(!rolycoly.includes("Size:"), "rolycoly non-size");
-    console.log("regression 18 example images gender/weather/" +
+    console.log("regression 20 example images gender/weather/" +
       "costume/XXL ✓");
   }
 
