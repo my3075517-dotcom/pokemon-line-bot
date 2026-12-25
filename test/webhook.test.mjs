@@ -2445,6 +2445,48 @@ async function postEvent(text, replyToken, userId) {
     console.log("Encounter Ping header strip ✓");
   }
 
+  // PokeHub 頻道：Get VIP／🅟🅞🅚🅔🅗🅤🅑／Click on __Reveal__ for
+  // Coordinates 是尾巴殘留，__Reveal__ 不可搶在國旗地點行前當城市；
+  // 名稱行尾 (XXL) 是體型另出一行，不是小火馬（XXL）形態
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    const parsed = parser.parseAll(
+      "<a:shiny:633733496212422691> <a:ponyta_normal:1547438124118839386> ****Ponyta**** <:female:633404938633871445> (XXL)\n" +
+      "<a:LV:782460026840547358> **29** | <a:CP:782460147397820467> **1406** | <a:IV:782460084726398996> **💯%** (15/15/15)\n" +
+      "<:Ms:782473489138974760> Ember / Flame Wheel\n" +
+      "<:Dsp:782473534458036224> <t:1798173579:R> (<t:1798173579:T>)\n" +
+      "🇺🇸 New Territory, United States\n" +
+      "**Get VIP** ⭐ <https://www.patreon.com/pokehub>\n" +
+      "<a:___:782554009750863882><a:___:782554009750863882><a:___:782554009750863882> 🅟🅞🅚🅔🅗🅤🅑 <a:___:782554009750863882><a:___:782554009750863882><a:___:782554009750863882>\n" +
+      "⬇️ **Click on __Reveal__ for Coordinates**\n" +
+      "29.599824,-95.684708",
+      1798173579 * 1000 - 24.5 * 60000);
+    assert.strictEqual(parsed.spawns.length, 1,
+      "PokeHub one spawn: " + parsed.spawns.length);
+    assert.strictEqual(parsed.spawns[0].city, "New Territory",
+      "PokeHub place not Reveal: " + parsed.spawns[0].city);
+    assert.strictEqual(parsed.spawns[0].flag, "🇺🇸",
+      "PokeHub flag US: " + parsed.spawns[0].flag);
+    const mismatched = parser.assignCoords(parsed.spawns, parsed.coords);
+    assert.strictEqual(mismatched.length, 0,
+      "PokeHub coord paired: " + JSON.stringify(mismatched));
+    const out = parser.formatSpawn(parsed.spawns[0], "sig");
+    assert.ok(out.includes("✨ #0077 小火馬 पोनीटा ♀ 🔥"),
+      "PokeHub Ponyta head, no XXL form: " + out);
+    assert.ok(!out.includes("小火馬（XXL）") && /^XXL$/m.test(out),
+      "PokeHub XXL own line: " + out);
+    assert.ok(out.includes("🔥火花 / 🔥火焰輪") &&
+      out.includes("⏰ 24 मिनट में गायब होगा"),
+      "PokeHub moves/minutes: " + out);
+    assert.ok(out.includes("🇺🇸 New Territory  𝑼𝑻𝑪-6") &&
+      !/Reveal|Get VIP|POKEHUB|🅟/i.test(out),
+      "PokeHub residue not place/output: " + out);
+    assert.ok(out.endsWith("29.59982,-95.68471"),
+      "PokeHub coord 5dp: " + out);
+    console.log("PokeHub Reveal residue + place + XXL ✓");
+  }
+
   // 解析紀錄：怪訊解析有 log＋Redis parse-log，署名登記不記
   {
     const logs = [];
