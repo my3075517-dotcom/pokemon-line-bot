@@ -964,14 +964,16 @@ const GEMINI_PLAIN_CONFIG = new Set([
 async function visionExtract(buf, mime) {
   const b64 = buf.toString("base64");
   if (process.env.GEMINI_API_KEY) {
-    // 免費頂尖分三批、依序開跑（16 台同時打曾全被免費額度
+    // 免費頂尖分三批、對沖開跑（16 台同時打曾全被免費額度
     // 限流拖慢）：第一批只派最強 4 台（Helium、Hydrogen、3.8、
     // 3.6）立即搶答，先回有效 JSON 者勝、其餘取消，後批不打。
-    // 第一批全失敗／逾時才派第二批其餘強台（3 Flash Preview、
-    // Robotics ER 2、Gemma 4 31B/26B、3.7、3.5）；第二批也
-    // 全失敗才派第三批：最強 6 台（Helium、Hydrogen、3.8、3.6、
-    // 3 Flash Preview、Robotics ER 2）各再打一次。三批全失敗
-    // 才掉 OCR。全部頂尖、不湊弱台（Flash Latest、3.5
+    // 第一批 4 秒還沒人勝出（503 塞車／卡住），不等 8 秒逾時，
+    // 第二批其餘強台（3 Flash Preview、Robotics ER 2、
+    // Gemma 4 31B/26B、3.7、3.5）提早接手與第一批一起搶答；
+    // 再 4 秒仍沒勝出，第三批最強 6 台（Helium、Hydrogen、
+    // 3.8、3.6、3 Flash Preview、Robotics ER 2）各再打一次。
+    // 已啟動批次全失敗時下一批立即啟動、不等對沖計時。
+    // 三批全失敗才掉 OCR。全部頂尖、不湊弱台（Flash Latest、3.5
     // Flash-Lite、3.1 Flash-Lite、Flash-Lite Latest、2.5 Flash、
     // Gemma 3 27B 都不用）。2.5 Pro（404）、2.5 Flash-Lite
     // （404，僅舊用戶）、Robotics Streaming（400）、Decision
@@ -996,7 +998,8 @@ async function visionExtract(buf, mime) {
     const fallbackModels = [...new Set([
       process.env.GEMINI_MODEL,
     ].filter(Boolean))].filter((m) => !strongModels.includes(m));
-    const deadline = Date.now() + envMs("GEMINI_TOTAL_TIMEOUT_MS", 25000);
+    const deadline = Date.now() + envMs("GEMINI_TOTAL_TIMEOUT_MS", 18000);
+    const hedgeMs = envMs("GEMINI_HEDGE_MS", 4000);
     let lastStatus = null;
     let lastError = null;
     let winner = false;
@@ -1005,7 +1008,7 @@ async function visionExtract(buf, mime) {
     const attempt = async (model) => {
       const remain = deadline - Date.now();
       if (remain < 500) throw new Error("Gemini deadline");
-      const attemptMs = Math.min(envMs("GEMINI_TIMEOUT_MS", 8000), remain);
+      const attemptMs = Math.min(envMs("GEMINI_TIMEOUT_MS", 7000), remain);
       const ctrl = new AbortController();
       controllers.add(ctrl);
       const timer = setTimeout(() => ctrl.abort(), attemptMs);
@@ -1073,47 +1076,67 @@ async function visionExtract(buf, mime) {
       }
     };
 
-    // 一批搶答：整批同時啟動，先回有效 JSON 者勝、其餘取消。
-    // 任一台 400/403/404/429/5xx／no-species／逾時只是該台
-    // 失敗、繼續等同批其他台；整批全失敗才 reject，換下一批。
-    const raceBatch = (models) => new Promise((resolve, reject) => {
-      let failures = 0;
+    // 對沖搶答：第一批最強 4 台 t=0 啟動；4 秒沒人勝出就啟動
+    // 第二批、再 4 秒啟動第三批（不等單台 7 秒逾時，503 塞車
+    // 時不再乾等）。已啟動的全部一起搶答，先回有效 JSON 者勝、
+    // 其餘取消；快速勝出時後批完全不打（省免費額度、少限流）。
+    // 已啟動批次全失敗（例如整批立刻 503）→ 下一批立即啟動，
+    // 不等對沖計時。三批全啟動且全失敗才 reject 掉備援／OCR。
+    const raceHedged = () => new Promise((resolve, reject) => {
       let settled = false;
-      const accept = (fields) => {
+      let launched = 0;       // 已啟動批數
+      let pending = 0;        // 已啟動、未結束的 attempt 數
+      const timers = [];
+      const finish = (fn, value) => {
         if (settled) return;
         settled = true;
+        for (const t of timers) clearTimeout(t);
+        fn(value);
+      };
+      const accept = (fields) => {
+        if (settled) return;
         winner = true;
         for (const c of controllers) c.abort();
-        resolve(fields);
+        finish(resolve, fields);
       };
-      if (!models.length) {
-        reject(new Error("Gemini models failed"));
-        return;
-      }
-      for (const model of models) {
-        attempt(model).then(accept, () => {
-          failures++;
-          if (!settled && failures >= models.length) {
-            settled = true;
-            reject(lastError || new Error("Gemini models failed"));
-          }
-        });
-      }
+      const launchNext = (why) => {
+        if (settled || launched >= modelBatches.length) return;
+        if (deadline - Date.now() < 500) {
+          if (!pending) finish(reject,
+            lastError || new Error("Gemini models failed"));
+          return;
+        }
+        const models = modelBatches[launched];
+        launched++;
+        if (launched > 1) {
+          console.error("[photo] Gemini batch " + launched +
+            " launched (" + why + "), racing with earlier batches");
+        }
+        for (const model of models) {
+          pending++;
+          attempt(model).then(accept, () => {
+            pending--;
+            if (settled) return;
+            if (!pending && launched < modelBatches.length) {
+              launchNext("earlier batches all failed");
+            } else if (!pending) {
+              finish(reject,
+                lastError || new Error("Gemini models failed"));
+            }
+          });
+        }
+        if (launched < modelBatches.length && hedgeMs > 0) {
+          timers.push(setTimeout(() => launchNext("hedge " + hedgeMs + "ms"),
+            hedgeMs));
+        }
+      };
+      launchNext("first batch");
     });
 
-    // 三批依序：上一批全失敗／逾時才派下一批，先勝就停，
-    // 後批完全不打（省免費額度、少限流）。
-    for (let i = 0; i < modelBatches.length; i++) {
-      if (i > 0 && deadline - Date.now() < 500) break;
-      try {
-        return await raceBatch(modelBatches[i]);
-      } catch (e) {
-        winner = false;
-        if (i < modelBatches.length - 1) {
-          console.error("[photo] Gemini batch " + (i + 1) +
-            " all failed, next batch strong models");
-        }
-      }
+    try {
+      return await raceHedged();
+    } catch (e) {
+      winner = false;
     }
     for (const model of fallbackModels) {
       if (deadline - Date.now() < 500) break;
