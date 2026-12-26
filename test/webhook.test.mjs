@@ -4372,6 +4372,40 @@ async function postEvent(text, replyToken, userId) {
       u.includes("flash-lite")),
       "no weak backup models ever: " + geminiCalls.join(" "));
     console.log("Gemini top-tier batches only, no weak backups ✓");
+
+    // 13) 對沖：第一批最強 4 台卡住（模擬 503 塞車／慢），
+    // 不等單台逾時，第二批提早接手搶答勝出
+    process.env.GEMINI_HEDGE_MS = "300";
+    geminiDelayByModel = { "gemini-helium": 5000,
+      "gemini-4-hydrogen": 5000, "gemini-3.8-flash": 5000,
+      "gemini-3.6-flash": 5000 };
+    geminiStatusQueue = [200];
+    const callsBeforeHedge = geminiCalls.length;
+    const timesBeforeHedge = geminiCallTimes.length;
+    const beforeHedge = replies.length;
+    const tHedge = Date.now();
+    await signedPost(photoObj("UsepHedge", "evt-hedge-1", "token-hedge"));
+    const hedgeElapsed = Date.now() - tHedge;
+    const hedgeCalls = geminiCalls.slice(callsBeforeHedge);
+    assert.strictEqual(hedgeCalls.length, 10,
+      "hedge launches batch2 while batch1 stuck: " +
+      hedgeCalls.join(" "));
+    assert.ok(hedgeCalls[4].includes("gemini-3-flash-preview"),
+      "hedge batch2 first model: " + hedgeCalls.join(" "));
+    const hedgeGap = geminiCallTimes[timesBeforeHedge + 4] -
+      geminiCallTimes[timesBeforeHedge];
+    assert.ok(hedgeGap >= 250 && hedgeGap < 1500,
+      "batch2 launched at hedge, gap " + hedgeGap + "ms");
+    assert.ok(hedgeElapsed < 2500,
+      "hedge win fast, not waiting batch1 timeout: " +
+      hedgeElapsed + "ms");
+    assert.strictEqual(replies.length, beforeHedge + 1, "hedge one reply");
+    assert.ok(replies[replies.length - 1].messages
+      .map((m) => m.text).join("\n")
+      .includes("帕底亞烏波（聖誕帽）"), "hedge vision result");
+    geminiDelayByModel = {};
+    delete process.env.GEMINI_HEDGE_MS;
+    console.log("Gemini hedge batch2 early launch ✓");
     delete process.env.GEMINI_API_KEY;
   }
 
