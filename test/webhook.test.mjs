@@ -2235,7 +2235,7 @@ async function postEvent(text, replyToken, userId) {
     const { createRequire } = await import("node:module");
     const parser = createRequire(import.meta.url)("../lib/parser.cjs");
     const alias = parser.placeSegAlias;
-    assert.ok(Object.keys(alias).length >= 16600,
+    assert.ok(Object.keys(alias).length >= 18600,
       "alias table expanded, got " + Object.keys(alias).length);
     for (const [k, v] of Object.entries(alias)) {
       assert.strictEqual(parser.placeSegNorm(k), v,
@@ -2354,6 +2354,39 @@ async function postEvent(text, replyToken, userId) {
       assert.ok(parsed.spawns[0].coord, place + " paired via alias");
       assert.ok(!parsed.spawns[1].coord, place + " other not force-paired");
     }
+    // 2026-12-27 補足：& 形式、郡縮寫、方向倒置、亞洲舊拼、國家名換旗
+    for (const [variant, canonical] of [
+      ["Tyne & Wear", "Tyne and Wear"], ["East Cheshire", "Cheshire East"],
+      ["Northants", "Northamptonshire"], ["Wilts", "Wiltshire"],
+      ["Brighton & Hove", "Brighton and Hove"], ["Contae Chorcaí", "Cork"],
+      ["Siaoliuciou", "Xiaoliuqiu"], ["Hachiodi", "Hachioji"],
+      ["Cholla", "Jeolla"], ["Johore", "Johor"], ["Acheh", "Aceh"],
+      ["Edomex", "State of Mexico"], ["Habana", "Havana"],
+      ["Waltair", "Visakhapatnam"], ["Dahomey", "Benin"],
+      ["Funabasi", "Funabashi"], ["Chureki", "Zhongli"],
+      ["Salonika", "Thessaloniki"], ["Basses-Alpes", "Alpes-de-Haute-Provence"],
+      ["Eschikagou", "Chicago"], ["Dansalan", "Marawi"],
+    ]) assert.strictEqual(parser.placeSegNorm(variant),
+      parser.placeSegNorm(canonical), variant + " = " + canonical);
+    for (const [place, flag, city] of [
+      ["Tehran, Iran", "🇮🇷", "Tehran"], ["Taipa, Macau", "🇲🇴", "Taipa"],
+      ["Andorra la Vella, Andorra", "🇦🇩", "Andorra la Vella"],
+      ["Mbabane, Eswatini", "🇸🇿", "Mbabane"],
+      ["München, Deutschland", "🇩🇪", "München"],
+      ["Holland, Michigan, United States", "🇺🇸", "Holland, Michigan"],
+    ]) {
+      const parsed = parser.parseAll(
+        "### Pikachu <:malesign:1>\n<:IV:1> 100% (15/15/15) · " +
+        "<:level:1> 35 · <:power:1> 938\n" + place + "35.00000,51.00000");
+      assert.strictEqual(parsed.spawns[0].flag, flag, place + " flag");
+      assert.strictEqual(parsed.spawns[0].city, city, place + " city kept");
+    }
+    for (const [a, b] of [["AnnArbor", "Ann Arbor"],
+      ["Tyne & Wear", "Tyne and Wear"], ["East Cheshire", "Cheshire East"],
+      ["PetalingJaya", "Petaling Jaya"], ["Bosnia Herzegovina", "Bosnia and Herzegovina"]])
+      assert.ok(parser.placeSegMatch(a, b), a + " ~ " + b);
+    assert.ok(!parser.placeSegMatch("Holmes Chapel", "Brereton"),
+      "different villages still not match");
     console.log("Place alias pairing every country (Europe/Asia/Middle East/Africa/Americas) ✓");
   }
 
