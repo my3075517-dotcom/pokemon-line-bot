@@ -619,7 +619,7 @@ async function postEvent(text, replyToken, userId) {
   assert.ok(text.includes("#0448 路卡利歐"), "species zh");
   assert.ok(text.includes("♂ ☁️"), "gender+weather");
   assert.ok(text.includes("🥊⚙️"), "type icons");
-  assert.ok(text.includes("𝑰𝑽 💯 (A15/D15/S15)"));
+  assert.ok(text.includes("𝑰𝑽 💯 (𝑨15/𝑫15/𝑺15)"));
   assert.ok(text.includes("𝑪𝑷 2510   𝑳𝑽 35🈵"));
   assert.ok(text.includes("⚙️子彈拳 / 👻暗影球"));
   assert.ok(/⏰ 19 मिनट में गायब होगा ⏰/.test(text), "remaining");
@@ -640,7 +640,7 @@ async function postEvent(text, replyToken, userId) {
   text = reply.messages[0].text;
   console.log("--- :flag_: format ---\n" + text);
   assert.ok(text.includes("#0258 水躍魚"));
-  assert.ok(text.includes("𝑰𝑽 62% (A0/D14/S14)"));
+  assert.ok(text.includes("𝑰𝑽 62% (𝑨0/𝑫14/𝑺14)"));
   assert.ok(text.includes("𝑪𝑷 485   𝑳𝑽 17"));
   assert.ok(text.includes("HXL/WXXL"));
   // PvP 定版格式：排名＋進化併一行、Cost 翻譯、地名縮為城市+州
@@ -665,7 +665,7 @@ async function postEvent(text, replyToken, userId) {
   console.log("--- 暴力攻 format ---\n" + text);
   assert.ok(text.includes("#0973 纏紅鶴"), "flamigo zh: " + text);
   assert.ok(text.includes("♂"));
-  assert.ok(text.includes("𝑰𝑽 💯 (A15/D15/S15)"));
+  assert.ok(text.includes("𝑰𝑽 💯 (𝑨15/𝑫15/𝑺15)"));
   assert.ok(text.includes("𝑪𝑷 2402   𝑳𝑽 31"));
   assert.ok(text.includes("XXL"));
   assert.ok(!text.includes("⏰"), "no remaining time");
@@ -961,7 +961,7 @@ async function postEvent(text, replyToken, userId) {
     ["暴力攻 Mr. 截斷 (122)",
       "Pokemon: Mr. (122:1080:0:2)\nIV: 15/15/15\nLevel: 33\nCP: 2005\nSize: XXL\n\n" +
       "Location: 43.264761,5.370441\nTimestamp: 19:17:43\nNo cooldown",
-      ["#0122 魔牆人偶", "♀ 🔮🧚", "𝑰𝑽 💯 (A15/D15/S15)", "𝑪𝑷 2005   𝑳𝑽 33",
+      ["#0122 魔牆人偶", "♀ 🔮🧚", "𝑰𝑽 💯 (𝑨15/𝑫15/𝑺15)", "𝑪𝑷 2005   𝑳𝑽 33",
        "XXL", "43.26476,5.37044"]],
     ["暴力攻 Mr. Rime 完整＋截斷 (866)",
       "Pokemon: Mr. Rime (866:1:0:1)\nIV: 15/15/15\nLevel: 33\nCP: 2005\n\n" +
@@ -1077,7 +1077,7 @@ async function postEvent(text, replyToken, userId) {
       "<:LVL:296349416900657153> **35** <:CP:294904781762330624> **1568** ♀ " +
       "🇯🇵 __Toyonaka__ <:DSP:463725019311243284> <t:" + auditEpoch + ":R> ⛅️ " +
       "<@&279325081962807296>\n`34.755085, 135.436647`",
-      ["✨ #0206 土龍弟弟", "♀ ⛅ ⚪", "𝑰𝑽 💯 (A15/D15/S15)",
+      ["✨ #0206 土龍弟弟", "♀ ⛅ ⚪", "𝑰𝑽 💯 (𝑨15/𝑫15/𝑺15)",
        "𝑪𝑷 1568   𝑳𝑽 35🈵", "🇯🇵 Toyonaka  𝑼𝑻𝑪+9", "34.75509,135.43665"]],
     ["weather ball variant + form",
       "### Castform (Snowy) <:femalesign:111>\n<:IV:333> 100% (15/15/15) · <:level:444> 20 · <:power:555> 600\n" +
@@ -3383,7 +3383,7 @@ async function postEvent(text, replyToken, userId) {
       "photo OCR note first");
     assert.ok(msgs[1].text.includes("#0194 帕底亞烏波"),
       "photo spawn: " + msgs[1].text);
-    assert.ok(msgs[1].text.includes("𝑰𝑽 💯 (A15/D15/S15)"), "photo IV line");
+    assert.ok(msgs[1].text.includes("𝑰𝑽 💯 (𝑨15/𝑫15/𝑺15)"), "photo IV line");
     assert.ok(msgs[1].text.includes("𝑪𝑷 476"), "photo CP line");
     assert.ok(msgs[1].text.includes("座標未提供"), "photo coord missing");
 
