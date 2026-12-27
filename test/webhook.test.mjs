@@ -622,7 +622,7 @@ async function postEvent(text, replyToken, userId) {
   assert.ok(text.includes("𝑰𝑽 💯 (A15/D15/S15)"));
   assert.ok(text.includes("𝑪𝑷 2510   𝑳𝑽 35🈵"));
   assert.ok(text.includes("⚙️子彈拳 / 👻暗影球"));
-  assert.ok(/⏰ 19 मिनट में गायब होगा⌛/.test(text), "remaining");
+  assert.ok(/⏰ 19 मिनट में गायब होगा ⏰/.test(text), "remaining");
   assert.ok(text.includes("🇺🇸 San Marcos, California  𝑼𝑻𝑪-8"), "place+utc");
   assert.ok(/𝑳𝒐𝒄𝒂𝒍 𝒕𝒊𝒎𝒆: \d{2}:\d{2}/.test(text));
   assert.ok(text.includes("फ़्रॉम：🌈彩虹巨星阿仁的經紀人🌈\n🐬鄭阿仁男神粉絲後援會🐬"));
@@ -648,7 +648,7 @@ async function postEvent(text, replyToken, userId) {
   assert.ok(!/^GL#1$/m.test(text), "no bare GL#1 line");
   assert.ok(!text.includes("進化：巨沼怪"), "evolution merged into pvp line");
   assert.ok(text.includes("成本：星星沙子 8800、糖果 8、糖果XL 0"), "cost zh: " + text);
-  assert.ok(text.includes("⏰ 26 मिनट में गायब होगा⌛"));
+  assert.ok(text.includes("⏰ 26 मिनट में गायब होगा ⏰"));
   // webhook 已接 assignCoordsVerified 反查驗證 → 顯示 Richardson, Texas
   assert.ok(text.includes("🇺🇸 Richardson, Texas  𝑼𝑻𝑪-6"),
     "Richardson place line: " + text);
@@ -2574,7 +2574,7 @@ async function postEvent(text, replyToken, userId) {
     assert.ok(!out.includes("小火馬（XXL）") && /^XXL$/m.test(out),
       "PokeHub XXL own line: " + out);
     assert.ok(out.includes("🔥火花 / 🔥火焰輪") &&
-      out.includes("⏰ 24 मिनट में गायब होगा⌛"),
+      out.includes("⏰ 24 मिनट में गायब होगा ⏰"),
       "PokeHub moves/minutes: " + out);
     assert.ok(out.includes("🇺🇸 New Territory  𝑼𝑻𝑪-6") &&
       !/Reveal|Get VIP|POKEHUB|🅟/i.test(out),
