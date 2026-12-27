@@ -1108,6 +1108,70 @@ async function postEvent(text, replyToken, userId) {
   assert.ok(!text.includes("𝑼𝑻𝑪-8"), "no wrong timezone");
   console.log("audit country-mismatch coord not force-paired ✓");
 
+  // 座標黏在地名後（2026-12-27 Dratini 例）：United Kingdom53.18544,-2.30792
+  // 反查落在鄰村 Brereton／Illidge Green（距 Holmes Chapel 約 3.3 公里），
+  // 但同屬 Cheshire East、段對上 → 照配（### 格式、非 Pokedex100，
+  // 不靠距離門檻、不用邊境例外）；address 缺 county 欄位、
+  // Cheshire East 只在 display_name 裡也要認得。
+  GEO["53.18544,-2.30792"] = {
+    display_name: "Illidge Green, Brereton, Cheshire East, England, United Kingdom",
+    address: {
+      hamlet: "Illidge Green", village: "Brereton", state: "England",
+      country: "United Kingdom", country_code: "gb",
+    },
+  };
+  const dratiniGlued =
+    "### Dratini <:femalesign:1516319198350020819>\n" +
+    "<:IV:1516296225471729727> 100% (15/15/15) · <:level:1516295705927487548> 14 · <:power:1516295294944280777> 401\n" +
+    "<:moveset:1516296788250988604> Dragon Breath / Twister\n" +
+    "Despawns <t:" + auditEpoch + ":R> (<t:" + auditEpoch + ":t>)\n" +
+    "🇬🇧 Holmes Chapel, Cheshire East, United Kingdom53.18544,-2.30792";
+  reply = await postEvent(dratiniGlued, "token-dratini-glued", "Udratini");
+  text = reply.messages.map((m) => m.text).join("\n");
+  console.log("--- Dratini glued coord ---\n" + text);
+  assert.ok(text.includes("#0147 迷你龍"), "Dratini zh: " + text);
+  assert.ok(text.includes("♀ 🐉"), "Dratini gender+type");
+  assert.ok(text.includes("𝑪𝑷 401   𝑳𝑽 14"), "Dratini cp/lv");
+  assert.ok(text.includes("🐉龍息 / 🐉龍捲風"), "Dratini moves");
+  assert.ok(/🇬🇧 Holmes Chapel, Cheshire East  𝑼𝑻𝑪(\+1)?/.test(text),
+    "Dratini place+utc: " + text);
+  assert.ok(!text.includes("座標未提供"), "Dratini glued coord paired");
+  assert.ok(!text.includes("對不起來"), "Dratini no mismatch note");
+  assert.ok(reply.messages[0].text.endsWith("53.18544,-2.30792"),
+    "Dratini coord last line");
+  console.log("Dratini glued coord + Cheshire East segment paired ✓");
+
+  // 黏座標不硬配：同樣黏法、座標卻在 Staffordshire（段全對不上、
+  // 原文地點範圍框外）→ 嚴格拒配、標座標未提供＋提醒
+  GEO["52.90000,-2.12000"] = {
+    display_name: "Stone, Staffordshire, England, United Kingdom",
+    address: {
+      town: "Stone", county: "Staffordshire", state: "England",
+      country: "United Kingdom", country_code: "gb",
+    },
+  };
+  SEARCH.push(["Holmes Chapel", [{
+    lat: "53.20248", lon: "-2.35766",
+    display_name: "Holmes Chapel, Cheshire East, England, United Kingdom",
+    boundingbox: ["53.19000", "53.21500", "-2.38000", "-2.33000"],
+    name: "Holmes Chapel", addresstype: "village",
+    address: { village: "Holmes Chapel", county: "Cheshire East",
+      state: "England", country: "United Kingdom", country_code: "gb" },
+  }]]);
+  reply = await postEvent(
+    dratiniGlued.replace("53.18544,-2.30792", "52.90000,-2.12000"),
+    "token-dratini-glued-wrong", "Udratini2"
+  );
+  const dratiniWrongSpawn = reply.messages
+    .map((m) => m.text).find((t) => t.includes("#0147")) || "";
+  text = reply.messages.map((m) => m.text).join("\n");
+  assert.ok(dratiniWrongSpawn.includes("座標未提供"),
+    "glued wrong-county coord not force-paired: " + text);
+  assert.ok(!dratiniWrongSpawn.includes("52.90000,-2.12000"),
+    "wrong coord not in spawn block");
+  assert.ok(text.includes("對不起來"), "glued wrong-county mismatch note");
+  console.log("Dratini glued wrong-county coord strict reject ✓");
+
   // LVL 格式多筆：逐筆分開、等級/CP/地名/座標不串
   reply = await postEvent(
     "<a:206:1015931686896287785> **Dunsparce** <:Normal:700344260280451123> 💯 " +
