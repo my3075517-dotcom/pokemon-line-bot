@@ -1028,7 +1028,7 @@ const VISION_PROMPT =
   "\"size\":\"XXL/XXS/HXXL/WXXL 等標記照抄，無則空字串\"," +
   '"cp":數字,"level":數字,"iv_percent":數字,"iv":[攻,防,體],' +
   '"pvp":[{"species_en":"該列標籤的寶可夢英文名（主怪或進化型，照畫面逐列填）",' +
-  '"league":"GL/UL/ML/LL","rank":數字}]}';
+  '"league":"GL/UL/ML/LL/LC","rank":數字}]}';
 
 function parseVisionJson(text) {
   const m = String(text || "").match(/\{[\s\S]*\}/);
@@ -2441,7 +2441,7 @@ function extractPhotoFields(ocrText) {
 
   // PvP 排名與該列標籤物種（信使鳥: LL#714…、土王: UL#1）：
   // 標籤在排名同一列、排名之前的那個物種名
-  const rankMatches = [...squashed.matchAll(/\b(LL|GL|UL|ML)\s*#\s*(\d+)/g)];
+  const rankMatches = [...squashed.matchAll(/\b(LL|LC|GL|UL|ML)\s*#\s*(\d+)/g)];
   const speciesMentions = [];
   for (const sp of parser.species || []) {
     for (const name of [sp.zh, sp.en]) {
@@ -2508,9 +2508,9 @@ function extractPhotoFields(ocrText) {
   // PvP 列標籤與圖鑑資訊行的物種名不算主怪（除非只剩它們）
   const isPvpLabel = (m) => {
     const after = squashed.slice(m.end, m.end + 24);
-    if (/^\s*[:：]\s*(LL|GL|UL|ML)\s*#/i.test(after)) return true;
+    if (/^\s*[:：]\s*(LL|LC|GL|UL|ML)\s*#/i.test(after)) return true;
     const line = lines[lineOf(m.idx)] || "";
-    return /\b(LL|GL|UL|ML)\s*#\d+/.test(line) &&
+    return /\b(LL|LC|GL|UL|ML)\s*#\d+/.test(line) &&
       !/\bLV[LI1]?\b|等級|%|\bCP\b|A\s*T\s*K/i.test(line);
   };
   const isPokedexLine = (m) => {
