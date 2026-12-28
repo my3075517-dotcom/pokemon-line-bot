@@ -5863,6 +5863,46 @@ async function postEvent(text, replyToken, userId) {
         { species_en: species, form_en: form }), weather,
         "regression weather row " + i);
     });
+    // 夜間天氣（2026-12-28 烏波夜間晴天誤判陰天）：夜晴彎月
+    // ＋星星實測 stats 判 sunny 不是 cloudy；夜多雲雲＋小彎月
+    // （官方圖示合成量測）判 partly；陰天扁雲仍 cloudy。
+    // 強形狀像素糾正視覺互斥誤判。
+    {
+      const moonClear = { present: true, grey: 0.096, greyBands: 4,
+        glyphW: 1.103, glyphH: 1.0, glyphRing: 0.104 };
+      const partlyNight = { present: true, grey: 0.071, greyBands: 4,
+        glyphW: 1.14, glyphH: 0.93, glyphRing: 0.23 };
+      const flatCloud = { present: true, grey: 0.069, greyBands: 3,
+        glyphW: 1.069, glyphH: 0.69, glyphRing: 0.141 };
+      assert.strictEqual(_test.weatherShapeKind(moonClear), "moon-clear");
+      assert.strictEqual(_test.weatherFromIconStats(moonClear,
+        { species_en: "Wooper", form_en: "Paldean" }), "sunny",
+        "night clear moon+stars is sunny not cloudy");
+      assert.strictEqual(_test.weatherShapeKind(partlyNight),
+        "cloud-partly");
+      assert.strictEqual(_test.weatherFromIconStats(partlyNight,
+        { species_en: "Nihilego" }), "partly",
+        "night partly cloud+moon is partly");
+      assert.strictEqual(_test.weatherFromIconStats(flatCloud,
+        { species_en: "Nihilego" }), "cloudy",
+        "cloud only is cloudy");
+      assert.strictEqual(_test.applyPixelFill(
+        { species_en: "Wooper", form_en: "Paldean", weather: "cloudy" },
+        { weatherStats: moonClear }).weather, "sunny",
+        "pixel moon corrects vision cloudy");
+      assert.strictEqual(_test.applyPixelFill(
+        { species_en: "Nihilego", weather: "cloudy" },
+        { weatherStats: partlyNight }).weather, "partly",
+        "pixel partly-night corrects vision cloudy");
+      assert.strictEqual(_test.applyPixelFill(
+        { species_en: "Wooper", form_en: "Paldean", weather: "sunny" },
+        { weatherStats: flatCloud }).weather, "cloudy",
+        "pixel flat cloud corrects vision sunny");
+      assert.ok(_test.VISION_PROMPT.includes("彎月＋星星（夜晴）＝sunny") &&
+        _test.VISION_PROMPT.includes("雲＋小彎月") &&
+        _test.VISION_PROMPT.includes("只有一朵雲"),
+        "vision prompt night weather mapping");
+    }
     // 連通元件過濾合成：貼邊藍天大片＋區內符號小塊
     {
       const W = 122, H = 76, data = new Array(W * H * 3).fill(60);
