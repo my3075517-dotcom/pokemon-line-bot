@@ -1000,15 +1000,17 @@ const VISION_PROMPT =
   "這是 Pokémon GO 捕捉畫面截圖。species_en 只能是畫面中央被抓的" +
   "那隻／名稱列主怪，絕不是 PvP 框後面列的進化型；PvP 框第一列" +
   "是主怪、後面列是進化排名（如小炭仔主怪，大炭車／巨炭山只是" +
-  "進化列）。進化前後外形相近也照名稱列，不要用進化型名稱。" +
+  "進化列）。照名稱列，不要用進化型名稱。" +
   "性別只認主怪名稱旁實際看見的♀/♂符號，" +
   "看不到或被橫幅蓋住就空字串，絕不依外觀猜；" +
   "天氣只認畫面上的天氣加成圖示，藍天／背景不算，沒有圖示就空字串。" +
+  "太陽／彎月＋星星（夜晴）＝sunny；雲＋小彎月（夜多雲）或雲＋太陽＝partly；" +
+  "只有一朵雲＝cloudy。" +
   "裝扮照目錄該物種的 exact name 選；Delibird 只有 Bow，" +
   "絕不寫 Winter/Holiday/Winter 2020。不要輸出屬性/type/types，系統自己判。" +
   "體型橫幅看到部分字也算：超巨／巨大／超巨大！/It's huge! 是 XXL，" +
   "超迷／迷你／超迷你！/It's tiny! 是 XXS；迷你龍／迷你冰／迷你芙是物種名不是橫幅。" +
-  "覆蓋層若顯示 HXXL/WXXL 等身高體重標記照抄。沒有就不要猜體型。" +
+  "HXXL/WXXL 標記照抄，沒有不猜體型。" +
   "裝扮照實際穿戴物品判斷，不要看到節慶裝扮就一律寫聖誕帽：" +
   "只有頭上戴紅色尖頂、白色毛邊／毛球的帽子才是 Santa Hat" +
   "（不要寫 Holiday Hat）；白色蓬鬆花圈／花環圍在頭或身體周圍，" +
@@ -1020,7 +1022,7 @@ const VISION_PROMPT =
   "只回 JSON，不要其他文字：" +
   '{"species_en":"主怪英文名（不含地區前綴）",' +
   '"form_en":"地區形態英文 Paldean/Alolan/Galarian/Hisuian，無則空字串",' +
-  '"costume_en":"裝扮英文照目錄 exact name；紅色聖誕帽寫 Santa Hat，大環白花圈加星星／拐杖糖寫 Holiday Wreath，信使鳥頭側小蝴蝶結只寫 Bow，無則空字串","gender":"名稱旁實際♂/♀符號，看不到空字串",' +
+  '"costume_en":"裝扮照目錄 exact name，無則空字串","gender":"名稱旁實際♂/♀符號，看不到空字串",' +
   '"weather":"有天氣加成圖示才 sunny/rainy/partly/cloudy/windy/snow/fog，否則空字串",' +
   "\"size\":\"XXL/XXS/HXXL/WXXL 等標記照抄，無則空字串\"," +
   '"cp":數字,"level":數字,"iv_percent":數字,"iv":[攻,防,體],' +
@@ -1902,6 +1904,24 @@ function speciesWeatherCandidates(fields) {
   return [...new Set(String(types).split("")
     .map((t) => TYPE_WEATHER_NAME[t]).filter(Boolean))];
 }
+// 夜間圖示形狀（2026-12-28 烏波夜間晴天誤判陰天）：
+// 夜晴＝彎月＋星星（glyphW 1.10/glyphH 1.00、高寬比 .91，
+// 灰色計數高但不是雲）；夜多雲＝雲＋右上小彎月（官方圖示
+// 合成量測 glyphW 1.00-1.14/glyphH .79-.93、高寬比 .79-.82）；
+// 陰天＝只有扁雲（glyphW 1.07-1.12/glyphH .69-.74、高寬比
+// .65-.66）。只靠灰色會把月亮判成陰天，必須看高寬比。
+function weatherShapeKind(stats) {
+  const s = stats || {};
+  const gw = s.glyphW || 0, gh = s.glyphH || 0;
+  if (!gw || !gh || (s.grey || 0) < 0.04) return "";
+  const aspect = gh / gw;
+  if (gw >= 0.9 && gw <= 1.25 && gh >= 0.9 && aspect >= 0.82 &&
+      aspect <= 1.15) return "moon-clear";
+  if (gw >= 0.95 && gh >= 0.75 && gh <= 1.05 && aspect >= 0.72 &&
+      aspect < 0.88) return "cloud-partly";
+  if (gh < 0.9 && aspect < 0.72) return "flat-cloud";
+  return "";
+}
 // 圖騰顏色給各天氣分數；多雲=黃太陽+灰雲、霧=灰色橫線多帶、
 // 陰=灰雲團集中，靠 greyBands 粗分
 function weatherIconScores(stats) {
@@ -1910,6 +1930,7 @@ function weatherIconScores(stats) {
   // 1.22-1.44/ring .31-.38；陰 glyphW 1.07-1.12/glyphH
   // .69-.74/ring .14-.15；起風 glyphW .82-.85/glyphH 1.25-1.30
   const gw = s.glyphW || 0, gh = s.glyphH || 0, ring = s.glyphRing || 0;
+  const shape = weatherShapeKind(s);
   const radial = gw > 1.2 && gh > 1.0;
   const flat = gh > 0 && gh < 0.9;
   // 起風風箏窄高（實測 glyphW .82-.85）；雪天雪人兩圓疊
@@ -1919,9 +1940,11 @@ function weatherIconScores(stats) {
   const snowman = gw >= 0.92 && gw <= 1.15 && gh > 1.3 && ring > 0.3;
   return {
     sunny: (s.yellow || 0) + (radial ? ring : ring * 0.2) -
-      (flat ? (s.grey || 0) * 0.5 : 0),
+      (flat ? (s.grey || 0) * 0.5 : 0) +
+      (shape === "moon-clear" ? (s.grey || 0) + 0.08 : 0),
     partly: Math.min(s.yellow || 0, (s.grey || 0) + 0.02) +
-      ((s.yellow || 0) > 0.02 && (s.grey || 0) > 0.02 ? 0.05 : 0),
+      ((s.yellow || 0) > 0.02 && (s.grey || 0) > 0.02 ? 0.05 : 0) +
+      (shape === "cloud-partly" ? (s.grey || 0) + 0.08 : 0),
     rainy: s.deepBlue || 0,
     // 起風圖騰是青綠漩渦＋淺青高光，淺藍計數會灌給雪；
     // 有飽和青綠就扣雪分（信使鳥實測 teal .072/pale .087，
@@ -1930,7 +1953,9 @@ function weatherIconScores(stats) {
       (snowman ? ring * 0.2 : radial ? ring * 0.5 : 0),
     windy: (s.teal || 0) + (kite ? 0.05 : 0),
     cloudy: (s.grey || 0) * ((s.greyBands || 0) <= 3 ? 1 : 0.4) *
-      (flat ? 1.5 : radial ? 0.3 : 1),
+      (shape === "moon-clear" ? 0.2 :
+       shape === "cloud-partly" ? 0.35 :
+       flat ? 1.5 : radial ? 0.3 : 1),
     fog: (s.grey || 0) * ((s.greyBands || 0) >= 4 ? 1 : 0.4) *
       (flat ? 1.5 : 1),
   };
@@ -3490,7 +3515,10 @@ function consensusVisionFields(rawList) {
   return validatePhotoFields(out);
 }
 // 像素補欄（與視覺平行跑的橫幅／性別顏色／天氣圖示）：
-// 只補視覺缺的欄位，絕不覆蓋視覺已有性別／天氣／體型。
+// 只補視覺缺的欄位，不覆蓋視覺已有性別／體型；天氣例外：
+// 夜晴彎月／夜多雲雲+月／陰天扁雲三種強形狀與視覺的
+// sunny/partly/cloudy 互斥誤判時，以像素形狀為準糾正
+// （2026-12-28 夜間晴天被判陰天）。
 // 特尺橫幅（XXL/XXS）圖性別還沒顯示、顏色區是背景，
 // 不套顏色性別（交給第二張合併）；HXXL/WXXL 是覆蓋層
 // 標記、名稱列可見，照補。
@@ -3500,10 +3528,15 @@ function applyPixelFill(rawFields, pixel) {
   if (!f.size && pixel.size) f.size = pixel.size;
   const bannerSize = /^(XXL|XXS)$/.test(f.size || "");
   if (!f.gender && !bannerSize && pixel.gender) f.gender = pixel.gender;
+  const pixelWeather = pixel.weather || (pixel.weatherStats
+    ? weatherFromIconStats(pixel.weatherStats, f) : "");
   if (!f.weather) {
-    const weather = pixel.weather || (pixel.weatherStats
-      ? weatherFromIconStats(pixel.weatherStats, f) : "");
-    if (weather) f.weather = weather;
+    if (pixelWeather) f.weather = pixelWeather;
+  } else if (pixelWeather && pixelWeather !== f.weather &&
+             weatherShapeKind(pixel.weatherStats) &&
+             ["sunny", "partly", "cloudy"].includes(f.weather) &&
+             ["sunny", "partly", "cloudy"].includes(pixelWeather)) {
+    f.weather = pixelWeather;
   }
   return validatePhotoFields(f);
 }
@@ -5474,6 +5507,7 @@ export const _test = {
   weatherIconRect,
   analyzeWeatherIconPixels,
   speciesWeatherCandidates,
+  weatherShapeKind,
   weatherFromIconStats,
   weatherByIcon,
   analyzeSizeBannerPixels,
