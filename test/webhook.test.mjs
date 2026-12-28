@@ -33,9 +33,10 @@ const geminiCalls = [];
 const geminiBodies = []; // 每次 Gemini 請求 body（驗 thinkingLevel 等）
 let geminiStatusQueue = []; // 指定接下來幾次 Gemini 回應狀態（503 重試測試）
 let geminiGate = null; // Promise：卡住 Gemini 回應，模擬相片 webhook 慢
-let geminiDelayByModel = {}; // model 子字串 -> 延遲 ms（對沖測試）
-let geminiCostumeByModel = {}; // model 子字串 -> costume_en（分級搶答測試）
-const geminiCallTimes = []; // 每次 Gemini 啟動時間（對沖間隔驗證）
+let geminiDelayByModel = {}; // model 子字串 -> 延遲 ms（pairs 測試）
+let geminiCostumeByModel = {}; // model 子字串 -> costume_en
+let geminiVisionByModel = {}; // model 子字串 -> 欄位覆寫（共識測試）
+const geminiCallTimes = []; // 每次 Gemini 啟動時間（pairs 間隔驗證）
 const GEO = {
   // San Marcos, California
   "33.14340,-117.16610": {
@@ -398,6 +399,8 @@ global.fetch = async (url, opts) => {
     }
     const costumeKey = Object.keys(geminiCostumeByModel)
       .find((k) => u.includes(k));
+    const visionKey = Object.keys(geminiVisionByModel)
+      .find((k) => u.includes(k));
     const vision = {
       species_en: "Wooper", form_en: "Paldea",
       costume_en: costumeKey ? geminiCostumeByModel[costumeKey]
@@ -409,6 +412,7 @@ global.fetch = async (url, opts) => {
         { species_en: "Wooper", league: "UL", rank: 1 },
         { species_en: "Clodsire", league: "UL", rank: 1 },
       ],
+      ...(visionKey ? geminiVisionByModel[visionKey] : {}),
     };
     return { ok: true, status: 200, json: async () => ({
       candidates: [{ content: { parts: [{ text: JSON.stringify(vision) }] } }],
@@ -4048,10 +4052,9 @@ async function postEvent(text, replyToken, userId) {
     assert.strictEqual(_test.normalizeCostumeName("花冠"), "Flower Crown");
 
     process.env.GEMINI_API_KEY = "test-gemini-key";
-    // 第一批最強 4 台都慢 → 同批搶答勝出，後批完全不打
+    // 第一對最強 2 台都慢 → 同對共識勝出，後面的對完全不打
     geminiDelayByModel = { "gemini-helium": 800,
-      "gemini-4-hydrogen": 800, "gemini-3.8-flash": 800,
-      "gemini-3.6-flash": 800 };
+      "gemini-4-hydrogen": 800 };
     const obj = {
       destination: "Utest",
       events: [
@@ -4092,18 +4095,17 @@ async function postEvent(text, replyToken, userId) {
       "vision signature fullwidth colon: " + out);
     assert.ok(!out.includes("फ़्रॉम:"),
       "vision signature no halfwidth colon: " + out);
-    // 第一批只派最強 4 台立即搶答，先勝後批不打；
-    // 不放付費／死／弱模型（Flash Latest、3.5 Flash-Lite、
-    // 2.5 Pro 404、Robotics Streaming 400、3.1 Flash-Lite、
-    // Flash-Lite Latest、2.5 Flash、Gemma 3 27B 都不用）；
-    // Helium/Hydrogen/3.8 帶 thinkingLevel low
-    const tenModels = ["gemini-helium", "gemini-4-hydrogen",
-      "gemini-3.8-flash", "gemini-3.6-flash"];
-    assert.strictEqual(geminiCalls.length, 4,
-      "first batch strongest 4 only: " + geminiCalls.join(" "));
-    assert.ok(geminiCallTimes[3] - geminiCallTimes[0] < 200,
-      "first batch 4 launched together, spread " +
-      (geminiCallTimes[3] - geminiCallTimes[0]) + "ms");
+    // 一次只派最強一對（Helium+Hydrogen），同對共識後
+    // 後面的對不打；不放付費／死／弱模型（Flash Latest、
+    // 3.5 Flash-Lite、2.5 Pro 404、Robotics Streaming 400、
+    // 3.1 Flash-Lite、Flash-Lite Latest、2.5 Flash、
+    // Gemma 3 27B 都不用）；Helium/Hydrogen 帶 thinkingLevel low
+    const tenModels = ["gemini-helium", "gemini-4-hydrogen"];
+    assert.strictEqual(geminiCalls.length, 2,
+      "first pair strongest 2 only: " + geminiCalls.join(" "));
+    assert.ok(geminiCallTimes[1] - geminiCallTimes[0] < 200,
+      "first pair launched together, spread " +
+      (geminiCallTimes[1] - geminiCallTimes[0]) + "ms");
     geminiDelayByModel = {};
     tenModels.forEach((m, i) => assert.ok(
       geminiCalls[i].includes("/" + m + ":"),
@@ -4116,8 +4118,8 @@ async function postEvent(text, replyToken, userId) {
       u.includes("flash-lite-latest") ||
       u.includes("/gemini-2.5-flash:") || u.includes("gemma-3")),
       "no paid/dead/weak models: " + geminiCalls.join(" "));
-    geminiBodies.slice(0, 4).forEach((b, i) => {
-      if ([0, 1, 2].includes(i)) assert.strictEqual(
+    geminiBodies.slice(0, 2).forEach((b, i) => {
+      if ([0, 1].includes(i)) assert.strictEqual(
         b.generationConfig.thinkingConfig.thinkingLevel, "low",
         tenModels[i] + " thinkingLevel low");
       assert.strictEqual(b.generationConfig.responseMimeType,
@@ -4220,44 +4222,43 @@ async function postEvent(text, replyToken, userId) {
       "coord-first merged output: " + firstOut);
     console.log("coord first + photo separate webhook -> one merged output ✓");
 
-    // 3) 第一批：Helium 503、其他最強台搶答成功，只回一筆；
-    // 先勝就不打第二批，等一下也不補打
+    // 3) 第一對：Helium 503、Hydrogen 成功，只回一筆；
+    // 同對有成功就不打下一對，等一下也不補打
     geminiStatusQueue = [503, 200];
     const callsBefore503 = geminiCalls.length;
     const before503 = replies.length;
     await signedPost(photoObj("Usep503", "evt-503-1", "token-503"));
     await sleepMs(600);
     const retryCalls = geminiCalls.slice(callsBefore503);
-    assert.strictEqual(retryCalls.length, 4,
-      "early strong win, second batch not launched: " +
+    assert.strictEqual(retryCalls.length, 2,
+      "pair mate win, next pair not launched: " +
       retryCalls.join(" "));
     assert.ok(retryCalls[0].includes("gemini-helium") &&
-      retryCalls[1].includes("gemini-4-hydrogen") &&
-      retryCalls[3].includes("gemini-3.6-flash"),
-      "first batch launch order: " + retryCalls.join(" "));
+      retryCalls[1].includes("gemini-4-hydrogen"),
+      "first pair launch order: " + retryCalls.join(" "));
     assert.strictEqual(replies.length, before503 + 1, "503 one reply");
     const out503 = replies[replies.length - 1].messages
       .map((m) => m.text).join("\n");
     assert.ok(out503.includes("帕底亞烏波（聖誕帽）") &&
       out503.includes("♂ ☀️ ☠️🌍"),
       "503 race vision result, no OCR: " + out503);
-    console.log("Gemini first-batch race 503, second batch not launched ✓");
+    console.log("Gemini pair 503 mate win, next pair not launched ✓");
 
-    // 4) 前兩台 503、第三台成功；第一批內就勝出，不打第二批
+    // 4) 第一對兩台都 503 → 立刻下一對（3.8+3.6）成功
     geminiStatusQueue = [503, 503, 200];
     const callsBeforeFb = geminiCalls.length;
     await signedPost(photoObj("Usep503fb", "evt-503-2", "token-503fb"));
     const fbCalls = geminiCalls.slice(callsBeforeFb);
     assert.strictEqual(fbCalls.length, 4,
-      "503 race launches first batch only: " + fbCalls.join(" "));
+      "pair1 both fail -> pair2 launched: " + fbCalls.join(" "));
     assert.ok(fbCalls[2].includes("gemini-3.8-flash") &&
       fbCalls[3].includes("gemini-3.6-flash"),
-      "first-batch order: " + fbCalls.join(" "));
+      "second pair order: " + fbCalls.join(" "));
     const outFb = replies[replies.length - 1].messages
       .map((m) => m.text).join("\n");
     assert.ok(outFb.includes("帕底亞烏波（聖誕帽）"),
       "503 race vision result: " + outFb);
-    console.log("Gemini first-batch race fallback ✓");
+    console.log("Gemini pair fail -> next pair immediate ✓");
 
     // 5) 重貼同一張相片＋同一組座標（舊 consumed/done 還在）：
     // 座標先到也不能被舊標記擋掉，要等新相片合併只出一筆完整版。
@@ -4328,41 +4329,40 @@ async function postEvent(text, replyToken, userId) {
       "photo-first re-paste coord merged: " + re2Out);
     console.log("photo-first same coord re-paste merged ✓");
 
-    // 7) Helium 403 → 其他台搶答成功，不掉 OCR
+    // 7) Helium 403 → 同對 Hydrogen 成功，不打下一對、不掉 OCR
     geminiStatusQueue = [403, 200];
     const callsBefore403 = geminiCalls.length;
     const before403 = replies.length;
     await signedPost(photoObj("Usep403", "evt-403-1", "token-403"));
     const calls403 = geminiCalls.slice(callsBefore403);
-    assert.strictEqual(calls403.length, 4,
-      "403 first batch only: " + calls403);
+    assert.strictEqual(calls403.length, 2,
+      "403 first pair only: " + calls403);
     assert.strictEqual(replies.length, before403 + 1, "403 one reply");
     const out403 = replies[replies.length - 1].messages
       .map((m) => m.text).join("\n");
     assert.ok(out403.includes("帕底亞烏波（聖誕帽）"),
       "403 race vision result, no OCR: " + out403);
-    console.log("Gemini 403 race ✓");
+    console.log("Gemini 403 pair mate ✓");
 
-    // 8) 第一批最強 4 台全失敗 → 才派第二批其餘強台 6 台，
-    // 第二批勝出、第三批不打；Robotics/Gemma 不帶
-    // responseMimeType/thinkingConfig（可能吃 400）
-    geminiStatusQueue = [...Array(4).fill(503), 200];
+    // 8) 前三對全失敗 → 第四對 Gemma 勝出、第五對不打；
+    // Robotics/Gemma 不帶 responseMimeType/thinkingConfig
+    // （可能吃 400）
+    geminiStatusQueue = [...Array(6).fill(503), 200];
     const callsBeforeRace = geminiCalls.length;
     const bodiesBeforeRace = geminiBodies.length;
     const beforeRace = replies.length;
     await signedPost(photoObj("UsepRace", "evt-race-1", "token-race"));
     const raceCalls = geminiCalls.slice(callsBeforeRace);
-    assert.strictEqual(raceCalls.length, 10,
-      "first batch 4 all-fail -> second batch 6: " +
+    assert.strictEqual(raceCalls.length, 8,
+      "pairs 1-3 all-fail -> pair4 Gemma: " +
       raceCalls.join(" "));
     const batchModels = ["gemini-helium", "gemini-4-hydrogen",
       "gemini-3.8-flash", "gemini-3.6-flash",
       "gemini-3-flash-preview", "gemini-robotics-er-2-preview",
-      "gemma-4-31b-it", "gemma-4-26b-a4b-it",
-      "gemini-3.7-flash", "gemini-3.5-flash"];
+      "gemma-4-31b-it", "gemma-4-26b-a4b-it"];
     batchModels.forEach((m, i) => assert.ok(
       raceCalls[i].includes("/" + m + ":"),
-      "batch model " + i + " is " + m + ": " + raceCalls.join(" ")));
+      "pair model " + i + " is " + m + ": " + raceCalls.join(" ")));
     geminiBodies.slice(bodiesBeforeRace).forEach((b, i) => {
       if ([5, 6, 7].includes(i)) {
         assert.strictEqual(b.generationConfig.responseMimeType, undefined,
@@ -4379,24 +4379,26 @@ async function postEvent(text, replyToken, userId) {
     assert.strictEqual(replies.length, beforeRace + 1, "race one reply");
     assert.ok(replies[replies.length - 1].messages
       .map((m) => m.text).join("\n")
-      .includes("帕底亞烏波（聖誕帽）"), "second batch vision result");
-    console.log("Gemini batch1 all-fail -> batch2 success ✓");
+      .includes("帕底亞烏波（聖誕帽）"), "pair4 vision result");
+    console.log("Gemini pairs 1-3 fail -> pair4 success ✓");
 
-    // 9) 強台先回者勝；帽＋花圈正規化只留聖誕帽
-    geminiDelayByModel = { "gemini-helium": 400,
-      "gemini-4-hydrogen": 400, "gemini-3.8-flash": 400 };
-    geminiCostumeByModel = { "gemini-3.6-flash":
+    // 9) 同對共識：Helium 先回、Hydrogen 慢 400ms，
+    // 共識窗內等同對另一台回來再收尾；帽＋花圈只留聖誕帽
+    geminiDelayByModel = { "gemini-4-hydrogen": 400 };
+    geminiCostumeByModel = { "gemini-helium":
       "Santa Hat and Holiday Wreath" };
-    geminiStatusQueue = Array(4).fill(200);
+    geminiStatusQueue = Array(2).fill(200);
     const callsBeforeTier = geminiCalls.length;
     const beforeTier = replies.length;
     const tTier = Date.now();
     await signedPost(photoObj("UsepTier", "evt-tier-1", "token-tier"));
-    assert.strictEqual(geminiCalls.length - callsBeforeTier, 4,
-      "first-batch strong win, second batch not launched");
-    assert.strictEqual(replies.length, beforeTier + 1, "race one reply");
-    assert.ok(Date.now() - tTier < 350,
-      "first strong wins: " + (Date.now() - tTier) + "ms");
+    assert.strictEqual(geminiCalls.length - callsBeforeTier, 2,
+      "pair consensus, next pair not launched");
+    assert.strictEqual(replies.length, beforeTier + 1, "pair one reply");
+    assert.ok(Date.now() - tTier >= 350 &&
+      Date.now() - tTier < 1500,
+      "waited pair mate for consensus: " +
+      (Date.now() - tTier) + "ms");
     const tierOut = replies[replies.length - 1].messages
       .map((m) => m.text).join("\n");
     assert.ok(tierOut.includes("帕底亞烏波（聖誕帽）") &&
@@ -4404,9 +4406,9 @@ async function postEvent(text, replyToken, userId) {
       "hat+wreath normalized to hat: " + tierOut);
     geminiDelayByModel = {};
     geminiCostumeByModel = {};
-    console.log("Gemini strong first-win + hat/wreath normalize ✓");
+    console.log("Gemini pair consensus + hat/wreath normalize ✓");
 
-    // 9b) 單台 400（設定不支援等）→ 其他台搶答，不掉 OCR
+    // 9b) 單台 400（設定不支援等）→ 同對另一台成功，不掉 OCR
     geminiStatusQueue = [400, 200];
     const before400 = replies.length;
     await signedPost(photoObj("Usep400", "evt-400-1", "token-400"));
@@ -4414,72 +4416,68 @@ async function postEvent(text, replyToken, userId) {
     assert.ok(replies[replies.length - 1].messages
       .map((m) => m.text).join("\n")
       .includes("帕底亞烏波（聖誕帽）"), "400 fallthrough vision result");
-    console.log("Gemini 400 fallthrough ✓");
+    console.log("Gemini 400 pair mate ✓");
 
-    // 10) 三批全失敗（4＋6＋最強 6 台重打）→ GEMINI_MODEL
-    // 就算設了弱台也不准呼叫（免費強台 only），掉 OCR 備援
+    // 10) 5 對 10 台全失敗 → GEMINI_MODEL 就算設了弱台
+    // 也不准呼叫（免費強台 only、不重打），掉 OCR 備援
     process.env.GEMINI_MODEL = "gemini-3.1-flash-lite";
-    geminiStatusQueue = [...Array(16).fill(503), 200];
+    geminiStatusQueue = [...Array(10).fill(503), 200];
     const callsBeforeAllFail = geminiCalls.length;
     await signedPost(photoObj("UsepAllFail", "evt-allfail-1",
                               "token-allfail"));
     const allFailCalls = geminiCalls.slice(callsBeforeAllFail);
-    assert.strictEqual(allFailCalls.length, 16,
-      "three batches all-fail, weak env model not called: " +
+    assert.strictEqual(allFailCalls.length, 10,
+      "10 strong all-fail, weak env model not called: " +
       allFailCalls.join(" "));
     const allBatchModels = ["gemini-helium", "gemini-4-hydrogen",
       "gemini-3.8-flash", "gemini-3.6-flash",
       "gemini-3-flash-preview", "gemini-robotics-er-2-preview",
       "gemma-4-31b-it", "gemma-4-26b-a4b-it",
-      "gemini-3.7-flash", "gemini-3.5-flash",
-      "gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash",
-      "gemini-3.6-flash", "gemini-3-flash-preview",
-      "gemini-robotics-er-2-preview"];
+      "gemini-3.7-flash", "gemini-3.5-flash"];
     allBatchModels.forEach((m, i) => assert.ok(
       allFailCalls[i].includes("/" + m + ":"),
-      "all-fail model " + i + " is " + m + ": " +
+      "all-fail pair model " + i + " is " + m + ": " +
       allFailCalls.join(" ")));
     assert.ok(!allFailCalls.join(" ").includes("flash-lite"),
       "weak flash-lite never called");
     delete process.env.GEMINI_MODEL;
-    console.log("Gemini three batches all-fail -> weak env model ignored ✓");
+    console.log("Gemini 10 strong all-fail -> OCR, weak env ignored ✓");
 
-    // 11) 第一、二批全失敗（限流情境）→ 第三批最強 6 台
-    // 重打成功，不掉 OCR、不用使用者重貼
-    geminiStatusQueue = [...Array(10).fill(503), 200];
+    // 11) 前四對全失敗（限流情境）→ 第五對（3.7+3.5）
+    // 成功，不掉 OCR、不用使用者重貼
+    geminiStatusQueue = [...Array(8).fill(503), 200];
     const callsBeforeWave2 = geminiCalls.length;
     const beforeWave2 = replies.length;
     await signedPost(photoObj("UsepWave2", "evt-wave2-1", "token-wave2"));
     const wave2Calls = geminiCalls.slice(callsBeforeWave2);
-    assert.strictEqual(wave2Calls.length, 16,
-      "batch1 4 + batch2 6 all-fail -> batch3 top-6 repeats: " +
+    assert.strictEqual(wave2Calls.length, 10,
+      "pairs 1-4 all-fail -> pair5: " +
       wave2Calls.join(" "));
-    assert.ok(wave2Calls[10].includes("gemini-helium") &&
-      wave2Calls[15].includes("gemini-robotics-er-2-preview") &&
+    assert.ok(wave2Calls[8].includes("gemini-3.7-flash") &&
+      wave2Calls[9].includes("gemini-3.5-flash") &&
       !wave2Calls.some((u) => u.includes("lite") ||
         u.includes("flash-latest") || u.includes("gemma-3")),
-      "third batch top-6 repeats only: " + wave2Calls.join(" "));
+      "last pair 3.7+3.5 only: " + wave2Calls.join(" "));
     assert.strictEqual(replies.length, beforeWave2 + 1,
-      "third batch one reply");
+      "last pair one reply");
     const wave2Out = replies[replies.length - 1].messages
       .map((m) => m.text).join("\n");
     assert.ok(wave2Out.includes("帕底亞烏波（聖誕帽）") &&
       !wave2Out.includes("相片文字辨識"),
-      "third batch vision result, no OCR: " + wave2Out);
-    console.log("Gemini batch1+2 all-fail -> batch3 success ✓");
+      "last pair vision result, no OCR: " + wave2Out);
+    console.log("Gemini pairs 1-4 fail -> pair5 success ✓");
 
     // 12) 弱備援已全移除：整個測試過程沒打過弱台
     assert.ok(!geminiCalls.some((u) => u.includes("flash-latest") ||
       u.includes("flash-lite")),
       "no weak backup models ever: " + geminiCalls.join(" "));
-    console.log("Gemini top-tier batches only, no weak backups ✓");
+    console.log("Gemini top-tier pairs only, no weak backups ✓");
 
-    // 13) 對沖：第一批最強 4 台卡住（模擬 503 塞車／慢），
-    // 不等單台逾時，第二批提早接手搶答勝出
-    process.env.GEMINI_HEDGE_MS = "300";
+    // 13) 每對最多 6 秒（測試縮成 300ms）：第一對卡住
+    // 逾時視為失敗，立刻下一對接手；逾時前不加派
+    process.env.GEMINI_PAIR_TIMEOUT_MS = "300";
     geminiDelayByModel = { "gemini-helium": 5000,
-      "gemini-4-hydrogen": 5000, "gemini-3.8-flash": 5000,
-      "gemini-3.6-flash": 5000 };
+      "gemini-4-hydrogen": 5000 };
     geminiStatusQueue = [200];
     const callsBeforeHedge = geminiCalls.length;
     const timesBeforeHedge = geminiCallTimes.length;
@@ -4488,25 +4486,26 @@ async function postEvent(text, replyToken, userId) {
     await signedPost(photoObj("UsepHedge", "evt-hedge-1", "token-hedge"));
     const hedgeElapsed = Date.now() - tHedge;
     const hedgeCalls = geminiCalls.slice(callsBeforeHedge);
-    assert.strictEqual(hedgeCalls.length, 10,
-      "hedge launches batch2 while batch1 stuck: " +
+    assert.strictEqual(hedgeCalls.length, 4,
+      "pair timeout -> next pair only: " +
       hedgeCalls.join(" "));
-    assert.ok(hedgeCalls[4].includes("gemini-3-flash-preview"),
-      "hedge batch2 first model: " + hedgeCalls.join(" "));
-    const hedgeGap = geminiCallTimes[timesBeforeHedge + 4] -
+    assert.ok(hedgeCalls[2].includes("gemini-3.8-flash") &&
+      hedgeCalls[3].includes("gemini-3.6-flash"),
+      "pair2 after timeout: " + hedgeCalls.join(" "));
+    const hedgeGap = geminiCallTimes[timesBeforeHedge + 2] -
       geminiCallTimes[timesBeforeHedge];
     assert.ok(hedgeGap >= 250 && hedgeGap < 1500,
-      "batch2 launched at hedge, gap " + hedgeGap + "ms");
+      "pair2 launched at pair timeout, gap " + hedgeGap + "ms");
     assert.ok(hedgeElapsed < 2500,
-      "hedge win fast, not waiting batch1 timeout: " +
-      hedgeElapsed + "ms");
-    assert.strictEqual(replies.length, beforeHedge + 1, "hedge one reply");
+      "pair timeout win fast: " + hedgeElapsed + "ms");
+    assert.strictEqual(replies.length, beforeHedge + 1,
+      "pair timeout one reply");
     assert.ok(replies[replies.length - 1].messages
       .map((m) => m.text).join("\n")
-      .includes("帕底亞烏波（聖誕帽）"), "hedge vision result");
+      .includes("帕底亞烏波（聖誕帽）"), "pair timeout vision result");
     geminiDelayByModel = {};
-    delete process.env.GEMINI_HEDGE_MS;
-    console.log("Gemini hedge batch2 early launch ✓");
+    delete process.env.GEMINI_PAIR_TIMEOUT_MS;
+    console.log("Gemini pair timeout -> next pair immediate ✓");
     delete process.env.GEMINI_API_KEY;
   }
 
@@ -4561,6 +4560,231 @@ async function postEvent(text, replyToken, userId) {
       assert.strictEqual(m.cp, 103, "vision CP preserved");
     }
     console.log("vision fields win over OCR empty/misread ✓");
+
+    // 相片準確度強化：完整度分數／多模型共識／像素只補缺欄／
+    // 裝扮目錄與無性別驗證／OCR 只補缺欄（2026-12-28）
+    {
+      const wooperRainyFemale = {
+        species_en: "Wooper", form_en: "Paldean",
+        costume_en: "Santa Hat", gender: "♀", weather: "rainy",
+        cp: 513, level: 28, iv_percent: 100, iv: [15, 15, 15],
+        pvp: [{ species_en: "Wooper", league: "GL", rank: 1 },
+              { species_en: "Clodsire", league: "UL", rank: 1 }],
+      };
+      // 完整度：齊全 > 缺欄；目錄裝扮 > 目錄外；屬性對得上
+      // 的天氣 > 對不上（但 rainy 帕底亞烏波只扣分不刪除）
+      assert.ok(_test.photoCompletenessScore(wooperRainyFemale) >
+        _test.photoCompletenessScore(
+          { species_en: "Wooper", form_en: "Paldean" }),
+        "completeness complete > sparse");
+      assert.ok(_test.photoCompletenessScore(
+          { ...wooperRainyFemale, weather: "sunny" }) >
+        _test.photoCompletenessScore(wooperRainyFemale),
+        "weather plausibility sunny > rainy for Paldean Wooper");
+      assert.strictEqual(
+        _test.validatePhotoFields(wooperRainyFemale).weather, "rainy",
+        "rainy Paldean Wooper kept, not hard-dropped");
+      assert.ok(_test.photoCompletenessScore(
+          { species_en: "Eevee", costume_en: "Holiday",
+            gender: "♀", cp: 500, level: 20, iv: [15, 15, 15] }) >
+        _test.photoCompletenessScore(
+          { species_en: "Eevee", costume_en: "Santa Hat",
+            gender: "♀", cp: 500, level: 20, iv: [15, 15, 15] }),
+        "costume catalog Holiday > Santa Hat for Eevee");
+      assert.strictEqual(_test.validatePhotoFields(
+        { species_en: "Eevee", costume_en: "Santa Hat" }).costume_en,
+        "Santa Hat", "catalog-mismatch costume kept (new costume guard)");
+      // 節慶混淆收斂：蔓藤怪 Santa Hat -> Holiday Wreath；
+      // 通用描述 Flower Wreath 保留不硬改
+      assert.strictEqual(_test.validatePhotoFields(
+        { species_en: "Tangela", costume_en: "Santa Hat" }).costume_en,
+        "Holiday Wreath", "Tangela Santa Hat -> Holiday Wreath");
+      assert.strictEqual(_test.validatePhotoFields(
+        { species_en: "Tangela", costume_en: "Flower Wreath" })
+        .costume_en, "Flower Wreath", "Tangela Flower Wreath kept");
+      // 無性別物種：模型給 ♂ 改 ⚲，性別視為齊全
+      const uxie = _test.validatePhotoFields({
+        species_en: "Uxie", gender: "♂", cp: 1835, level: 35,
+        iv: [15, 15, 15],
+        pvp: [{ species_en: "Uxie", league: "UL", rank: 1 }],
+      });
+      assert.strictEqual(uxie.gender, "⚲", "genderless Uxie ⚲");
+      assert.ok(_test.photoCoreComplete(uxie),
+        "genderless core complete without ♂/♀");
+      // 共識多數決：2 台雨天雌性聖誕帽 vs 1 台晴天雄性空裝扮
+      const consensus = _test.consensusVisionFields([
+        { species_en: "Wooper", form_en: "Paldean", gender: "♂",
+          weather: "sunny", costume_en: "", cp: 513, level: 28,
+          iv: [15, 15, 15], pvp: [] },
+        wooperRainyFemale, wooperRainyFemale,
+      ]);
+      assert.strictEqual(consensus.gender, "♀", "consensus gender ♀");
+      assert.strictEqual(consensus.weather, "rainy",
+        "consensus weather rainy");
+      assert.strictEqual(consensus.costume_en, "Santa Hat",
+        "consensus costume Santa Hat");
+      assert.ok(_test.photoCoreComplete(consensus),
+        "consensus core complete");
+      // 多數空值擋單台幻覺：2 台沒天氣/裝扮、1 台有 -> 空
+      const noHallucination = _test.consensusVisionFields([
+        { species_en: "Eevee", gender: "♀", weather: "sunny",
+          costume_en: "Explorer Hat", cp: 500, level: 20,
+          iv: [15, 15, 15], pvp: [] },
+        { species_en: "Eevee", gender: "♀", weather: "",
+          costume_en: "", cp: 500, level: 20, iv: [15, 15, 15],
+          pvp: [] },
+        { species_en: "Eevee", gender: "♀", weather: "",
+          costume_en: "", cp: 500, level: 20, iv: [15, 15, 15],
+          pvp: [] },
+      ]);
+      assert.strictEqual(noHallucination.weather, "",
+        "majority empty weather drops hallucination");
+      assert.strictEqual(noHallucination.costume_en, "",
+        "majority empty costume drops hallucination");
+      // 像素只補缺欄：缺性別/天氣補、已有不覆蓋；
+      // XXL 橫幅圖不套顏色性別，HXXL/WXXL 照補
+      const pixelFilled = _test.applyPixelFill(
+        { species_en: "Wooper", form_en: "Paldean",
+          costume_en: "Santa Hat", gender: "", weather: "",
+          cp: 513, level: 28, iv: [15, 15, 15], pvp: [] },
+        { gender: "♀", weather: "rainy" });
+      assert.strictEqual(pixelFilled.gender, "♀", "pixel fills gender");
+      assert.strictEqual(pixelFilled.weather, "rainy",
+        "pixel fills weather");
+      const pixelNoOverride = _test.applyPixelFill(
+        wooperRainyFemale, { gender: "♂", weather: "sunny" });
+      assert.strictEqual(pixelNoOverride.gender, "♀",
+        "pixel does not override gender");
+      assert.strictEqual(pixelNoOverride.weather, "rainy",
+        "pixel does not override weather");
+      assert.strictEqual(_test.applyPixelFill(
+        { species_en: "Tangela", size: "XXL", gender: "" },
+        { gender: "♂" }).gender, "",
+        "XXL banner blocks color gender");
+      assert.strictEqual(_test.applyPixelFill(
+        { species_en: "Tangela", size: "HXXL/WXXL", gender: "" },
+        { gender: "♂" }).gender, "♂",
+        "H/W overlay allows color gender");
+      // OCR 只補缺欄：視覺天氣/裝扮保留，OCR 推論裝扮不進；
+      // 物種對不上不硬合
+      const ocrFilled = _test.fillMissingFromOcrFields(
+        { species_en: "Wooper", form_en: "Paldean",
+          costume_en: "Santa Hat", gender: "", weather: "rainy",
+          cp: null, level: 28, iv: [15, 15, 15], pvp: [] },
+        _test.extractPhotoFields(
+          "♀ 烏波 LVL28 IV100% 15/15/15 CP 513\n" +
+          "烏波: GL#1 UL#1\n土王: UL#1"));
+      assert.strictEqual(ocrFilled.gender, "♀", "OCR fills gender");
+      assert.strictEqual(ocrFilled.cp, 513, "OCR fills CP");
+      assert.ok(ocrFilled.pvp.length >= 2, "OCR fills PvP");
+      assert.strictEqual(ocrFilled.weather, "rainy",
+        "OCR fill keeps vision weather");
+      assert.strictEqual(ocrFilled.costume_en, "Santa Hat",
+        "OCR fill keeps vision costume");
+      assert.strictEqual(_test.fillMissingFromOcrFields(
+        { species_en: "Tangela", gender: "♂", costume_en: "",
+          cp: 504, level: 8, iv: [15, 15, 15], pvp: [] },
+        { species_en: "Tangela", costume_en: "Holiday Wreath",
+          gender: "♀", cp: 999, level: 8, iv: [15, 15, 15],
+          pvp: [{ species_en: "Tangela", league: "UL", rank: 8 }] })
+        .costume_en, "", "OCR inferred costume not filled into vision");
+      assert.strictEqual(_test.fillMissingFromOcrFields(
+        wooperRainyFemale,
+        { species_en: "Pikachu", gender: "♂", cp: 999, level: 20,
+          iv: [15, 15, 15], pvp: [] }).species_en, "Wooper",
+        "OCR species mismatch no merge");
+      // 帕底亞烏波聖誕帽雨天雌性端到端輸出
+      const wooperReport = _test.synthesizePhotoReport(
+        wooperRainyFemale);
+      const wooperParsed = await _test.parseSpawnText(
+        wooperReport, Date.now(), "");
+      assert.ok(wooperParsed.texts[0].includes(
+          "✨ #0194 帕底亞烏波（聖誕帽）") &&
+        wooperParsed.texts[0].includes("♀ ☔️ ☠️🌍"),
+        "Paldean Wooper Santa Hat rainy female: " +
+        wooperParsed.texts[0]);
+      console.log("photo completeness/consensus/pixel/OCR fill ✓");
+    }
+
+    // Pairs 共識整合：同對一台不完整、一台完整雨天雌性 ->
+    // 只打一對共識補齊；不完整+同對失敗 -> 立刻下一對；
+    // 兩台都不完整但沒失敗 -> OCR 補欄、不打下一對
+    {
+      process.env.GEMINI_API_KEY = "test-gemini-key";
+      const img = { buf: Buffer.from([0xff, 0xd8, 0xff]),
+                    mime: "image/jpeg" };
+      const photoEvent = (userId, token, id) => ({
+        type: "message", replyToken: token, timestamp: Date.now(),
+        source: { type: "user", userId },
+        message: { type: "image", id },
+      });
+      const incomplete = { gender: "", weather: "", costume_en: "",
+                           cp: null, pvp: [] };
+      const rainyFemale = { gender: "♀", weather: "rainy",
+                            costume_en: "Santa Hat" };
+      // A) 同對共識
+      geminiVisionByModel = { "gemini-helium": incomplete,
+                              "gemini-4-hydrogen": rainyFemale };
+      geminiDelayByModel = { "gemini-4-hydrogen": 150 };
+      geminiStatusQueue = [200, 200];
+      const callsA = geminiCalls.length;
+      const beforeA = replies.length;
+      const tA = Date.now();
+      await _test.handleImageEvent(
+        photoEvent("UpairConsensus", "token-pair-a", "img-pair-a"),
+        { image: img, coord: "34.85649,134.49451" });
+      assert.strictEqual(geminiCalls.length - callsA, 2,
+        "pair consensus only 2 models");
+      assert.ok(Date.now() - tA < 2000,
+        "pair consensus fast: " + (Date.now() - tA) + "ms");
+      assert.strictEqual(replies.length, beforeA + 1, "pair A one reply");
+      const outA = replies[replies.length - 1].messages
+        .map((m) => m.text).join("\n");
+      assert.ok(outA.includes("帕底亞烏波（聖誕帽）") &&
+        outA.includes("♀ ☔️ ☠️🌍"),
+        "pair consensus rainy female Santa Hat: " + outA);
+      // B) 不完整 + 同對失敗 -> 立刻下一對補共識
+      geminiVisionByModel = { "gemini-helium": incomplete,
+                              "gemini-3.8-flash": rainyFemale,
+                              "gemini-3.6-flash": rainyFemale };
+      geminiDelayByModel = {};
+      geminiStatusQueue = [200, 503, 200, 200];
+      const callsB = geminiCalls.length;
+      await _test.handleImageEvent(
+        photoEvent("UpairNext", "token-pair-b", "img-pair-b"),
+        { image: img, coord: "34.85649,134.49451" });
+      assert.strictEqual(geminiCalls.length - callsB, 4,
+        "incomplete+failure -> next pair");
+      const outB = replies[replies.length - 1].messages
+        .map((m) => m.text).join("\n");
+      assert.ok(outB.includes("♀ ☔️ ☠️🌍"),
+        "next pair consensus rainy female: " + outB);
+      // C) 兩台都不完整、沒失敗 -> OCR 補欄，不打下一對
+      geminiVisionByModel = { "gemini-helium":
+        { gender: "", weather: "rainy", costume_en: "Santa Hat",
+          cp: null, pvp: [] },
+        "gemini-4-hydrogen":
+        { gender: "", weather: "rainy", costume_en: "Santa Hat",
+          cp: null, pvp: [] } };
+      geminiStatusQueue = [200, 200];
+      const callsC = geminiCalls.length;
+      await _test.handleImageEvent(
+        photoEvent("UpairOcr", "token-pair-c", "img-pair-c"),
+        { image: img, coord: "34.85649,134.49451",
+          ocrText: "♀ 烏波 LVL28 IV100% 15/15/15 CP 513\n" +
+            "烏波: GL#1 UL#1\n土王: UL#1" });
+      assert.strictEqual(geminiCalls.length - callsC, 2,
+        "incomplete pair no failure -> no next pair, OCR fills");
+      const outC = replies[replies.length - 1].messages
+        .map((m) => m.text).join("\n");
+      assert.ok(outC.includes("♀ ☔️ ☠️🌍") &&
+        outC.includes("𝑪𝑷 513") && /^GL#1$/m.test(outC),
+        "OCR filled gender/CP/PvP, vision rainy kept: " + outC);
+      geminiVisionByModel = {};
+      geminiDelayByModel = {};
+      delete process.env.GEMINI_API_KEY;
+      console.log("Gemini pairs consensus/next-pair/OCR fill ✓");
+    }
 
     const img = { buf: Buffer.from([0xff, 0xd8, 0xff]), mime: "image/jpeg" };
     const ocrXxl = "蔓藤怪 超巨大！ LVL 8 100% 15/15/15";
