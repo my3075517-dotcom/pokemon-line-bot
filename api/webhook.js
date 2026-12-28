@@ -3659,23 +3659,32 @@ function mergeSiblingPixel(siblingFields, pixelInfo) {
 // 物種／性別／等級／IV／CP（或公式）／PvP 都要有；特尺要嘛
 // 已有、要嘛橫幅像素明確不在（分數全低）；天氣圖示在但
 // 分類不出來就不停，交給視覺判。缺任一就繼續辨識，不犧牲準確。
-function siblingMergeComplete(siblingFields, pixelInfo) {
+function siblingGateReason(siblingFields, pixelInfo) {
   const merged = mergeSiblingPixel(siblingFields, pixelInfo);
-  if (!merged || !merged.species_en || !merged.gender ||
-      merged.level == null || !merged.iv ||
-      (merged.cp == null && calculatePhotoCp(merged) == null) ||
-      !(merged.pvp || []).length) return null;
+  if (!merged || !merged.species_en) return "no-species";
+  if (!merged.gender) return "no-gender";
+  if (merged.level == null) return "no-level";
+  if (!merged.iv) return "no-iv";
+  if (merged.cp == null && calculatePhotoCp(merged) == null) {
+    return "no-cp";
+  }
+  if (!(merged.pvp || []).length) return "no-pvp";
   if (!merged.size) {
     const sc = pixelInfo && pixelInfo.bannerScores;
     const maxScore = sc ? Math.max(sc.XXL || 0, sc.XXS || 0,
       sc.XXLLeft || 0, sc.XXSLeft || 0,
       sc.XXLRight || 0, sc.XXSRight || 0) : null;
-    if (maxScore == null || maxScore >= 0.29) return null;
+    if (maxScore == null) return "banner-no-scores";
+    if (maxScore >= 0.29) return "banner-ambiguous";
   }
   if (pixelInfo && pixelInfo.weatherPresent && !merged.weather) {
-    return null;
+    return "weather-unclassified";
   }
-  return merged;
+  return "";
+}
+function siblingMergeComplete(siblingFields, pixelInfo) {
+  if (siblingGateReason(siblingFields, pixelInfo)) return null;
+  return mergeSiblingPixel(siblingFields, pixelInfo);
 }
 
 // 欄位不完整（性別被橫幅蓋住、CP／等級／IV 缺）：可能還有第二張截圖，
@@ -4164,6 +4173,16 @@ async function waitForSecondPhotoAndCoord(userId, fields, initialCoord) {
     }
     if (reg && (reg.status === "arrived" ||
         reg.status === "pixel") && !extended) {
+      if (reg.status === "pixel" && fields) {
+        console.log("[photo] sibling gate waiting: " +
+          siblingGateReason(fields, {
+            size: reg.fields && reg.fields.size,
+            gender: reg.fields && reg.fields.gender,
+            weatherStats: reg.weatherStats,
+            weatherPresent: reg.weatherPresent,
+            bannerScores: reg.bannerScores,
+          }));
+      }
       extended = true;
       deadline = Math.max(deadline,
         Date.now() + envMs("PHOTO_SECOND_FIELDS_WAIT_MS", 25000));
@@ -4248,6 +4267,46 @@ async function recognizePhoto(event, opts) {
     if (opts && opts.onPixel) {
       try { await opts.onPixel(pixelInfo, pixelFields); } catch (e) {}
     }
+    // 橫幅像素曖昧（分數 >=0.29 但沒過特尺門檻，2026-12-28
+    // 信使鳥實測：另一張視覺齊全、這張因 banner-ambiguous
+    // 不停、10 台全打完 48 秒）：平行跑橫幅裁切 OCR 補判
+    // 超巨大／超迷你，判到就更新 pixelInfo 並重新登記，
+    // shouldStopVision 輪詢立刻看得到。不等 OCR 才打模型。
+    {
+      const sc = pixelInfo.bannerScores || {};
+      const maxScore = Math.max(sc.XXL || 0, sc.XXS || 0,
+        sc.XXLLeft || 0, sc.XXSLeft || 0,
+        sc.XXLRight || 0, sc.XXSRight || 0);
+      if (!pixelInfo.size && maxScore >= 0.29) {
+        const bannerOcr = (async () => {
+          let text = "";
+          if (opts && opts.ocrText != null) {
+            text = opts.ocrText;
+          } else {
+            const size = imageSize(buf);
+            if (!size) return;
+            const rect = ocrCropRects(size.width, size.height)
+              .find((r) => r.name === "banner");
+            if (!rect) return;
+            text = await ocrCrop(buf, rect);
+          }
+          const ocrSize = extractPhotoFields(text).size;
+          if (/^(XXL|XXS)$/.test(ocrSize || "") && !pixelInfo.size) {
+            pixelInfo.size = ocrSize;
+            console.log("[photo-pixel] banner OCR tiebreak size=" +
+              ocrSize);
+            if (opts && opts.onPixel) {
+              try {
+                await opts.onPixel(pixelInfo,
+                  pixelFieldsFromInfo(pixelInfo));
+              } catch (e) {}
+            }
+          }
+        })();
+        bannerOcr.catch((e) =>
+          console.error("banner OCR tiebreak failed:", e && e.message));
+      }
+    }
     // 補欄只填空欄、不覆蓋視覺已有值（像素已先判完，不再等）
     const pixelFill = async (rawFields) => {
       const f = validatePhotoFields(rawFields);
@@ -4266,7 +4325,7 @@ async function recognizePhoto(event, opts) {
       if (shouldStopVision && await shouldStopVision().catch(() => false)) {
         console.log("[photo] sibling complete before vision, " +
           "pixel fields only");
-        return { fields: pixelFields, usedVision: false,
+        return { fields: pixelFieldsFromInfo(pixelInfo), usedVision: false,
                  pixelOnly: true, pixelInfo };
       }
       try {
@@ -4321,7 +4380,7 @@ async function recognizePhoto(event, opts) {
       } catch (e) {
         if (e && e.code === "SIBLING_COMPLETE") {
           // 另一張已齊全：這張只交像素欄位，不掉 OCR、不重跑
-          return { fields: pixelFields, usedVision: false,
+          return { fields: pixelFieldsFromInfo(pixelInfo), usedVision: false,
                    pixelOnly: true, pixelInfo };
         }
         console.error("vision extract failed, OCR fallback:", e && e.message);
@@ -4476,6 +4535,9 @@ async function processPhotoAsOwner(event, opts, recognized, signaturePromise) {
   if (userId && fields && fields.species_en) {
     await setPendingPhotoFields(userId, {
       fields, usedVision, coord: coord || (prevMerged && prev.coord) || "",
+      // 保留 claimToken：第二張 shouldStopVision 靠它認 owner
+      // 登記，覆蓋掉會讓第二張永遠停不下來（等滿 10 台）
+      claimToken: (opts && opts.claimToken) || undefined,
       output: false, ts: prevMerged && prev.ts ? prev.ts : Date.now(),
     });
   }
@@ -5380,6 +5442,7 @@ export const _test = {
   pixelFieldsFromInfo,
   mergeSiblingPixel,
   siblingMergeComplete,
+  siblingGateReason,
   recognizePhoto,
   photoFieldsIncomplete,
   synthesizePhotoReport,
