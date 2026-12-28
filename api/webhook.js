@@ -1057,10 +1057,10 @@ async function visionExtract(buf, mime) {
     // 免費頂尖分三批、對沖開跑（16 台同時打曾全被免費額度
     // 限流拖慢）：第一批只派最強 4 台（Helium、Hydrogen、3.8、
     // 3.6）立即搶答，先回有效 JSON 者勝、其餘取消，後批不打。
-    // 第一批 4 秒還沒人勝出（503 塞車／卡住），不等 8 秒逾時，
+    // 第一批 3 秒還沒人勝出（503 塞車／卡住），不等單台逾時，
     // 第二批其餘強台（3 Flash Preview、Robotics ER 2、
     // Gemma 4 31B/26B、3.7、3.5）提早接手與第一批一起搶答；
-    // 再 4 秒仍沒勝出，第三批最強 6 台（Helium、Hydrogen、
+    // 再 3 秒仍沒勝出，第三批最強 6 台（Helium、Hydrogen、
     // 3.8、3.6、3 Flash Preview、Robotics ER 2）各再打一次。
     // 已啟動批次全失敗時下一批立即啟動、不等對沖計時。
     // 三批全失敗才掉 OCR。全部頂尖、不湊弱台（Flash Latest、3.5
@@ -1088,8 +1088,8 @@ async function visionExtract(buf, mime) {
     const fallbackModels = [...new Set([
       process.env.GEMINI_MODEL,
     ].filter(Boolean))].filter((m) => !strongModels.includes(m));
-    const deadline = Date.now() + envMs("GEMINI_TOTAL_TIMEOUT_MS", 18000);
-    const hedgeMs = envMs("GEMINI_HEDGE_MS", 4000);
+    const deadline = Date.now() + envMs("GEMINI_TOTAL_TIMEOUT_MS", 15000);
+    const hedgeMs = envMs("GEMINI_HEDGE_MS", 3000);
     let lastStatus = null;
     let lastError = null;
     let winner = false;
@@ -1098,7 +1098,7 @@ async function visionExtract(buf, mime) {
     const attempt = async (model) => {
       const remain = deadline - Date.now();
       if (remain < 500) throw new Error("Gemini deadline");
-      const attemptMs = Math.min(envMs("GEMINI_TIMEOUT_MS", 7000), remain);
+      const attemptMs = Math.min(envMs("GEMINI_TIMEOUT_MS", 6000), remain);
       const ctrl = new AbortController();
       controllers.add(ctrl);
       const timer = setTimeout(() => ctrl.abort(), attemptMs);
@@ -1166,8 +1166,8 @@ async function visionExtract(buf, mime) {
       }
     };
 
-    // 對沖搶答：第一批最強 4 台 t=0 啟動；4 秒沒人勝出就啟動
-    // 第二批、再 4 秒啟動第三批（不等單台 7 秒逾時，503 塞車
+    // 對沖搶答：第一批最強 4 台 t=0 啟動；3 秒沒人勝出就啟動
+    // 第二批、再 3 秒啟動第三批（不等單台 6 秒逾時，503 塞車
     // 時不再乾等）。已啟動的全部一起搶答，先回有效 JSON 者勝、
     // 其餘取消；快速勝出時後批完全不打（省免費額度、少限流）。
     // 已啟動批次全失敗（例如整批立刻 503）→ 下一批立即啟動，
@@ -1986,14 +1986,31 @@ async function sizeByBanner(buf) {
 // 物種/等級/IV 缺跑 overlay，CP/gender 仍缺跑 nameBar。
 // 兩張截圖是特尺，但 XXL/XXS 必須由橫幅裁切讀出來，不用張數猜；
 // 一張截圖橫幅區讀不到字就維持非特尺。
-async function ocrImageFields(buf) {
+async function ocrImageFields(buf, bannerPromise) {
+  // 像素檢查（橫幅／性別顏色／天氣圖示）與全圖 OCR 平行跑，
+  // 不等 OCR 文字回來才逐個解圖；天氣分類等欄位齊了再判。
+  const pixelPromise = Promise.all([
+    (bannerPromise || sizeByBanner(buf)).catch((e) => {
+      console.error("size banner failed:", e && e.message);
+      return { size: "", scores: null };
+    }),
+    genderByColor(buf).catch((e) => {
+      console.error("gender color failed:", e && e.message);
+      return { gender: "", blue: 0, pink: 0 };
+    }),
+    weatherByIcon(buf, null).catch((e) => {
+      console.error("weather icon failed:", e && e.message);
+      return { weather: "", present: false, stats: null };
+    }),
+  ]);
   const text = await ocrImage(buf);
   let fields = extractPhotoFields(text);
+  const [byBanner0, byColor0, byIcon0] = await pixelPromise;
   // 橫幅像素先判特尺（OCR 讀不到超巨大/超迷你時補；判到也讓
   // 下面性別顏色守衛知道這是橫幅圖、不套背景顏色）
   if (!fields.size) {
     try {
-      const byBanner = await sizeByBanner(buf);
+      const byBanner = byBanner0;
       const sc = byBanner.scores || {};
       console.log("[photo-ocr] size-banner xxl=" +
         (sc.XXL || 0).toFixed(3) + " xxs=" + (sc.XXS || 0).toFixed(3) +
@@ -2011,7 +2028,7 @@ async function ocrImageFields(buf) {
   // 後面裁切重讀再補
   let genderFromColor = "";
   try {
-    const byColor = await genderByColor(buf);
+    const byColor = byColor0;
     console.log("[photo-ocr] gender-color blue=" + byColor.blue +
       " pink=" + byColor.pink + " gender=" + (byColor.gender || "-"));
     // 特尺橫幅圖性別還沒顯示，顏色判到的是背景（蔓藤怪橫幅
@@ -2027,7 +2044,9 @@ async function ocrImageFields(buf) {
   // 先存圖示統計，物種可能要等裁切補齊後才分類得準
   let weatherIconStats = null;
   try {
-    const byIcon = await weatherByIcon(buf, fields);
+    const byIcon = { ...byIcon0,
+      weather: byIcon0.stats
+        ? weatherFromIconStats(byIcon0.stats, fields) : "" };
     weatherIconStats = byIcon.stats;
     const st = byIcon.stats || {};
     console.log("[photo-ocr] weather-icon present=" + byIcon.present +
@@ -3745,10 +3764,10 @@ async function waitForSecondPhotoAndCoord(userId, fields, initialCoord) {
   let coord = initialCoord || "";
   if (!userId) return { coord, second: null };
   const baseGrace = process.env.PHOTO_MERGE_GRACE_MS
-    ? envMs("PHOTO_MERGE_GRACE_MS", 1500)
-    : envMs("PHOTO_COORD_GRACE_MS", 1500);
+    ? envMs("PHOTO_MERGE_GRACE_MS", 1000)
+    : envMs("PHOTO_COORD_GRACE_MS", 1000);
   const grace = photoFieldsIncomplete(fields)
-    ? Math.max(baseGrace, envMs("PHOTO_MERGE_INCOMPLETE_GRACE_MS", 12000))
+    ? Math.max(baseGrace, envMs("PHOTO_MERGE_INCOMPLETE_GRACE_MS", 6000))
     : baseGrace;
   let deadline = Date.now() + grace;
   let second = null;
@@ -3804,14 +3823,22 @@ async function recognizePhoto(event, opts) {
   try {
     const { buf, mime } = opts && opts.image
       ? opts.image : await downloadLineImage(event.message);
+    // 橫幅像素與視覺模型平行跑（模型漏讀特尺時直接補，不再
+    // 等模型回來才解圖）；OCR worker 同時預熱，模型全失敗掉
+    // OCR 時不用再等冷啟動。只預熱、不重複辨識。
+    const bannerPromise = sizeByBanner(buf).catch((e) => {
+      console.error("size banner failed:", e && e.message);
+      return { size: "", scores: null };
+    });
     if (process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY) {
+      getOcrWorker().catch(() => {});
       try {
         fields = await visionExtract(buf, mime);
         usedVision = Boolean(fields && fields.species_en);
         // 視覺模型漏讀特尺橫幅時像素模板補（兩張合併 size 雙空）
         if (usedVision && fields && !fields.size) {
           try {
-            const byBanner = await sizeByBanner(buf);
+            const byBanner = await bannerPromise;
             const sc = byBanner.scores || {};
             console.log("[photo-vision] size-banner xxl=" +
               (sc.XXL || 0).toFixed(3) +
@@ -3837,7 +3864,7 @@ async function recognizePhoto(event, opts) {
           fields = mergeOcrCropFields(fields, opts.ocrCropTexts);
         }
       } else {
-        const ocr = await ocrImageFields(buf);
+        const ocr = await ocrImageFields(buf, bannerPromise);
         fields = ocr.fields;
         logOcrDebug(ocr.text, fields);
         if (ocr.cropTexts.length) {
