@@ -194,6 +194,16 @@ const pendingKey = (userId) => "pending:" + userId;
 // 仍能完成登記流程；正式儲存仍以 Redis 為準
 const pendingMemory = new Map(); // userId -> 到期 timestamp(ms)
 const signatureMemory = new Map(); // userId -> signature
+const signatureMemoryAt = new Map(); // userId -> 記憶體署名更新時間(ms)
+const SIGNATURE_MEMORY_TTL_MS = 60000; // 解析路徑可用 60 秒內記憶體署名
+function rememberSignature(userId, signature) {
+  signatureMemory.set(userId, signature);
+  signatureMemoryAt.set(userId, Date.now());
+}
+function forgetSignature(userId) {
+  signatureMemory.delete(userId);
+  signatureMemoryAt.delete(userId);
+}
 
 function maskUserId(userId) {
   const s = String(userId || "");
@@ -267,13 +277,22 @@ async function isPending(userId) {
   }
 }
 
-async function getSavedSignature(userId) {
+async function getSavedSignature(userId, opts) {
   if (!userId) return null;
+  // 解析路徑（allowMemoryCache）：60 秒內記憶體署名直接用，省一趟 Redis；
+  // 登記/清除會同步更新記憶體，跨實例變更最多延遲 TTL 才生效。
+  // 「我的署名」等指令不傳此旗標，一律讀 Redis 最新值。
+  if (opts && opts.allowMemoryCache &&
+      signatureMemory.has(userId) &&
+      Date.now() - (signatureMemoryAt.get(userId) || 0) <
+        SIGNATURE_MEMORY_TTL_MS) {
+    return signatureMemory.get(userId) || null;
+  }
   if (!redisConfig()) return signatureMemory.get(userId) || null;
   try {
     const value = await redisCmd(["GET", sigKey(userId)]);
     if (value) {
-      signatureMemory.set(userId, String(value));
+      rememberSignature(userId, String(value));
       return String(value);
     }
     return signatureMemory.get(userId) || null;
@@ -281,6 +300,39 @@ async function getSavedSignature(userId) {
     console.error("[sig] get signature failed, memory fallback:",
       maskUserId(userId), e && e.message);
     return signatureMemory.get(userId) || null;
+  }
+}
+
+// pending＋署名一次 MGET 查完（原本兩趟 Redis 依序等）；
+// 記憶體 pending 命中仍以記憶體為準，Redis 失敗退回記憶體備援。
+async function getPendingAndSignature(userId) {
+  if (!userId) return { pending: false, signature: null };
+  const expiry = pendingMemory.get(userId);
+  const memoryPending = Boolean(expiry && expiry > Date.now());
+  if (expiry && !memoryPending) pendingMemory.delete(userId);
+  if (!redisConfig()) {
+    return { pending: memoryPending,
+             signature: signatureMemory.get(userId) || null };
+  }
+  try {
+    const values = await redisCmd(
+      ["MGET", pendingKey(userId), sigKey(userId)]);
+    const pendingValue = Array.isArray(values) ? values[0] : null;
+    const sigValue = Array.isArray(values) ? values[1] : null;
+    if (pendingValue && !memoryPending) {
+      pendingMemory.set(userId, Date.now() + PENDING_TTL_SECONDS * 1000);
+    }
+    if (sigValue) rememberSignature(userId, String(sigValue));
+    return {
+      pending: memoryPending || Boolean(pendingValue),
+      signature: sigValue ? String(sigValue)
+        : signatureMemory.get(userId) || null,
+    };
+  } catch (e) {
+    console.error("[sig] pending+signature MGET failed, memory fallback:",
+      maskUserId(userId), e && e.message);
+    return { pending: memoryPending,
+             signature: signatureMemory.get(userId) || null };
   }
 }
 
@@ -385,12 +437,17 @@ function storeJson(redisKey, value) {
 
 // 反查 fetcher（注入 assignCoordsVerified）：記憶體 → Redis geo:lat,lon
 // → Nominatim；命中快取不打 Nominatim
+const geoPrefetchMiss = new Map(); // key -> 預載確認 Redis 無快取的時間
 async function cachedReverseGeocode(co, timeoutMs) {
   const key = geoKey(co);
   if (geoMemoryCache.has(key)) {
     return JSON.parse(JSON.stringify(geoMemoryCache.get(key)));
   }
-  const cached = await cachedJson("geo:" + key);
+  // 剛預載確認 Redis 沒這筆：不再多打一趟 GET，直接反查
+  const missAt = geoPrefetchMiss.get(key);
+  const cached = missAt && Date.now() - missAt < 30000
+    ? null
+    : await cachedJson("geo:" + key);
   if (cached) {
     geoMemoryCache.set(key, cached);
     return cached;
@@ -421,6 +478,35 @@ async function cachedForwardGeocode(query, countryCode, timeoutMs) {
     storeJson("fwd:" + key, point);
   }
   return point || null;
+}
+
+// 反查前一次 MGET 預載 Redis geo 快取（原本每組座標各一趟 GET）；
+// 命中寫入記憶體，cachedReverseGeocode 就不再打 Redis。
+// 失敗忽略，照舊逐筆查，地理判定規則不變。
+async function prefetchGeoCache(coords) {
+  if (!redisConfig() || !coords || !coords.length) return;
+  const keys = [];
+  const seen = new Set();
+  for (const co of coords) {
+    const key = geoKey(co);
+    if (!geoMemoryCache.has(key) && !seen.has(key)) {
+      seen.add(key);
+      keys.push(key);
+    }
+  }
+  if (!keys.length) return;
+  try {
+    const values = await redisCmd(
+      ["MGET"].concat(keys.map((k) => "geo:" + k)));
+    if (!Array.isArray(values)) return;
+    values.forEach((value, i) => {
+      if (!value) {
+        geoPrefetchMiss.set(keys[i], Date.now());
+        return;
+      }
+      try { geoMemoryCache.set(keys[i], JSON.parse(value)); } catch (e) {}
+    });
+  } catch (e) { /* 快取預載失敗照常逐筆查 */ }
 }
 
 async function geocodeCoords(uniq, opts) {
@@ -457,6 +543,7 @@ async function parseSpawnText(raw, now, signature, opts) {
   let mismatched;
   if (typeof fetch !== "undefined" && needsGeocode(spawns, coords)) {
     try {
+      await prefetchGeoCache(coords);
       mismatched = await parser.assignCoordsVerified(spawns, coords, {
         budgetMs: opts.budgetMs != null ? opts.budgetMs : GEO_BUDGET_MS,
         perRequestMs:
@@ -474,8 +561,11 @@ async function parseSpawnText(raw, now, signature, opts) {
   }
 
   spawns.forEach((s) => parser.reconcileSpawnGeo(s));
+  // signature 可傳 Promise：署名查詢與座標反查平行跑，到格式化才等它
+  const resolvedSignature = await signature;
   const texts = spawns.map((s) =>
-    parser.formatSpawn(s, formatSignature(signature || DEFAULT_SIGNATURE))
+    parser.formatSpawn(s,
+      formatSignature(resolvedSignature || DEFAULT_SIGNATURE))
   );
   // Pokedex100 單隻邊境救回（地名段對不上、10 公里內給配）：
   // 額外一則提醒飛過去查看確認，避免直接當同一隻怪分享出去
@@ -4042,7 +4132,7 @@ async function handleImageEvent(event, opts) {
   opts = opts || {};
   const userId = event.source && event.source.userId;
   const signaturePromise = userId
-    ? getSavedSignature(userId).catch(() => null) : Promise.resolve(null);
+    ? getSavedSignature(userId, { allowMemoryCache: true }).catch(() => null) : Promise.resolve(null);
   if (!userId) {
     const recognized = await recognizePhotoWithExtras(event, opts);
     await processPhotoAsOwner(event, opts, recognized, signaturePromise);
@@ -4139,7 +4229,8 @@ async function handleCoordOnlyEvent(event, opts, coord) {
             await setPhotoDone(userId, coord, "merged");
             return true;
           }
-          const signature = await getSavedSignature(userId);
+          const signature = await getSavedSignature(userId,
+            { allowMemoryCache: true });
           const { texts, mismatched, borderRescueNote } =
             await parseSpawnText(
               reportToUse + "\n" + coord,
@@ -4265,7 +4356,7 @@ async function handleEvent(event, opts) {
   if (raw === "清除署名") {
     try {
       const doClear = async () => {
-        signatureMemory.delete(userId);
+        forgetSignature(userId);
         pendingMemory.delete(userId);
         if (redisConfig()) {
           await redisCmd(["DEL", sigKey(userId), pendingKey(userId)]);
@@ -4301,13 +4392,30 @@ async function handleEvent(event, opts) {
     if (await handleCoordOnlyEvent(event, opts, raw)) return;
   }
 
+  // pending＋署名一次查（MGET）；強標記怪訊同時先啟動解析＋反查，
+  // 不等 Redis 查完才開始反查，兩邊平行跑（地理規則不變）。
+  // 非強標記文字不預跑，避免把署名文字拿去反查浪費。
+  const statePromise = userId
+    ? getPendingAndSignature(userId)
+    : Promise.resolve({ pending: false, signature: null });
+  let earlyParsePromise = null;
+  if (looksLikeSpawnReport(rawText)) {
+    earlyParsePromise = parseSpawnText(
+      raw,
+      event.timestamp || Date.now(),
+      statePromise.then((st) => st.signature || DEFAULT_SIGNATURE)
+    );
+    // 預跑失敗在下方正式流程處理，先掛 catch 避免 unhandled rejection
+    earlyParsePromise.catch(() => {});
+  }
+
   // 等待輸入署名中：這一則存為署名（「取消」除外；怪訊除外，見下）
   let prefixNote = null;
   let clearPendingAfterSend = false;
   if (userId) {
     let pending = false;
     try {
-      pending = await isPending(userId);
+      pending = (await statePromise).pending;
     } catch (e) {
       console.error("[sig] isPending failed:", maskUserId(userId), e && e.message);
     }
@@ -4399,14 +4507,13 @@ async function handleEvent(event, opts) {
   }
 
   try {
-    const signature = userId
-      ? await getSavedSignature(userId)
-      : null;
-    const { texts, mismatched, borderRescueNote } = await parseSpawnText(
-      raw,
-      event.timestamp || Date.now(),
-      signature || DEFAULT_SIGNATURE
-    );
+    const { texts, mismatched, borderRescueNote } = earlyParsePromise
+      ? await earlyParsePromise
+      : await parseSpawnText(
+          raw,
+          event.timestamp || Date.now(),
+          statePromise.then((st) => st.signature || DEFAULT_SIGNATURE)
+        );
     await sendSpawnMessages(
       event, texts, mismatched, prefixNote, opts, borderRescueNote);
     if (texts.length) {
@@ -4592,6 +4699,9 @@ export const _test = {
   cachedForwardGeocode,
   pendingMemory,
   signatureMemory,
+  getPendingAndSignature,
+  getSavedSignature,
+  prefetchGeoCache,
   handleEvent,
   logParse,
   maskUserId,
