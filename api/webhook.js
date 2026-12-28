@@ -1054,50 +1054,41 @@ const GEMINI_PLAIN_CONFIG = new Set([
 async function visionExtract(buf, mime) {
   const b64 = buf.toString("base64");
   if (process.env.GEMINI_API_KEY) {
-    // 免費頂尖分三批、對沖開跑（16 台同時打曾全被免費額度
-    // 限流拖慢）：第一批只派最強 4 台（Helium、Hydrogen、3.8、
-    // 3.6）立即搶答，先回有效 JSON 者勝、其餘取消，後批不打。
-    // 第一批 3 秒還沒人勝出（503 塞車／卡住），不等單台逾時，
-    // 第二批其餘強台（3 Flash Preview、Robotics ER 2、
-    // Gemma 4 31B/26B、3.7、3.5）提早接手與第一批一起搶答；
-    // 再 3 秒仍沒勝出，第三批最強 6 台（Helium、Hydrogen、
-    // 3.8、3.6、3 Flash Preview、Robotics ER 2）各再打一次。
-    // 已啟動批次全失敗時下一批立即啟動、不等對沖計時。
-    // 三批全失敗才掉 OCR。全部頂尖、不湊弱台（Flash Latest、3.5
-    // Flash-Lite、3.1 Flash-Lite、Flash-Lite Latest、2.5 Flash、
-    // Gemma 3 27B 都不用）。2.5 Pro（404）、2.5 Flash-Lite
-    // （404，僅舊用戶）、Robotics Streaming（400）、Decision
-    // 1/2（零輸出、回不了 JSON）、Live（WebSocket）都不放。
+    // 使用者核准規格（2026-12-28）：一次只派 2 台、最強先上，
+    // 每對最多 6 秒，失敗立刻下一對，10 台強模型用完才掉 OCR。
+    // 對內兩台都回來就做完整度／多數共識（準確優先）；第一台
+    // 先回只短等同對另一台（共識窗 <=1 秒），不等滿 6 秒。
+    // 一台失敗另一台還在跑時不加派（維持同時最多 2 台），
+    // 等另一台成功／失敗／對逾時；整對失敗立刻下一對。
+    // 結果不完整且同對有失敗 → 立刻下一對補共識；兩台都回
+    // 但不完整就收尾靠像素／OCR 補欄，不多吃額度。
+    // 全部頂尖、不湊弱台（Flash Latest、3.5 Flash-Lite、
+    // 2.5 Pro 404、Robotics Streaming 400、3.1 Flash-Lite、
+    // Flash-Lite Latest、2.5 Flash、Gemma 3 27B 都不用）。
     // 3.7 Flash 路由到 3.8 Flash、3.5 Flash 路由到 3.6 Flash，
-    // 都是強台等效。
-    // GEMINI_MODEL 若與這 10 台不同，只當三批全失敗後的額外備援。
-    const modelBatches = [
-      // 第一批：最強 4 台先上
-      ["gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash",
-        "gemini-3.6-flash"],
-      // 第二批：其餘強台
-      ["gemini-3-flash-preview", "gemini-robotics-er-2-preview",
-        "gemma-4-31b-it", "gemma-4-26b-a4b-it",
-        "gemini-3.7-flash", "gemini-3.5-flash"],
-      // 第三批：最強 6 台各再打一次
-      ["gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash",
-        "gemini-3.6-flash", "gemini-3-flash-preview",
-        "gemini-robotics-er-2-preview"],
+    // 都是強台等效。GEMINI_MODEL 弱台一律不用。
+    const modelPairs = [
+      ["gemini-helium", "gemini-4-hydrogen"],
+      ["gemini-3.8-flash", "gemini-3.6-flash"],
+      ["gemini-3-flash-preview", "gemini-robotics-er-2-preview"],
+      ["gemma-4-31b-it", "gemma-4-26b-a4b-it"],
+      ["gemini-3.7-flash", "gemini-3.5-flash"],
     ];
-    const strongModels = [...new Set(modelBatches.flat())];
-    // GEMINI_MODEL 環境變數若是弱台（flash-lite 等）一律不用，
-    // 只准免費強台；強台已在三批內，不需額外備援
-    const fallbackModels = [];
-    const deadline = Date.now() + envMs("GEMINI_TOTAL_TIMEOUT_MS", 15000);
-    const hedgeMs = envMs("GEMINI_HEDGE_MS", 3000);
+    // 總上限預設 5 對 x 6 秒；環境變數只能調短每對上限
+    const deadline = Date.now() +
+      envMs("GEMINI_TOTAL_TIMEOUT_MS", 30000);
+    const pairMs = Math.min(envMs("GEMINI_PAIR_TIMEOUT_MS", 6000), 6000);
+    // 共識窗上限 1 秒：第一台先回時只等同對另一台這麼久
+    const consensusMs = Math.min(
+      envMs("GEMINI_CONSENSUS_MS", 1000), 1000);
     let lastStatus = null;
     let lastError = null;
     let winner = false;
     const controllers = new Set();
 
-    const attempt = async (model) => {
-      const remain = deadline - Date.now();
-      if (remain < 500) throw new Error("Gemini deadline");
+    const attempt = async (model, pairDeadline) => {
+      const remain = Math.min(deadline, pairDeadline) - Date.now();
+      if (remain <= 0) throw new Error("Gemini pair deadline");
       const attemptMs = Math.min(envMs("GEMINI_TIMEOUT_MS", 6000), remain);
       const ctrl = new AbortController();
       controllers.add(ctrl);
@@ -1166,76 +1157,150 @@ async function visionExtract(buf, mime) {
       }
     };
 
-    // 對沖搶答：第一批最強 4 台 t=0 啟動；3 秒沒人勝出就啟動
-    // 第二批、再 3 秒啟動第三批（不等單台 6 秒逾時，503 塞車
-    // 時不再乾等）。已啟動的全部一起搶答，先回有效 JSON 者勝、
-    // 其餘取消；快速勝出時後批完全不打（省免費額度、少限流）。
-    // 已啟動批次全失敗（例如整批立刻 503）→ 下一批立即啟動，
-    // 不等對沖計時。三批全啟動且全失敗才 reject 掉備援／OCR。
-    const raceHedged = () => new Promise((resolve, reject) => {
+    // Pairs 排程：同時最多 2 台；整對失敗／逾時立刻下一對；
+    // 10 台全失敗才 reject 掉 OCR。結果不完整且同對有失敗
+    // 也立刻下一對補共識（最多累積 4 筆有效結果，避免
+    // PvP 本來就沒顯示時把 10 台全打完）。
+    const racePairs = () => new Promise((resolve, reject) => {
       let settled = false;
-      let launched = 0;       // 已啟動批數
-      let pending = 0;        // 已啟動、未結束的 attempt 數
-      const timers = [];
+      let pairIndex = 0;      // 已啟動對數
+      let pending = 0;        // 目前這對未結束的 attempt 數
+      let pairFailures = 0;   // 目前這對失敗數（含逾時）
+      let generation = 0;     // 對逾時後忽略舊 attempt 回呼
+      let pairDeadlineAt = 0;
+      let pairTimer = null;
+      let consensusTimer = null;
+      const results = [];     // 已回有效 JSON（到達序，跨對累積）
+      const clearTimers = () => {
+        if (pairTimer) clearTimeout(pairTimer);
+        if (consensusTimer) clearTimeout(consensusTimer);
+        pairTimer = consensusTimer = null;
+      };
       const finish = (fn, value) => {
         if (settled) return;
         settled = true;
-        for (const t of timers) clearTimeout(t);
+        clearTimers();
         fn(value);
       };
-      const accept = (fields) => {
-        if (settled) return;
+      const finishConsensus = (why) => {
+        if (settled || !results.length) return;
         winner = true;
         for (const c of controllers) c.abort();
-        finish(resolve, fields);
+        const merged = consensusVisionFields(results);
+        if (results.length > 1) {
+          console.log("[photo] Gemini consensus " + results.length +
+            " models (" + why + ") score=" +
+            photoCompletenessScore(merged).toFixed(1) + " " +
+            JSON.stringify({
+              species: merged.species_en, gender: merged.gender,
+              weather: merged.weather, costume: merged.costume_en,
+            }));
+        }
+        finish(resolve, merged);
       };
-      const launchNext = (why) => {
-        if (settled || launched >= modelBatches.length) return;
-        if (deadline - Date.now() < 500) {
-          if (!pending) finish(reject,
+      const missingOnlyPvp = (merged) => Boolean(merged.gender &&
+        merged.level != null && merged.iv &&
+        (merged.cp != null || calculatePhotoCp(merged) != null) &&
+        !(merged.pvp || []).length);
+      // 目前這對全部結束（或逾時強制結束）後決定去向
+      const advance = () => {
+        if (settled || pending) return;
+        clearTimers();
+        if (results.length) {
+          const merged = consensusVisionFields(results);
+          if (photoCoreComplete(merged)) {
+            finishConsensus("pair consensus complete");
+          } else if (pairFailures > 0 &&
+              pairIndex < modelPairs.length &&
+              results.length < 4 &&
+              !(results.length >= 3 && missingOnlyPvp(merged))) {
+            launchNextPair("incomplete + failure");
+          } else {
+            finishConsensus("pair settled");
+          }
+          return;
+        }
+        if (pairIndex < modelPairs.length) {
+          launchNextPair("pair failed");
+        } else {
+          finish(reject,
+            lastError || new Error("Gemini models failed"));
+        }
+      };
+      const onResult = (fields) => {
+        if (settled) return;
+        results.push(fields);
+        if (!pending) { advance(); return; }
+        if (consensusMs <= 0) { finishConsensus("first result"); return; }
+        if (!consensusTimer) {
+          const waitMs = Math.max(0, Math.min(consensusMs,
+            pairDeadlineAt - Date.now(), deadline - Date.now()));
+          console.log("[photo] Gemini pair result score=" +
+            photoCompletenessScore(fields).toFixed(1) +
+            ", consensus window " + waitMs + "ms for pair mate");
+          consensusTimer = setTimeout(
+            () => finishConsensus("consensus window"), waitMs);
+        }
+      };
+      const onFailure = () => {
+        if (settled) return;
+        pairFailures++;
+        if (!pending) advance();
+        // 另一台還在跑：不加派，維持同時最多 2 台，
+        // 等它成功／失敗／對逾時再決定
+      };
+      const launchNextPair = (why) => {
+        if (settled) return;
+        if (pairIndex >= modelPairs.length ||
+            deadline - Date.now() < 500) {
+          if (results.length) finishConsensus("no more pairs");
+          else finish(reject,
             lastError || new Error("Gemini models failed"));
           return;
         }
-        const models = modelBatches[launched];
-        launched++;
-        if (launched > 1) {
-          console.error("[photo] Gemini batch " + launched +
-            " launched (" + why + "), racing with earlier batches");
-        }
+        const models = modelPairs[pairIndex];
+        pairIndex++;
+        pairFailures = 0;
+        generation++;
+        const gen = generation;
+        pairDeadlineAt = Math.min(deadline, Date.now() + pairMs);
+        pending = models.length;
+        console.log("[photo] Gemini pair " + pairIndex + "/" +
+          modelPairs.length + " launched (" + why + "): " +
+          models.join(" + "));
         for (const model of models) {
-          pending++;
-          attempt(model).then(accept, () => {
-            pending--;
-            if (settled) return;
-            if (!pending && launched < modelBatches.length) {
-              launchNext("earlier batches all failed");
-            } else if (!pending) {
-              finish(reject,
-                lastError || new Error("Gemini models failed"));
-            }
-          });
+          attempt(model, pairDeadlineAt).then(
+            (fields) => {
+              if (gen !== generation) return;
+              pending--; onResult(fields);
+            },
+            () => {
+              if (gen !== generation) return;
+              pending--; onFailure();
+            });
         }
-        if (launched < modelBatches.length && hedgeMs > 0) {
-          timers.push(setTimeout(() => launchNext("hedge " + hedgeMs + "ms"),
-            hedgeMs));
-        }
+        // 每對最多 6 秒：逾時取消未回的台，視為失敗立刻
+        // 下一對（已有不完整結果也一樣，advance 會判斷）
+        pairTimer = setTimeout(() => {
+          if (settled || gen !== generation) return;
+          console.error("[photo] Gemini pair " + pairIndex +
+            " timeout " + pairMs + "ms");
+          generation++;
+          pending = 0;
+          pairFailures++;
+          for (const c of controllers) c.abort();
+          advance();
+        }, Math.max(0, pairDeadlineAt - Date.now()));
       };
-      launchNext("first batch");
+      launchNextPair("strongest pair first");
     });
 
     try {
-      return await raceHedged();
+      return await racePairs();
     } catch (e) {
       winner = false;
     }
-    for (const model of fallbackModels) {
-      if (deadline - Date.now() < 500) break;
-      try {
-        const fields = await attempt(model);
-        winner = true;
-        return fields;
-      } catch (e) { /* 下一台備援 */ }
-    }
+    // 10 台強模型全失敗才掉 OCR（不重打、不打弱台）
     throw new Error(lastStatus ? "Gemini " + lastStatus
       : "Gemini request failed: " + (lastError && lastError.message));
   }
@@ -1270,15 +1335,21 @@ async function visionExtract(buf, mime) {
 // tesseract worker 單例（warm lambda 重用）；語言資料下載到 /tmp 快取，
 // 冷啟動第一次會慢，reply token 過期就走 push 補送（sendSpawnMessages）
 let ocrWorkerPromise = null;
+let ocrWorkerReady = false; // warm 才拿來補視覺缺欄，冷啟動不拖
 async function getOcrWorker() {
   if (!ocrWorkerPromise) {
     ocrWorkerPromise = (async () => {
       const Tesseract = (await import("tesseract.js")).default;
-      return Tesseract.createWorker(["chi_tra", "eng"], 1, {
+      const worker = await Tesseract.createWorker(["chi_tra", "eng"], 1, {
         cachePath: "/tmp",
       });
+      ocrWorkerReady = true;
+      return worker;
     })();
-    ocrWorkerPromise.catch(() => { ocrWorkerPromise = null; });
+    ocrWorkerPromise.catch(() => {
+      ocrWorkerPromise = null;
+      ocrWorkerReady = false;
+    });
   }
   return ocrWorkerPromise;
 }
@@ -1290,8 +1361,12 @@ async function ocrRecognize(buf, opts) {
       await worker.setParameters({ tessedit_pageseg_mode: String(o.psm) });
     }
     const options = o.rectangle ? { rectangle: o.rectangle } : undefined;
+    // o.timeoutMs 是上限（裁切／視覺補欄不能被環境變數拉長）
+    const timeoutMs = o.timeoutMs
+      ? Math.min(envMs("PHOTO_OCR_TIMEOUT_MS", 12000), o.timeoutMs)
+      : envMs("PHOTO_OCR_TIMEOUT_MS", 12000);
     const result = await raceTimeout(worker.recognize(buf, options),
-      envMs("PHOTO_OCR_TIMEOUT_MS", o.timeoutMs || 12000));
+      timeoutMs);
     const data = result && result.data;
     return data && data.text ? data.text : "";
   } finally {
@@ -1986,19 +2061,22 @@ async function sizeByBanner(buf) {
 // 物種/等級/IV 缺跑 overlay，CP/gender 仍缺跑 nameBar。
 // 兩張截圖是特尺，但 XXL/XXS 必須由橫幅裁切讀出來，不用張數猜；
 // 一張截圖橫幅區讀不到字就維持非特尺。
-async function ocrImageFields(buf, bannerPromise) {
+async function ocrImageFields(buf, bannerPromise, pixelPromises) {
   // 像素檢查（橫幅／性別顏色／天氣圖示）與全圖 OCR 平行跑，
   // 不等 OCR 文字回來才逐個解圖；天氣分類等欄位齊了再判。
+  // 視覺路徑已平行啟動的像素 promise 直接重用，不重解圖。
   const pixelPromise = Promise.all([
     (bannerPromise || sizeByBanner(buf)).catch((e) => {
       console.error("size banner failed:", e && e.message);
       return { size: "", scores: null };
     }),
-    genderByColor(buf).catch((e) => {
+    ((pixelPromises && pixelPromises.genderPromise) ||
+      genderByColor(buf)).catch((e) => {
       console.error("gender color failed:", e && e.message);
       return { gender: "", blue: 0, pink: 0 };
     }),
-    weatherByIcon(buf, null).catch((e) => {
+    ((pixelPromises && pixelPromises.weatherPromise) ||
+      weatherByIcon(buf, null)).catch((e) => {
       console.error("weather icon failed:", e && e.message);
       return { weather: "", present: false, stats: null };
     }),
@@ -3213,6 +3291,215 @@ function normalizePhotoFields(f) {
   return out;
 }
 
+// ---- 相片欄位驗證／完整度／多模型共識 ----
+// 無性別物種（同 parser GENDERLESS_DEX）：模型給 ♂/♀ 一律改 ⚲，
+// 性別欄視為齊全，不為它等共識窗／像素補欄／第二張截圖。
+const GENDERLESS_DEX_SET = new Set((
+  "81,82,100,101,120,121,132,137,144,145,146,150,151,201,233,243,244,245," +
+  "249,250,251,292,337,338,343,344,374,375,376,377,378,379,382,383,384,385," +
+  "386,436,437,462,474,479,480,481,482,483,484,486,487,489,490,491,492,493," +
+  "494,599,600,601,615,622,623,638,639,640,643,644,646,647,648,649,679,680," +
+  "681,703,716,717,718,719,720,721,772,773,774,781,785,786,787,788,789,790," +
+  "791,792,793,794,795,796,797,798,799,800,801,802,803,804,805,806,807,808," +
+  "809,854,855,870,880,881,882,883,888,889,890,891,892,893,894,895,896,897," +
+  "898,984,985,986,987,988,989,990,991,992,993,994,995,999,1000,1001,1002," +
+  "1003,1004,1005,1006,1007,1008,1009,1010,1012,1013,1020,1021,1022,1023," +
+  "1024,1025").split(",").map(Number));
+// 裝扮目錄查表：有地區形態只認「形態 物種」條目（如 Paldean
+// Wooper:Santa Hat），查不到回 null（未知，不拿原形態裝扮硬套、
+// 也不扣分）；無形態認原形態條目。
+function costumeCatalogFor(fields) {
+  const f = fields || {};
+  const species = String(f.species_en || "").trim().toLowerCase();
+  if (!species) return null;
+  if (f.form_en) {
+    return OCR_COSTUME_TABLE.get(
+      (f.form_en + " " + species).toLowerCase()) || null;
+  }
+  return OCR_COSTUME_TABLE.get(species) || null;
+}
+function costumeCatalogKey(value) {
+  return String(value || "").toLowerCase()
+    .replace(/\([^)]*\)/g, " ").replace(/[^a-z0-9]+/g, " ")
+    .trim().replace(/\s+/g, " ");
+}
+const COSTUME_KEY_ALIASES = {
+  fashion: "fashionable", "holiday attire": "holiday",
+  "santa hat": "santa hat", "holiday hat": "santa hat",
+};
+function costumeMatchesCatalog(costume, catalog) {
+  if (!costume || !catalog || !catalog.length) return false;
+  const known = new Set(catalog.map((c) => {
+    const k = costumeCatalogKey(c);
+    return COSTUME_KEY_ALIASES[k] || k;
+  }));
+  return String(costume).split(/\s+and\s+/i).some((part) => {
+    const k = costumeCatalogKey(part);
+    return known.has(COSTUME_KEY_ALIASES[k] || k);
+  });
+}
+// 安全驗證（不硬刪可能的新裝扮／天氣）：
+// - 無性別物種性別改 ⚲（確定事實）。
+// - 物種在目錄只有一種已知裝扮、且模型寫的是已知的節慶
+//   混淆對（蔓藤怪白花圈寫成 Santa Hat／帕底亞烏波聖誕帽
+//   寫成 Holiday Wreath）→ 收斂回目錄那種；其他目錄外
+//   裝扮只在完整度分數扣分、保留原值（Flower Wreath、
+//   Red Bow 等通用描述與新活動裝扮不被吃掉），共識多數決。
+// - 天氣與屬性加成對不上（如帕底亞烏波毒/地面寫 rainy）
+//   只扣分不刪除：使用者實測案例要保留 rainy，單一模型
+//   結果不因屬性表／形態誤判被硬刪，共識投票再決定。
+function validatePhotoFields(rawFields) {
+  const f = normalizePhotoFields(rawFields);
+  if (!f) return f;
+  const dex = speciesDexByName(f.species_en);
+  if (dex && GENDERLESS_DEX_SET.has(dex)) f.gender = "⚲";
+  if (f.costume_en) {
+    const catalog = costumeCatalogFor(f);
+    const confusion = { "Santa Hat": "Holiday Wreath",
+                        "Holiday Wreath": "Santa Hat" };
+    if (catalog && catalog.length === 1 &&
+        confusion[f.costume_en] === catalog[0]) {
+      f.costume_en = catalog[0];
+    }
+  }
+  return f;
+}
+// 完整度分數：欄位越齊分越高（性別／天氣／裝扮／CP／等級／
+// IV／PvP 都計），目錄外裝扮與屬性對不上的天氣扣分。
+// 天氣／裝扮沒寫可能是真的沒有，分數只用來挑共識底稿、
+// 不單獨觸發等待（觸發看 photoCoreComplete）。
+function photoCompletenessScore(rawFields) {
+  const f = validatePhotoFields(rawFields);
+  if (!f || !f.species_en) return 0;
+  let score = 4;
+  if (f.gender) score += 2;
+  if (f.weather) score += 1.5;
+  if (f.costume_en) score += 1.5;
+  if (f.cp != null) score += 2;
+  else if (calculatePhotoCp(f) != null) score += 1.5;
+  if (f.level != null) score += 2;
+  if (f.iv) score += 2;
+  else if (f.iv_percent != null) score += 1;
+  score += Math.min((f.pvp || []).length, 3) * 0.5;
+  if (f.form_en) score += 0.5;
+  if (f.size) score += 0.5;
+  if (f.costume_en) {
+    const catalog = costumeCatalogFor(f);
+    if (catalog && !costumeMatchesCatalog(f.costume_en, catalog)) {
+      score -= 1.5;
+    } else if (!catalog) score -= 0.25;
+  }
+  if (f.weather) {
+    const candidates = speciesWeatherCandidates(f);
+    if (candidates.length && !candidates.includes(f.weather)) score -= 1;
+  }
+  return score;
+}
+// 核心欄位齊全（性別／CP 可公式補／等級／IV／PvP）：第一台
+// 回來就齊全直接勝出、不等共識窗；缺任一才短暫等已啟動的
+// 其他台（不新打模型、不吃額外額度）。
+function photoCoreComplete(rawFields) {
+  const f = validatePhotoFields(rawFields);
+  return Boolean(f && f.species_en && f.gender && f.level != null &&
+    f.iv && (f.cp != null || calculatePhotoCp(f) != null) &&
+    (f.pvp || []).length);
+}
+// 多台已回結果共識：底稿挑完整度最高者；物種／性別／天氣／
+// 裝扮嚴格多數（空值也算一票，2 台說沒天氣、1 台說晴天＝
+// 沒天氣，擋單台幻覺）覆寫底稿；無多數時只補底稿空欄，
+// 不覆蓋底稿已有值。CP／等級／IV／PvP／形態／體型只補空欄。
+function consensusVisionFields(rawList) {
+  const list = (rawList || [])
+    .map((raw) => validatePhotoFields(raw))
+    .filter((f) => f && f.species_en);
+  if (!list.length) return null;
+  if (list.length === 1) return list[0];
+  const scored = list.map((f, i) => ({
+    f, i, score: photoCompletenessScore(f),
+  })).sort((a, b) => b.score - a.score || a.i - b.i);
+  const majority = (values) => {
+    const counts = new Map();
+    for (const v of values) counts.set(v, (counts.get(v) || 0) + 1);
+    for (const [v, n] of counts) {
+      if (n > values.length / 2) return v;
+    }
+    return undefined;
+  };
+  const speciesVote = majority(
+    list.map((f) => f.species_en.toLowerCase()));
+  const pool = speciesVote
+    ? scored.filter((s) => s.f.species_en.toLowerCase() === speciesVote)
+    : scored;
+  const out = { ...pool[0].f, pvp: [...(pool[0].f.pvp || [])] };
+  for (const key of ["gender", "weather", "costume_en"]) {
+    const vote = majority(list.map((f) => f[key] || ""));
+    if (vote !== undefined) out[key] = vote;
+    else if (!out[key]) {
+      const fill = pool.find((s) => s.f[key]);
+      if (fill) out[key] = fill.f[key];
+    }
+  }
+  for (const key of ["form_en", "size"]) {
+    if (!out[key]) {
+      const fill = pool.find((s) => s.f[key]);
+      if (fill) out[key] = fill.f[key];
+    }
+  }
+  for (const key of ["cp", "level", "iv_percent"]) {
+    if (out[key] == null) {
+      const fill = pool.find((s) => s.f[key] != null);
+      if (fill) out[key] = fill.f[key];
+    }
+  }
+  if (!out.iv) {
+    const fill = pool.find((s) => s.f.iv);
+    if (fill) out.iv = fill.f.iv;
+  }
+  if (!out.pvp.length) {
+    const fill = [...pool].sort((a, b) =>
+      (b.f.pvp || []).length - (a.f.pvp || []).length)[0];
+    if (fill && (fill.f.pvp || []).length) out.pvp = [...fill.f.pvp];
+  }
+  return validatePhotoFields(out);
+}
+// 像素補欄（與視覺平行跑的橫幅／性別顏色／天氣圖示）：
+// 只補視覺缺的欄位，絕不覆蓋視覺已有性別／天氣／體型。
+// 特尺橫幅（XXL/XXS）圖性別還沒顯示、顏色區是背景，
+// 不套顏色性別（交給第二張合併）；HXXL/WXXL 是覆蓋層
+// 標記、名稱列可見，照補。
+function applyPixelFill(rawFields, pixel) {
+  const f = validatePhotoFields(rawFields);
+  if (!f || !pixel) return f;
+  if (!f.size && pixel.size) f.size = pixel.size;
+  const bannerSize = /^(XXL|XXS)$/.test(f.size || "");
+  if (!f.gender && !bannerSize && pixel.gender) f.gender = pixel.gender;
+  if (!f.weather) {
+    const weather = pixel.weather || (pixel.weatherStats
+      ? weatherFromIconStats(pixel.weatherStats, f) : "");
+    if (weather) f.weather = weather;
+  }
+  return validatePhotoFields(f);
+}
+// OCR 補欄：視覺缺核心欄位時才用，只補空欄（merge 視覺優先），
+// OCR 推論的裝扮／天氣不進視覺結果（文字看不到裝扮、推論
+// 可能誤加；天氣 OCR 本來就讀不到圖示）。
+function fillMissingFromOcrFields(visionRaw, ocrRaw) {
+  const vision = validatePhotoFields(visionRaw);
+  const ocr = normalizePhotoFields(ocrRaw);
+  if (!vision || !ocr) return vision;
+  const merged = mergePhotoFields(vision,
+    { ...ocr, costume_en: "", weather: "" },
+    { aVision: true, bVision: false });
+  return merged ? validatePhotoFields(merged) : vision;
+}
+function ocrFillNeeded(rawFields) {
+  const f = validatePhotoFields(rawFields);
+  return Boolean(f && f.species_en &&
+    (!f.gender || f.level == null || !f.iv ||
+     (f.cp == null && calculatePhotoCp(f) == null) ||
+     !(f.pvp || []).length));
+}
+
 // 兩張截圖合併（Pokemod 有時要分兩張：超巨大橫幅蓋住性別／CP，
 // 另一張才看得到性別／CP）：第二張只補第一張的空欄，不覆蓋已有值。
 // 物種不同、或兩張都有值卻互相衝突（性別／等級／IV／形態／裝扮／
@@ -3233,8 +3520,8 @@ function photoFieldsConflict(a, b) {
   return false;
 }
 function mergePhotoFields(rawA, rawB, opts) {
-  const a = normalizePhotoFields(rawA);
-  const b = normalizePhotoFields(rawB);
+  const a = validatePhotoFields(rawA);
+  const b = validatePhotoFields(rawB);
   if (!a || !b) return null;
   if (!a.species_en && !b.species_en) return null;
   // 視覺辨識優先：OCR 空欄／誤讀絕不覆蓋視覺的性別／天氣／裝扮
@@ -3306,7 +3593,7 @@ function mergePhotoFields(rawA, rawB, opts) {
   }
   // 兩張合併後欄位才齊全（CP/IV 在一張、XXL 在另一張）：
   // 帕底亞烏波任意 IV 公式吻合補聖誕帽，不要合併完裝扮還是空
-  return applyWooperSantaHatInference({
+  return validatePhotoFields(applyWooperSantaHatInference({
     species_en: mainSide ? mainSide.species_en
       : a.species_en || b.species_en,
     form_en: pick("form_en"), costume_en: pick("costume_en"),
@@ -3315,12 +3602,12 @@ function mergePhotoFields(rawA, rawB, opts) {
     iv_percent: pickNum("iv_percent"),
     iv: visionSide && visionSide.iv ? visionSide.iv : a.iv || b.iv,
     pvp: [...pvpByKey.values()],
-  });
+  }));
 }
 // 欄位不完整（性別被橫幅蓋住、CP／等級／IV 缺）：可能還有第二張截圖，
 // 輸出前多等一陣子讓第二張合併進來，只出一筆完整版
 function photoFieldsIncomplete(rawF) {
-  const f = normalizePhotoFields(rawF);
+  const f = validatePhotoFields(rawF);
   if (!f) return false;
   // CP 被橫幅蓋住但物種＋等級＋IV 齊全：公式補得出來，不算不完整，
   // 不用為了 CP 多等第二張（性別等其他欄位缺才等）
@@ -3330,7 +3617,7 @@ function photoFieldsIncomplete(rawF) {
 
 // 欄位 → 多行報怪文字，餵回既有 parseSpawnText（格式/署名/座標全沿用）
 function synthesizePhotoReport(rawFields) {
-  const f = normalizePhotoFields(rawFields);
+  const f = validatePhotoFields(rawFields);
   if (!f || !f.species_en) return null;
   // 視覺模型路徑裝扮漏讀也要補：帕底亞烏波 CP 缺失／<= 0 時
   // 公式 CP（LV29 IV100 = 531）推聖誕帽，不要輸出無裝扮版。
@@ -3830,34 +4117,109 @@ async function recognizePhoto(event, opts) {
   try {
     const { buf, mime } = opts && opts.image
       ? opts.image : await downloadLineImage(event.message);
-    // 橫幅像素與視覺模型平行跑（模型漏讀特尺時直接補，不再
-    // 等模型回來才解圖）；OCR worker 同時預熱，模型全失敗掉
-    // OCR 時不用再等冷啟動。只預熱、不重複辨識。
+    // 像素三檢查（特尺橫幅／性別顏色／天氣圖示）與視覺模型
+    // 平行跑，模型漏讀時直接補缺欄，不等模型回來才解圖；
+    // OCR worker 同時預熱，模型全失敗掉 OCR 時不用再等冷啟動，
+    // 視覺缺核心欄位時 warm worker 也能短逾時補欄。
     const bannerPromise = sizeByBanner(buf).catch((e) => {
       console.error("size banner failed:", e && e.message);
       return { size: "", scores: null };
     });
+    const genderPromise = genderByColor(buf).catch((e) => {
+      console.error("gender color failed:", e && e.message);
+      return { gender: "", blue: 0, pink: 0 };
+    });
+    const weatherPromise = weatherByIcon(buf, null).catch((e) => {
+      console.error("weather icon failed:", e && e.message);
+      return { weather: "", present: false, stats: null };
+    });
+    // 只等缺欄需要的像素結果：視覺欄位齊全完全不等像素，
+    // 不拖慢完整視覺；補欄只填空欄、不覆蓋視覺已有值。
+    const pixelFill = async (rawFields) => {
+      let f = validatePhotoFields(rawFields);
+      if (!f || !f.species_en) return f;
+      const needBanner = !f.size;
+      const needGender = !f.gender && !/^(XXL|XXS)$/.test(f.size || "");
+      const needWeather = !f.weather;
+      if (!needBanner && !needGender && !needWeather) return f;
+      const [byBanner, byColor, byIcon] = await Promise.all([
+        needBanner ? bannerPromise : null,
+        needGender || needBanner ? genderPromise : null,
+        needWeather ? weatherPromise : null,
+      ]);
+      if (byBanner) {
+        const sc = byBanner.scores || {};
+        console.log("[photo-vision] size-banner xxl=" +
+          (sc.XXL || 0).toFixed(3) +
+          " xxs=" + (sc.XXS || 0).toFixed(3) +
+          " xxlL=" + (sc.XXLLeft || 0).toFixed(3) +
+          " xxsL=" + (sc.XXSLeft || 0).toFixed(3) +
+          " xxlR=" + (sc.XXLRight || 0).toFixed(3) +
+          " xxsR=" + (sc.XXSRight || 0).toFixed(3) +
+          " size=" + (byBanner.size || "-"));
+      }
+      if (byColor) {
+        console.log("[photo-vision] gender-color blue=" + byColor.blue +
+          " pink=" + byColor.pink +
+          " gender=" + (byColor.gender || "-"));
+      }
+      if (byIcon) {
+        const st = byIcon.stats || {};
+        console.log("[photo-vision] weather-icon present=" +
+          byIcon.present + " light=" + (st.light || 0).toFixed(3) +
+          " weather=" + (byIcon.stats
+            ? weatherFromIconStats(byIcon.stats, f) || "-" : "-"));
+      }
+      f = applyPixelFill(f, {
+        size: byBanner ? byBanner.size : "",
+        gender: byColor ? byColor.gender : "",
+        weatherStats: byIcon ? byIcon.stats : null,
+      });
+      return f;
+    };
     if (process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY) {
       getOcrWorker().catch(() => {});
       try {
         fields = await visionExtract(buf, mime);
         usedVision = Boolean(fields && fields.species_en);
-        // 視覺模型漏讀特尺橫幅時像素模板補（兩張合併 size 雙空）
-        if (usedVision && fields && !fields.size) {
-          try {
-            const byBanner = await bannerPromise;
-            const sc = byBanner.scores || {};
-            console.log("[photo-vision] size-banner xxl=" +
-              (sc.XXL || 0).toFixed(3) +
-              " xxs=" + (sc.XXS || 0).toFixed(3) +
-              " xxlL=" + (sc.XXLLeft || 0).toFixed(3) +
-              " xxsL=" + (sc.XXSLeft || 0).toFixed(3) +
-              " xxlR=" + (sc.XXLRight || 0).toFixed(3) +
-              " xxsR=" + (sc.XXSRight || 0).toFixed(3) +
-              " size=" + (byBanner.size || "-"));
-            if (byBanner.size) fields.size = byBanner.size;
-          } catch (e) {
-            console.error("size banner failed:", e && e.message);
+        if (usedVision) {
+          fields = await pixelFill(fields);
+          // OCR 只補視覺缺的核心欄位（性別／CP／等級／IV／PvP）：
+          // 完整視覺完全不跑 OCR；worker 還沒 warm 就跳過，
+          // 不為補欄等冷啟動；warm 時全圖 OCR 短逾時上限，
+          // 超時就用視覺結果，不拖住回覆。
+          if (ocrFillNeeded(fields)) {
+            let ocrFields = null;
+            if (opts && opts.ocrText != null) {
+              ocrFields = extractPhotoFields(opts.ocrText);
+              if (Array.isArray(opts.ocrCropTexts)) {
+                ocrFields = mergeOcrCropFields(
+                  ocrFields, opts.ocrCropTexts);
+              }
+            } else if (ocrWorkerReady) {
+              try {
+                const text = await ocrRecognize(buf, {
+                  timeoutMs: Math.min(envMs(
+                    "PHOTO_OCR_FILL_TIMEOUT_MS", 2500), 4000),
+                });
+                if (text) ocrFields = extractPhotoFields(text);
+              } catch (e) {
+                console.error("vision OCR fill failed:",
+                  e && e.message);
+              }
+            }
+            if (ocrFields) {
+              const before = JSON.stringify(fields);
+              fields = fillMissingFromOcrFields(fields, ocrFields);
+              if (JSON.stringify(fields) !== before) {
+                console.log("[photo-vision] OCR filled missing: " +
+                  JSON.stringify({
+                    gender: fields.gender, cp: fields.cp,
+                    level: fields.level, iv: fields.iv,
+                    pvp: (fields.pvp || []).length,
+                  }));
+              }
+            }
           }
         }
       } catch (e) {
@@ -3870,8 +4232,10 @@ async function recognizePhoto(event, opts) {
         if (Array.isArray(opts.ocrCropTexts)) {
           fields = mergeOcrCropFields(fields, opts.ocrCropTexts);
         }
+        fields = await pixelFill(fields);
       } else {
-        const ocr = await ocrImageFields(buf, bannerPromise);
+        const ocr = await ocrImageFields(buf, bannerPromise,
+          { genderPromise, weatherPromise });
         fields = ocr.fields;
         logOcrDebug(ocr.text, fields);
         if (ocr.cropTexts.length) {
@@ -3886,7 +4250,7 @@ async function recognizePhoto(event, opts) {
   } catch (e) {
     console.error("photo download/OCR failed:", e && e.message);
   }
-  return { fields: normalizePhotoFields(fields), usedVision };
+  return { fields: validatePhotoFields(fields), usedVision };
 }
 
 // ---- 相片輸出去重 claim（3 分鐘）----
@@ -4756,6 +5120,13 @@ export const _test = {
   mergeOcrCropFields,
   logOcrDebug,
   normalizePhotoFields,
+  validatePhotoFields,
+  photoCompletenessScore,
+  photoCoreComplete,
+  consensusVisionFields,
+  applyPixelFill,
+  fillMissingFromOcrFields,
+  ocrFillNeeded,
   mergePhotoFields,
   photoFieldsIncomplete,
   synthesizePhotoReport,
