@@ -660,6 +660,15 @@ async function postEvent(text, replyToken, userId) {
   assert.ok(text.includes("GL#1 as 巨沼怪 स्वैम्पर्ट · 1498 @ L19"), "pvp format: " + text);
   assert.ok(!/^GL#1$/m.test(text), "no bare GL#1 line");
   assert.ok(!text.includes("進化：巨沼怪"), "evolution merged into pvp line");
+  // 小小盃縮寫 LL（Pokemod 相片）與 LC（文字）都不能被吃掉
+  for (const abbr of ["LL", "LC"]) {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    const pvpParsed = parser.parseAll(
+      "Delibird IV100 (A15/D15/S15) LVL31 CP953\n" + abbr + "#1 GL#1 UL#1\n22.63014,120.29028");
+    const pvpOut = parser.formatSpawn(pvpParsed.spawns[0], "");
+    assert.ok(pvpOut.includes(abbr + "#1"), abbr + " preserved: " + pvpOut);
+  }
   assert.ok(text.includes("成本：星星沙子 8800、糖果 8、糖果XL 0"), "cost zh: " + text);
   assert.ok(text.includes("⏰ 26 मिनट में गायब होगा ⏰"));
   // webhook 已接 assignCoordsVerified 反查驗證 → 顯示 Richardson, Texas
