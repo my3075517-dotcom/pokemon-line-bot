@@ -1004,8 +1004,9 @@ const VISION_PROMPT =
   "性別只認主怪名稱旁實際看見的♀/♂符號，" +
   "看不到或被橫幅蓋住就空字串，絕不依外觀猜；" +
   "天氣只認畫面上的天氣加成圖示，藍天／背景不算，沒有圖示就空字串。" +
-  "太陽／彎月＋星星（夜晴）＝sunny；雲＋小彎月（夜多雲）或雲＋太陽＝partly；" +
-  "只有一朵雲＝cloudy。" +
+  "只有彎月＋星星、沒有雲（夜晴）＝sunny；雲朵右上方有小彎月" +
+  "（夜多雲，月亮比雲小、在雲的右上）或雲＋太陽＝partly，不是cloudy；" +
+  "只有一朵雲、沒有月亮太陽＝cloudy。" +
   "裝扮照目錄該物種的 exact name 選；Delibird 只有 Bow，" +
   "絕不寫 Winter/Holiday/Winter 2020。不要輸出屬性/type/types，系統自己判。" +
   "體型橫幅看到部分字也算：超巨／巨大／超巨大！/It's huge! 是 XXL，" +
@@ -1694,7 +1695,10 @@ async function genderByColor(buf) {
 // 天氣亂加（烏波雨天背景但無圖示＝無加成）。分類再用物種屬性
 // 一致性過濾：圖示存在代表該天氣必加成此物種屬性，候選只剩
 // 屬性對應天氣，單一候選直接定，雙候選靠圖騰顏色分。
-const WEATHER_ICON_REGION = { x0: 0.68, x1: 0.78, y0: 0.255, y1: 0.34 };
+// 2026-12-28 幸福蛋夜多雲：圖示中心 x 約 69.6%（烏波 71.6%），
+  // 舊裁切 x0=0.68 切掉白圓左緣、圖騰從切口漏成背景 grey=0；
+  // 裁切左移加寬到 x60–78% 兩種位置都完整包住白圓
+const WEATHER_ICON_REGION = { x0: 0.60, x1: 0.78, y0: 0.25, y1: 0.35 };
 function weatherIconRect(width, height) {
   if (!width || !height) return null;
   const left = Math.floor(WEATHER_ICON_REGION.x0 * width);
@@ -1716,7 +1720,8 @@ function analyzeWeatherIconPixels(data, channels, width, height) {
   const total = width * height;
   const empty = { present: false, light: 0, yellow: 0, deepBlue: 0,
     paleBlue: 0, teal: 0, grey: 0, greyBands: 0,
-    glyphW: 0, glyphH: 0, glyphRing: 0 };
+    glyphW: 0, glyphH: 0, glyphRing: 0,
+    glyphTopSpan: 0, glyphTopX: 0, glyphBottomSpan: 0 };
   if (!data || !total) return empty;
   const px = (x, y) => {
     const i = (y * width + x) * ch;
@@ -1833,10 +1838,30 @@ function analyzeWeatherIconPixels(data, channels, width, height) {
   const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
   const rad = Math.max(1, (maxX - minX) / 2);
   let glyphW = 0, glyphH = 0, glyphRing = 0;
+  let glyphTopSpan = 0, glyphTopX = 0, glyphBottomSpan = 0;
   if (glyphPts.length) {
     const gx = glyphPts.map((p) => p[0]), gy = glyphPts.map((p) => p[1]);
     glyphW = (Math.max(...gx) - Math.min(...gx)) / rad;
     glyphH = (Math.max(...gy) - Math.min(...gy)) / rad;
+    // 圖騰上下分佈（2026-12-28 幸福蛋夜多雲 vs 烏波夜晴實測）：
+    // 夜多雲上四分之一只有雲右上小彎月（span .27、中心 x .58）、
+    // 下四分之一雲身寬（span .91）；夜晴上四分之一彎月本體
+    // （span .58、中心 x .35）、下 span .70。bbox 高寬比兩者
+    // 重疊（.84 vs .91），靠分佈才分得開
+    const gMinX = Math.min(...gx), gMaxX = Math.max(...gx);
+    const gMinY = Math.min(...gy), gMaxY = Math.max(...gy);
+    const gW = Math.max(1, gMaxX - gMinX + 1);
+    const gH = Math.max(1, gMaxY - gMinY + 1);
+    const topPts = glyphPts.filter((q) => q[1] < gMinY + gH * 0.25);
+    const botPts = glyphPts.filter((q) => q[1] >= gMaxY - gH * 0.25 + 1);
+    const spanOf = (pts) => pts.length
+      ? (Math.max(...pts.map((q) => q[0])) -
+         Math.min(...pts.map((q) => q[0])) + 1) / gW : 0;
+    glyphTopSpan = spanOf(topPts);
+    glyphBottomSpan = spanOf(botPts);
+    glyphTopX = topPts.length
+      ? (topPts.reduce((a, q) => a + q[0], 0) / topPts.length - gMinX) / gW
+      : 0;
     glyphRing = glyphPts.filter(([x, y]) => {
       const dx = (x - cx) / rad, dy = (y - cy) / rad;
       return dx * dx + dy * dy > 0.25;
@@ -1848,6 +1873,7 @@ function analyzeWeatherIconPixels(data, channels, width, height) {
     paleBlue: paleBlue / innerTotal, teal: teal / innerTotal,
     grey: grey / innerTotal, greyBands: greyRows.size,
     glyphW, glyphH, glyphRing,
+    glyphTopSpan, glyphTopX, glyphBottomSpan,
   };
 }
 // 屬性代碼→加成天氣（同 parser TYPE_WEATHER）：
@@ -1904,19 +1930,27 @@ function speciesWeatherCandidates(fields) {
   return [...new Set(String(types).split("")
     .map((t) => TYPE_WEATHER_NAME[t]).filter(Boolean))];
 }
-// 夜間圖示形狀（2026-12-28 烏波夜間晴天誤判陰天）：
+// 夜間圖示形狀（2026-12-28 烏波夜晴、幸福蛋夜多雲誤判陰天）：
 // 夜晴＝彎月＋星星（glyphW 1.10/glyphH 1.00、高寬比 .91，
-// 灰色計數高但不是雲）；夜多雲＝雲＋右上小彎月（官方圖示
-// 合成量測 glyphW 1.00-1.14/glyphH .79-.93、高寬比 .79-.82）；
-// 陰天＝只有扁雲（glyphW 1.07-1.12/glyphH .69-.74、高寬比
-// .65-.66）。只靠灰色會把月亮判成陰天，必須看高寬比。
+// 上四分之一 span .58/中心 x .35）；夜多雲＝雲＋右上小彎月
+// （幸福蛋實測 glyphW 1.10/glyphH .93、高寬比 .84，上 span
+// .27/中心 x .58、下 span .91）；陰天＝只有扁雲（glyphW
+// 1.07-1.12/glyphH .69-.74、高寬比 .65-.66）。高寬比夜晴/
+// 夜多雲重疊，必須先看上半部分佈：上窄且偏右＋下寬＝夜多雲
 function weatherShapeKind(stats) {
   const s = stats || {};
   const gw = s.glyphW || 0, gh = s.glyphH || 0;
   if (!gw || !gh || (s.grey || 0) < 0.04) return "";
   const aspect = gh / gw;
+  const topSpan = s.glyphTopSpan || 0, topX = s.glyphTopX || 0;
+  const botSpan = s.glyphBottomSpan || 0;
+  if (gw >= 0.9 && gw <= 1.3 && gh >= 0.75 && gh <= 1.1 &&
+      topSpan > 0 && topSpan <= 0.42 && topX >= 0.45 &&
+      botSpan >= 0.8) return "cloud-partly";
   if (gw >= 0.9 && gw <= 1.25 && gh >= 0.9 && aspect >= 0.82 &&
-      aspect <= 1.15) return "moon-clear";
+      aspect <= 1.15 &&
+      !(topSpan > 0 && topSpan <= 0.42 && topX >= 0.45))
+    return "moon-clear";
   if (gw >= 0.95 && gh >= 0.75 && gh <= 1.05 && aspect >= 0.72 &&
       aspect < 0.88) return "cloud-partly";
   if (gh < 0.9 && aspect < 0.72) return "flat-cloud";
