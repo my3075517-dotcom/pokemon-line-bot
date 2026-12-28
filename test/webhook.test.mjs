@@ -5632,7 +5632,7 @@ async function postEvent(text, replyToken, userId) {
         { species_en: "Wooper", form_en: "Paldean" }), "cloudy");
     }
     assert.deepStrictEqual(_test.weatherIconRect(1000, 2000),
-      { left: 680, top: 510, width: 100, height: 171 });
+      { left: 600, top: 500, width: 181, height: 200 });
     assert.strictEqual(_test.weatherIconRect(0, 0), null);
     console.log("OCR weather boost icon present/classify ✓");
   }
@@ -5869,9 +5869,14 @@ async function postEvent(text, replyToken, userId) {
     // 強形狀像素糾正視覺互斥誤判。
     {
       const moonClear = { present: true, grey: 0.096, greyBands: 4,
-        glyphW: 1.103, glyphH: 1.0, glyphRing: 0.104 };
-      const partlyNight = { present: true, grey: 0.071, greyBands: 4,
-        glyphW: 1.14, glyphH: 0.93, glyphRing: 0.23 };
+        glyphW: 1.103, glyphH: 1.0, glyphRing: 0.104,
+        glyphTopSpan: 0.576, glyphTopX: 0.346, glyphBottomSpan: 0.697 };
+      // 2026-12-28 幸福蛋夜多雲實測：雲＋右上小彎月，高寬比
+      // .84 與夜晴重疊、上 span .27/中心 x .58、下 span .91；
+      // 舊裁切 x0=.68 切白圓 grey=0、舊形狀判 moon-clear/陰天
+      const partlyNight = { present: true, grey: 0.085, greyBands: 4,
+        glyphW: 1.103, glyphH: 0.931, glyphRing: 0.189,
+        glyphTopSpan: 0.273, glyphTopX: 0.581, glyphBottomSpan: 0.909 };
       const flatCloud = { present: true, grey: 0.069, greyBands: 3,
         glyphW: 1.069, glyphH: 0.69, glyphRing: 0.141 };
       assert.strictEqual(_test.weatherShapeKind(moonClear), "moon-clear");
@@ -5883,6 +5888,9 @@ async function postEvent(text, replyToken, userId) {
       assert.strictEqual(_test.weatherFromIconStats(partlyNight,
         { species_en: "Nihilego" }), "partly",
         "night partly cloud+moon is partly");
+      assert.strictEqual(_test.weatherFromIconStats(partlyNight,
+        { species_en: "Blissey" }), "partly",
+        "Blissey night partly is partly not cloudy");
       assert.strictEqual(_test.weatherFromIconStats(flatCloud,
         { species_en: "Nihilego" }), "cloudy",
         "cloud only is cloudy");
@@ -5895,11 +5903,17 @@ async function postEvent(text, replyToken, userId) {
         { weatherStats: partlyNight }).weather, "partly",
         "pixel partly-night corrects vision cloudy");
       assert.strictEqual(_test.applyPixelFill(
+        { species_en: "Blissey", weather: "cloudy" },
+        { weatherStats: partlyNight }).weather, "partly",
+        "pixel Blissey partly-night corrects vision cloudy");
+      assert.strictEqual(_test.applyPixelFill(
         { species_en: "Wooper", form_en: "Paldean", weather: "sunny" },
         { weatherStats: flatCloud }).weather, "cloudy",
         "pixel flat cloud corrects vision sunny");
-      assert.ok(_test.VISION_PROMPT.includes("彎月＋星星（夜晴）＝sunny") &&
-        _test.VISION_PROMPT.includes("雲＋小彎月") &&
+      assert.ok(_test.VISION_PROMPT.includes("彎月＋星星") &&
+        _test.VISION_PROMPT.includes("夜晴") &&
+        _test.VISION_PROMPT.includes("雲朵右上方有小彎月") &&
+        _test.VISION_PROMPT.includes("不是cloudy") &&
         _test.VISION_PROMPT.includes("只有一朵雲"),
         "vision prompt night weather mapping");
     }
