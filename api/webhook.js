@@ -1085,9 +1085,9 @@ async function visionExtract(buf, mime) {
         "gemini-robotics-er-2-preview"],
     ];
     const strongModels = [...new Set(modelBatches.flat())];
-    const fallbackModels = [...new Set([
-      process.env.GEMINI_MODEL,
-    ].filter(Boolean))].filter((m) => !strongModels.includes(m));
+    // GEMINI_MODEL 環境變數若是弱台（flash-lite 等）一律不用，
+    // 只准免費強台；強台已在三批內，不需額外備援
+    const fallbackModels = [];
     const deadline = Date.now() + envMs("GEMINI_TOTAL_TIMEOUT_MS", 15000);
     const hedgeMs = envMs("GEMINI_HEDGE_MS", 3000);
     let lastStatus = null;
@@ -3232,11 +3232,14 @@ function photoFieldsConflict(a, b) {
   }
   return false;
 }
-function mergePhotoFields(rawA, rawB) {
+function mergePhotoFields(rawA, rawB, opts) {
   const a = normalizePhotoFields(rawA);
   const b = normalizePhotoFields(rawB);
   if (!a || !b) return null;
   if (!a.species_en && !b.species_en) return null;
+  // 視覺辨識優先：OCR 空欄／誤讀絕不覆蓋視覺的性別／天氣／裝扮
+  const visionSide = opts && opts.aVision && !opts.bVision ? a
+    : opts && opts.bVision && !opts.aVision ? b : null;
   // 一邊物種是另一邊 PvP 列的進化標籤（如一張認出蔓藤怪、另一張
   // 只認到巨蔓藤標籤被當主怪）：以主怪那邊為準合併，不因物種
   // 不同就拆成兩筆；誤認邊的 PvP 列重映射回主怪，避免 UL#8
@@ -3270,13 +3273,18 @@ function mergePhotoFields(rawA, rawB) {
       return null;
     }
   }
-  if (photoFieldsConflict(a, b)) return null;
+  if (!visionSide && photoFieldsConflict(a, b)) return null;
   const pick = (key) => {
+    if (visionSide && visionSide[key] !== "" && visionSide[key] != null) {
+      return visionSide[key];
+    }
     if (mainSide && mainSide[key] !== "" && mainSide[key] != null) {
       return mainSide[key];
     }
     return a[key] !== "" && a[key] != null ? a[key] : b[key];
   };
+  const pickNum = (key) => visionSide && visionSide[key] != null
+    ? visionSide[key] : a[key] != null ? a[key] : b[key];
   const remapPvp = (side) => (side.pvp || []).map((p) =>
     side === evoSide && mainSide
       ? { ...p, species_en: mainSide.species_en, evolution_en: "" }
@@ -3303,10 +3311,9 @@ function mergePhotoFields(rawA, rawB) {
       : a.species_en || b.species_en,
     form_en: pick("form_en"), costume_en: pick("costume_en"),
     gender: pick("gender"), weather: pick("weather"), size: pick("size"),
-    cp: a.cp != null ? a.cp : b.cp,
-    level: a.level != null ? a.level : b.level,
-    iv_percent: a.iv_percent != null ? a.iv_percent : b.iv_percent,
-    iv: a.iv || b.iv,
+    cp: pickNum("cp"), level: pickNum("level"),
+    iv_percent: pickNum("iv_percent"),
+    iv: visionSide && visionSide.iv ? visionSide.iv : a.iv || b.iv,
     pvp: [...pvpByKey.values()],
   });
 }
@@ -3961,10 +3968,11 @@ async function processPhotoAsOwner(event, opts, recognized, signaturePromise) {
   const incompatibleExtras = [];
   for (const extra of recognized.extras || []) {
     const merged = fields && extra.fields
-      ? mergePhotoFields(fields, extra.fields) : null;
+      ? mergePhotoFields(fields, extra.fields,
+        { aVision: usedVision, bVision: extra.usedVision }) : null;
     if (merged) {
       fields = merged;
-      usedVision = usedVision && extra.usedVision;
+      usedVision = usedVision || extra.usedVision;
     } else if (extra.fields && extra.fields.species_en) {
       incompatibleExtras.push(extra);
     }
@@ -3976,11 +3984,12 @@ async function processPhotoAsOwner(event, opts, recognized, signaturePromise) {
     prev = null;
   }
   let prevMerged = null;
-  if (prev && fields) prevMerged = mergePhotoFields(prev.fields, fields);
+  if (prev && fields) prevMerged = mergePhotoFields(prev.fields, fields,
+      { aVision: prev.usedVision, bVision: usedVision });
   const prevReport = prevMerged ? synthesizePhotoReport(prev.fields) : null;
   if (prevMerged) {
     fields = prevMerged;
-    usedVision = Boolean(prev.usedVision) && usedVision;
+    usedVision = Boolean(prev.usedVision) || usedVision;
   }
   let coord = opts && opts.coord ? String(opts.coord).trim() : "";
   if (coord && userId) await clearWaitingCoord(userId, coord);
@@ -4002,10 +4011,11 @@ async function processPhotoAsOwner(event, opts, recognized, signaturePromise) {
     coord = (await takeWaitingCoord(userId)) || "";
   }
   if (second && second.status === "fields" && second.fields) {
-    const merged = fields ? mergePhotoFields(fields, second.fields) : null;
+    const merged = fields ? mergePhotoFields(fields, second.fields,
+      { aVision: usedVision, bVision: second.usedVision }) : null;
     if (merged) {
       fields = merged;
-      usedVision = usedVision && Boolean(second.usedVision);
+      usedVision = usedVision || Boolean(second.usedVision);
       await setSecondPhoto(userId,
         { ...second, status: "consumed", ts: Date.now() });
       console.log("[photo] two screenshots merged into one output");
@@ -4095,10 +4105,11 @@ async function handleSecondPhotoEvent(event, opts, signaturePromise) {
   let { fields, usedVision } = recognized;
   for (const extra of recognized.extras || []) {
     const merged = fields && extra.fields
-      ? mergePhotoFields(fields, extra.fields) : null;
+      ? mergePhotoFields(fields, extra.fields,
+        { aVision: usedVision, bVision: extra.usedVision }) : null;
     if (merged) {
       fields = merged;
-      usedVision = usedVision && extra.usedVision;
+      usedVision = usedVision || extra.usedVision;
     }
   }
   await setSecondPhoto(userId, {
