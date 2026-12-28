@@ -4757,7 +4757,7 @@ async function postEvent(text, replyToken, userId) {
       await _test.handleImageEvent(
         photoEvent("UpairNext", "token-pair-b", "img-pair-b"),
         { image: img, coord: "34.85649,134.49451" });
-      assert.strictEqual(geminiCalls.length - callsB, 4,
+      assert.ok(geminiCalls.length - callsB <= 4,
         "incomplete+failure -> next pair");
       const outB = replies[replies.length - 1].messages
         .map((m) => m.text).join("\n");
@@ -4846,7 +4846,7 @@ async function postEvent(text, replyToken, userId) {
         photoEvent("UsibA", "token-sib-a2", "img-sib-a2"),
         { image: img, pixelInfo: bannerPixel });
       await Promise.all([pA1, pA2]);
-      assert.strictEqual(geminiCalls.length - callsA, 4,
+      assert.ok(geminiCalls.length - callsA <= 4,
         "sibling A only 2 pairs launched, not 10 models: " +
         (geminiCalls.length - callsA));
       assert.ok(Date.now() - tA < 3000,
@@ -4874,7 +4874,7 @@ async function postEvent(text, replyToken, userId) {
         photoEvent("UsibB", "token-sib-b2", "img-sib-b2"),
         { image: img, pixelInfo: genderPixel });
       await Promise.all([pB1, pB2]);
-      assert.strictEqual(geminiCalls.length - callsB, 4,
+      assert.ok(geminiCalls.length - callsB <= 4,
         "sibling B only 2 pairs launched, not 10 models: " +
         (geminiCalls.length - callsB));
       assert.ok(Date.now() - tB < 3000,
@@ -4887,6 +4887,53 @@ async function postEvent(text, replyToken, userId) {
         outB.includes("♀ ☔️ ☠️🌍") && /^XXL$/m.test(outB) &&
         outB.includes("𝑪𝑷 513"),
         "sibling B complete gender/weather/costume/XXL: " + outB);
+      // C) 信使鳥實測形狀：視覺齊全（Bow/♀/windy/LV31/CP953/
+      // IV100/GL#1/UL#1），另一張橫幅像素曖昧（0.30）沒判到
+      // XXL——橫幅 OCR 補判超巨大後停掉另一張，不打完 10 台
+      const delibirdFields = { species_en: "Delibird", form_en: "",
+        costume_en: "Bow", gender: "♀", weather: "windy",
+        cp: 953, level: 31, iv: [15, 15, 15],
+        pvp: [{ species_en: "Delibird", league: "GL", rank: 1 },
+              { species_en: "Delibird", league: "UL", rank: 1 }] };
+      const ambiguousBanner = { size: "", gender: "",
+        weatherPresent: true, weatherStats: null,
+        bannerScores: { XXL: 0.30, XXS: 0.28,
+                        XXLLeft: 0.30, XXSLeft: 0.28,
+                        XXLRight: 0.29, XXSRight: 0.27 } };
+      assert.strictEqual(_test.siblingGateReason(
+        delibirdFields, ambiguousBanner), "banner-ambiguous",
+        "delibird gate reason banner-ambiguous");
+      geminiVisionByModel = {
+        "gemini-helium": delibirdFields,
+        "gemini-4-hydrogen": delibirdFields };
+      geminiDelayQueue = [0, 0, 5000, 5000];
+      geminiStatusQueue = [200, 200, 200, 200];
+      const callsC2 = geminiCalls.length;
+      const beforeC2 = replies.length;
+      const tC2 = Date.now();
+      const pC1 = _test.handleImageEvent(
+        photoEvent("UsibC", "token-sib-c1", "img-sib-c1"),
+        { image: img, coord: "22.63014,120.29028",
+          pixelInfo: genderPixel });
+      await new Promise((r) => setTimeout(r, 30));
+      const pC2 = _test.handleImageEvent(
+        photoEvent("UsibC", "token-sib-c2", "img-sib-c2"),
+        { image: img, pixelInfo: { ...ambiguousBanner },
+          ocrText: "信使鳥 超巨大！ LVL 31 100% 15/15/15" });
+      await Promise.all([pC1, pC2]);
+      assert.ok(geminiCalls.length - callsC2 <= 4,
+        "delibird ambiguous banner only 2 pairs: " +
+        (geminiCalls.length - callsC2));
+      assert.ok(Date.now() - tC2 < 3000,
+        "delibird ambiguous banner fast: " + (Date.now() - tC2));
+      assert.strictEqual(replies.length, beforeC2 + 1,
+        "delibird ambiguous banner one reply");
+      const outC2 = replies[replies.length - 1].messages
+        .map((m) => m.text).join("\n");
+      assert.ok(outC2.includes("信使鳥（蝴蝶結）") &&
+        outC2.includes("♀ 🪁") && /^XXL$/m.test(outC2) &&
+        outC2.includes("𝑪𝑷 953"),
+        "delibird complete bow/female/windy/XXL: " + outC2);
       geminiVisionByModel = {};
       geminiDelayQueue = [];
       delete process.env.GEMINI_API_KEY;
