@@ -34,6 +34,7 @@ const geminiBodies = []; // 每次 Gemini 請求 body（驗 thinkingLevel 等）
 let geminiStatusQueue = []; // 指定接下來幾次 Gemini 回應狀態（503 重試測試）
 let geminiGate = null; // Promise：卡住 Gemini 回應，模擬相片 webhook 慢
 let geminiDelayByModel = {}; // model 子字串 -> 延遲 ms（pairs 測試）
+let geminiDelayQueue = []; // 逐 call 延遲 ms（兩張協調測試）
 let geminiCostumeByModel = {}; // model 子字串 -> costume_en
 let geminiVisionByModel = {}; // model 子字串 -> 欄位覆寫（共識測試）
 const geminiCallTimes = []; // 每次 Gemini 啟動時間（pairs 間隔驗證）
@@ -375,9 +376,12 @@ global.fetch = async (url, opts) => {
     geminiBodies.push(opts && opts.body ? JSON.parse(opts.body) : null);
     const delayKey = Object.keys(geminiDelayByModel)
       .find((k) => u.includes(k));
-    if (delayKey && geminiDelayByModel[delayKey] > 0) {
+    const callDelay = geminiDelayQueue.length
+      ? geminiDelayQueue.shift()
+      : delayKey ? geminiDelayByModel[delayKey] : 0;
+    if (callDelay > 0) {
       await new Promise((resolve, reject) => {
-        const t = setTimeout(resolve, geminiDelayByModel[delayKey]);
+        const t = setTimeout(resolve, callDelay);
         if (opts && opts.signal) {
           opts.signal.addEventListener("abort", () => {
             clearTimeout(t);
@@ -4784,6 +4788,110 @@ async function postEvent(text, replyToken, userId) {
       geminiDelayByModel = {};
       delete process.env.GEMINI_API_KEY;
       console.log("Gemini pairs consensus/next-pair/OCR fill ✓");
+    }
+
+    // 兩張一起貼協調：像素先登記，任一張視覺齊全、另一張只補
+    // 特尺／性別／天氣像素就停掉另一張視覺，不逐對打完 10 台；
+    // 兩種順序（特尺在第一張／第二張）都要一筆完整輸出
+    {
+      process.env.GEMINI_API_KEY = "test-gemini-key";
+      const img = { buf: Buffer.from([0xff, 0xd8, 0xff]),
+                    mime: "image/jpeg" };
+      const photoEvent = (userId, token, id) => ({
+        type: "message", replyToken: token, timestamp: Date.now(),
+        source: { type: "user", userId },
+        message: { type: "image", id },
+      });
+      const rainyFemale = { gender: "♀", weather: "rainy",
+                            costume_en: "Santa Hat" };
+      geminiVisionByModel = { "gemini-helium": rainyFemale,
+                              "gemini-4-hydrogen": rainyFemale };
+      const bannerPixel = { size: "XXL", gender: "",
+        weatherPresent: true, weatherStats: null,
+        bannerScores: { XXL: 0.6, XXS: 0.2 } };
+      const genderPixel = { size: "", gender: "♀",
+        weatherPresent: true, weatherStats: null,
+        bannerScores: { XXL: 0.1, XXS: 0.1 } };
+      // 完整度守門：缺 PvP／天氣圖示分類不出／橫幅分數曖昧都不停
+      const completeFields = { species_en: "Wooper",
+        form_en: "Paldean", costume_en: "Santa Hat", gender: "♀",
+        weather: "rainy", cp: 513, level: 28, iv: [15, 15, 15],
+        pvp: [{ species_en: "Wooper", league: "GL", rank: 1 }] };
+      assert.strictEqual(_test.siblingMergeComplete(
+        { ...completeFields, pvp: [] }, bannerPixel), null,
+        "sibling missing PvP does not stop vision");
+      assert.strictEqual(_test.siblingMergeComplete(
+        { ...completeFields, weather: "" }, bannerPixel), null,
+        "weather icon present unclassified does not stop vision");
+      assert.strictEqual(_test.siblingMergeComplete(
+        completeFields, { size: "", gender: "♀",
+          weatherPresent: false,
+          bannerScores: { XXL: 0.3, XXS: 0.28 } }), null,
+        "ambiguous banner does not stop vision");
+      assert.strictEqual(_test.siblingMergeComplete(
+        completeFields, bannerPixel).size, "XXL",
+        "sibling complete + banner pixel merges XXL");
+      // A) 第一張性別視覺齊全、第二張特尺像素：第二張模型慢也立刻出
+      geminiDelayQueue = [0, 0, 5000, 5000];
+      geminiStatusQueue = [200, 200, 200, 200];
+      const callsA = geminiCalls.length;
+      const beforeA = replies.length;
+      const tA = Date.now();
+      const pA1 = _test.handleImageEvent(
+        photoEvent("UsibA", "token-sib-a1", "img-sib-a1"),
+        { image: img, coord: "34.85649,134.49451",
+          pixelInfo: genderPixel });
+      await new Promise((r) => setTimeout(r, 30));
+      const pA2 = _test.handleImageEvent(
+        photoEvent("UsibA", "token-sib-a2", "img-sib-a2"),
+        { image: img, pixelInfo: bannerPixel });
+      await Promise.all([pA1, pA2]);
+      assert.strictEqual(geminiCalls.length - callsA, 4,
+        "sibling A only 2 pairs launched, not 10 models: " +
+        (geminiCalls.length - callsA));
+      assert.ok(Date.now() - tA < 3000,
+        "sibling A fast: " + (Date.now() - tA) + "ms");
+      assert.strictEqual(replies.length, beforeA + 1,
+        "sibling A one reply");
+      const outA = replies[replies.length - 1].messages
+        .map((m) => m.text).join("\n");
+      assert.ok(outA.includes("帕底亞烏波（聖誕帽）") &&
+        outA.includes("♀ ☔️ ☠️🌍") && /^XXL$/m.test(outA) &&
+        outA.includes("𝑪𝑷 513"),
+        "sibling A complete gender/weather/costume/XXL: " + outA);
+      // B) 第一張特尺像素、視覺慢；第二張性別視覺齊全停掉第一張
+      geminiDelayQueue = [5000, 5000, 0, 0];
+      geminiStatusQueue = [200, 200, 200, 200];
+      const callsB = geminiCalls.length;
+      const beforeB = replies.length;
+      const tB = Date.now();
+      const pB1 = _test.handleImageEvent(
+        photoEvent("UsibB", "token-sib-b1", "img-sib-b1"),
+        { image: img, coord: "34.85649,134.49451",
+          pixelInfo: bannerPixel });
+      await new Promise((r) => setTimeout(r, 30));
+      const pB2 = _test.handleImageEvent(
+        photoEvent("UsibB", "token-sib-b2", "img-sib-b2"),
+        { image: img, pixelInfo: genderPixel });
+      await Promise.all([pB1, pB2]);
+      assert.strictEqual(geminiCalls.length - callsB, 4,
+        "sibling B only 2 pairs launched, not 10 models: " +
+        (geminiCalls.length - callsB));
+      assert.ok(Date.now() - tB < 3000,
+        "sibling B fast: " + (Date.now() - tB) + "ms");
+      assert.strictEqual(replies.length, beforeB + 1,
+        "sibling B one reply");
+      const outB = replies[replies.length - 1].messages
+        .map((m) => m.text).join("\n");
+      assert.ok(outB.includes("帕底亞烏波（聖誕帽）") &&
+        outB.includes("♀ ☔️ ☠️🌍") && /^XXL$/m.test(outB) &&
+        outB.includes("𝑪𝑷 513"),
+        "sibling B complete gender/weather/costume/XXL: " + outB);
+      geminiVisionByModel = {};
+      geminiDelayQueue = [];
+      delete process.env.GEMINI_API_KEY;
+      console.log("two screenshots pixel-first sibling stop, " +
+        "both orders ✓");
     }
 
     const img = { buf: Buffer.from([0xff, 0xd8, 0xff]), mime: "image/jpeg" };
