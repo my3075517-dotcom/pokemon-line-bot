@@ -669,6 +669,17 @@ async function postEvent(text, replyToken, userId) {
     const pvpOut = parser.formatSpawn(pvpParsed.spawns[0], "");
     assert.ok(pvpOut.includes(abbr + "#1"), abbr + " preserved: " + pvpOut);
   }
+  // Pokedex100 Little cup League Rank + 無進化名 Evolution 行 → LC#1 · 499 @ L21.5
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    const sq = parser.parseAll(
+      ":flag_gb: ***Squirtle*** <a:07:396694651521728515><a:shiny:622469442395439135> IV64 (A0/D15/S14) **CP278** **L12** ♂ /WXS (DSP in 03m) - *Keele, Staffordshire*\n" +
+      "**Little cup League Rank 1**\nEvolution: ** L21.5 CP499** \n" +
+      "Cost: Stardust 38400, Candy 39, Candy XL 0\n\n53.016620,-2.268880");
+    assert.ok(sq.spawns[0].extras.includes("LC#1 · 499 @ L21.5"),
+      "Little cup League merged: " + JSON.stringify(sq.spawns[0].extras));
+  }
   assert.ok(text.includes("成本：星星沙子 8800、糖果 8、糖果XL 0"), "cost zh: " + text);
   assert.ok(text.includes("⏰ 26 मिनट में गायब होगा ⏰"));
   // webhook 已接 assignCoordsVerified 反查驗證 → 顯示 Richardson, Texas
