@@ -1051,7 +1051,8 @@ const GEMINI_PLAIN_CONFIG = new Set([
   "gemini-robotics-er-2-preview", "gemma-4-31b-it", "gemma-4-26b-a4b-it",
 ]);
 
-async function visionExtract(buf, mime) {
+async function visionExtract(buf, mime, opts) {
+  const shouldStopVision = opts && opts.shouldStopVision;
   const b64 = buf.toString("base64");
   if (process.env.GEMINI_API_KEY) {
     // 使用者核准規格（2026-12-28）：一次只派 2 台、最強先上，
@@ -1170,11 +1171,35 @@ async function visionExtract(buf, mime) {
       let pairDeadlineAt = 0;
       let pairTimer = null;
       let consensusTimer = null;
+      let siblingTimer = null;
       const results = [];     // 已回有效 JSON（到達序，跨對累積）
       const clearTimers = () => {
         if (pairTimer) clearTimeout(pairTimer);
         if (consensusTimer) clearTimeout(consensusTimer);
-        pairTimer = consensusTimer = null;
+        if (siblingTimer) clearTimeout(siblingTimer);
+        pairTimer = consensusTimer = siblingTimer = null;
+      };
+      // 兩張一起貼：另一張視覺已齊全、這張像素只補特尺／性別／
+      // 天氣時，立刻取消這張未回的模型，不再逐對打完 10 台。
+      const pollSibling = () => {
+        if (settled || !shouldStopVision) return;
+        siblingTimer = setTimeout(async () => {
+          if (settled) return;
+          let stop = false;
+          try { stop = await shouldStopVision(); } catch (e) {}
+          if (settled) return;
+          if (stop) {
+            winner = true;
+            for (const c of controllers) c.abort();
+            const err = new Error("sibling screenshot complete");
+            err.code = "SIBLING_COMPLETE";
+            console.log("[photo] vision stopped: sibling complete, " +
+              "pixel fields only");
+            finish(reject, err);
+            return;
+          }
+          pollSibling();
+        }, envMs("PHOTO_SIBLING_POLL_MS", 250));
       };
       const finish = (fn, value) => {
         if (settled) return;
@@ -1293,11 +1318,13 @@ async function visionExtract(buf, mime) {
         }, Math.max(0, pairDeadlineAt - Date.now()));
       };
       launchNextPair("strongest pair first");
+      pollSibling();
     });
 
     try {
       return await racePairs();
     } catch (e) {
+      if (e && e.code === "SIBLING_COMPLETE") throw e;
       winner = false;
     }
     // 10 台強模型全失敗才掉 OCR（不重打、不打弱台）
@@ -3604,6 +3631,53 @@ function mergePhotoFields(rawA, rawB, opts) {
     pvp: [...pvpByKey.values()],
   }));
 }
+// 像素先判（特尺橫幅／性別顏色／天氣圖示）：兩張一起貼時
+// 任一張的像素結果先登記，另一張視覺齊全就只合併像素欄位，
+// 不再把這張的 10 台模型逐對打完。橫幅圖不套顏色性別。
+function pixelFieldsFromInfo(info) {
+  const size = (info && info.size) || "";
+  return validatePhotoFields({
+    species_en: "", form_en: "", costume_en: "",
+    gender: /^(XXL|XXS)$/.test(size) ? "" : (info && info.gender) || "",
+    weather: "", size, cp: null, level: null,
+    iv_percent: null, iv: null, pvp: [],
+  });
+}
+function mergeSiblingPixel(siblingFields, pixelInfo) {
+  if (!siblingFields || !siblingFields.species_en) return null;
+  const merged = mergePhotoFields(siblingFields,
+    pixelFieldsFromInfo(pixelInfo),
+    { aVision: true, bVision: false });
+  if (!merged) return null;
+  return applyPixelFill(merged, {
+    size: pixelInfo && pixelInfo.size,
+    gender: pixelInfo && pixelInfo.gender,
+    weatherStats: pixelInfo && pixelInfo.weatherStats,
+  });
+}
+// 另一張視覺＋這張像素是否已齊全到可以停掉這張視覺：
+// 物種／性別／等級／IV／CP（或公式）／PvP 都要有；特尺要嘛
+// 已有、要嘛橫幅像素明確不在（分數全低）；天氣圖示在但
+// 分類不出來就不停，交給視覺判。缺任一就繼續辨識，不犧牲準確。
+function siblingMergeComplete(siblingFields, pixelInfo) {
+  const merged = mergeSiblingPixel(siblingFields, pixelInfo);
+  if (!merged || !merged.species_en || !merged.gender ||
+      merged.level == null || !merged.iv ||
+      (merged.cp == null && calculatePhotoCp(merged) == null) ||
+      !(merged.pvp || []).length) return null;
+  if (!merged.size) {
+    const sc = pixelInfo && pixelInfo.bannerScores;
+    const maxScore = sc ? Math.max(sc.XXL || 0, sc.XXS || 0,
+      sc.XXLLeft || 0, sc.XXSLeft || 0,
+      sc.XXLRight || 0, sc.XXSRight || 0) : null;
+    if (maxScore == null || maxScore >= 0.29) return null;
+  }
+  if (pixelInfo && pixelInfo.weatherPresent && !merged.weather) {
+    return null;
+  }
+  return merged;
+}
+
 // 欄位不完整（性別被橫幅蓋住、CP／等級／IV 缺）：可能還有第二張截圖，
 // 輸出前多等一陣子讓第二張合併進來，只出一筆完整版
 function photoFieldsIncomplete(rawF) {
@@ -4074,7 +4148,22 @@ async function waitForSecondPhotoAndCoord(userId, fields, initialCoord) {
       if (!coord && reg.coord) coord = String(reg.coord).trim();
       break;
     }
-    if (reg && reg.status === "arrived" && !extended) {
+    // 第二張像素先到（特尺／性別／天氣）：跟這張視覺合併已
+    // 齊全就立刻出，不等第二張把模型逐對打完；不齊全才等它視覺。
+    if (reg && reg.status === "pixel" && fields &&
+        siblingMergeComplete(fields, {
+          size: reg.fields && reg.fields.size,
+          gender: reg.fields && reg.fields.gender,
+          weatherStats: reg.weatherStats,
+          weatherPresent: reg.weatherPresent,
+          bannerScores: reg.bannerScores,
+        })) {
+      second = reg;
+      if (!coord && reg.coord) coord = String(reg.coord).trim();
+      break;
+    }
+    if (reg && (reg.status === "arrived" ||
+        reg.status === "pixel") && !extended) {
       extended = true;
       deadline = Math.max(deadline,
         Date.now() + envMs("PHOTO_SECOND_FIELDS_WAIT_MS", 25000));
@@ -4114,13 +4203,15 @@ function logOcrDebug(text, fields) {
 async function recognizePhoto(event, opts) {
   let fields = null;
   let usedVision = false;
+  let pixelOnly = false;
+  let pixelInfo = null;
   try {
     const { buf, mime } = opts && opts.image
       ? opts.image : await downloadLineImage(event.message);
-    // 像素三檢查（特尺橫幅／性別顏色／天氣圖示）與視覺模型
-    // 平行跑，模型漏讀時直接補缺欄，不等模型回來才解圖；
-    // OCR worker 同時預熱，模型全失敗掉 OCR 時不用再等冷啟動，
-    // 視覺缺核心欄位時 warm worker 也能短逾時補欄。
+    // 像素三檢查先判（特尺橫幅／性別顏色／天氣圖示，本地解圖
+    // 快）：先登記給另一張截圖，另一張視覺齊全就只合併這張
+    // 像素欄位、停掉這張視覺，不逐對打完 10 台。OCR worker
+    // 同時預熱，模型全失敗掉 OCR 時不用再等冷啟動。
     const bannerPromise = sizeByBanner(buf).catch((e) => {
       console.error("size banner failed:", e && e.message);
       return { size: "", scores: null };
@@ -4133,57 +4224,62 @@ async function recognizePhoto(event, opts) {
       console.error("weather icon failed:", e && e.message);
       return { weather: "", present: false, stats: null };
     });
-    // 只等缺欄需要的像素結果：視覺欄位齊全完全不等像素，
-    // 不拖慢完整視覺；補欄只填空欄、不覆蓋視覺已有值。
-    const pixelFill = async (rawFields) => {
-      let f = validatePhotoFields(rawFields);
-      if (!f || !f.species_en) return f;
-      const needBanner = !f.size;
-      const needGender = !f.gender && !/^(XXL|XXS)$/.test(f.size || "");
-      const needWeather = !f.weather;
-      if (!needBanner && !needGender && !needWeather) return f;
+    if (opts && opts.pixelInfo) {
+      pixelInfo = opts.pixelInfo;
+    } else {
       const [byBanner, byColor, byIcon] = await Promise.all([
-        needBanner ? bannerPromise : null,
-        needGender || needBanner ? genderPromise : null,
-        needWeather ? weatherPromise : null,
-      ]);
-      if (byBanner) {
-        const sc = byBanner.scores || {};
-        console.log("[photo-vision] size-banner xxl=" +
-          (sc.XXL || 0).toFixed(3) +
-          " xxs=" + (sc.XXS || 0).toFixed(3) +
-          " xxlL=" + (sc.XXLLeft || 0).toFixed(3) +
-          " xxsL=" + (sc.XXSLeft || 0).toFixed(3) +
-          " xxlR=" + (sc.XXLRight || 0).toFixed(3) +
-          " xxsR=" + (sc.XXSRight || 0).toFixed(3) +
-          " size=" + (byBanner.size || "-"));
-      }
-      if (byColor) {
-        console.log("[photo-vision] gender-color blue=" + byColor.blue +
-          " pink=" + byColor.pink +
-          " gender=" + (byColor.gender || "-"));
-      }
-      if (byIcon) {
-        const st = byIcon.stats || {};
-        console.log("[photo-vision] weather-icon present=" +
-          byIcon.present + " light=" + (st.light || 0).toFixed(3) +
-          " weather=" + (byIcon.stats
-            ? weatherFromIconStats(byIcon.stats, f) || "-" : "-"));
-      }
-      f = applyPixelFill(f, {
-        size: byBanner ? byBanner.size : "",
-        gender: byColor ? byColor.gender : "",
-        weatherStats: byIcon ? byIcon.stats : null,
+        bannerPromise, genderPromise, weatherPromise]);
+      pixelInfo = {
+        size: byBanner.size || "",
+        gender: byColor.gender || "",
+        weatherStats: byIcon.stats || null,
+        weatherPresent: Boolean(byIcon.present),
+        bannerScores: byBanner.scores || null,
+      };
+      const sc = byBanner.scores || {};
+      console.log("[photo-pixel] size-banner xxl=" +
+        (sc.XXL || 0).toFixed(3) + " xxs=" + (sc.XXS || 0).toFixed(3) +
+        " size=" + (pixelInfo.size || "-") +
+        " gender-color blue=" + byColor.blue + " pink=" + byColor.pink +
+        " gender=" + (pixelInfo.gender || "-") +
+        " weather-icon present=" + byIcon.present);
+    }
+    const pixelFields = pixelFieldsFromInfo(pixelInfo);
+    if (opts && opts.onPixel) {
+      try { await opts.onPixel(pixelInfo, pixelFields); } catch (e) {}
+    }
+    // 補欄只填空欄、不覆蓋視覺已有值（像素已先判完，不再等）
+    const pixelFill = async (rawFields) => {
+      const f = validatePhotoFields(rawFields);
+      if (!f || !f.species_en) return f;
+      return applyPixelFill(f, {
+        size: pixelInfo.size, gender: pixelInfo.gender,
+        weatherStats: pixelInfo.weatherStats,
       });
-      return f;
     };
+    const shouldStopVision = opts && opts.shouldStopVision
+      ? () => opts.shouldStopVision(pixelInfo) : null;
     if (process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY) {
       getOcrWorker().catch(() => {});
+      // 另一張視覺已齊全、這張像素補齊特尺／性別／天氣：
+      // 一台模型都不打，直接交像素欄位合併
+      if (shouldStopVision && await shouldStopVision().catch(() => false)) {
+        console.log("[photo] sibling complete before vision, " +
+          "pixel fields only");
+        return { fields: pixelFields, usedVision: false,
+                 pixelOnly: true, pixelInfo };
+      }
       try {
-        fields = await visionExtract(buf, mime);
+        fields = await visionExtract(buf, mime, { shouldStopVision });
         usedVision = Boolean(fields && fields.species_en);
         if (usedVision) {
           fields = await pixelFill(fields);
+          // 視覺齊全先登記：另一張還在逐對打模型時可立刻停掉，
+          // 只合併它的像素欄位（特尺／性別／天氣）
+          if (opts && opts.onVisionFields) {
+            try { await opts.onVisionFields(fields, pixelInfo); }
+            catch (e) {}
+          }
           // OCR 只補視覺缺的核心欄位（性別／CP／等級／IV／PvP）：
           // 完整視覺完全不跑 OCR；worker 還沒 warm 就跳過，
           // 不為補欄等冷啟動；warm 時全圖 OCR 短逾時上限，
@@ -4223,10 +4319,15 @@ async function recognizePhoto(event, opts) {
           }
         }
       } catch (e) {
+        if (e && e.code === "SIBLING_COMPLETE") {
+          // 另一張已齊全：這張只交像素欄位，不掉 OCR、不重跑
+          return { fields: pixelFields, usedVision: false,
+                   pixelOnly: true, pixelInfo };
+        }
         console.error("vision extract failed, OCR fallback:", e && e.message);
       }
     }
-    if (!usedVision) {
+    if (!usedVision && !pixelOnly) {
       if (opts && opts.ocrText != null) {
         fields = extractPhotoFields(opts.ocrText);
         if (Array.isArray(opts.ocrCropTexts)) {
@@ -4234,8 +4335,14 @@ async function recognizePhoto(event, opts) {
         }
         fields = await pixelFill(fields);
       } else {
-        const ocr = await ocrImageFields(buf, bannerPromise,
-          { genderPromise, weatherPromise });
+        const ocr = await ocrImageFields(buf,
+          Promise.resolve({ size: pixelInfo.size,
+                            scores: pixelInfo.bannerScores }),
+          { genderPromise: Promise.resolve(
+              { gender: pixelInfo.gender, blue: 0, pink: 0 }),
+            weatherPromise: Promise.resolve(
+              { weather: "", present: pixelInfo.weatherPresent,
+                stats: pixelInfo.weatherStats }) });
         fields = ocr.fields;
         logOcrDebug(ocr.text, fields);
         if (ocr.cropTexts.length) {
@@ -4250,9 +4357,9 @@ async function recognizePhoto(event, opts) {
   } catch (e) {
     console.error("photo download/OCR failed:", e && e.message);
   }
-  return { fields: validatePhotoFields(fields), usedVision };
+  return { fields: validatePhotoFields(fields), usedVision,
+           pixelOnly, pixelInfo };
 }
-
 // ---- 相片輸出去重 claim（3 分鐘）----
 // 同一使用者同物種＋等級＋IV＋座標在 3 分鐘內重複輸出（兩張截圖、
 // 座標補送、webhook 重送曾一次出 4 筆）只出第一筆，後續完全抑制。
@@ -4335,7 +4442,12 @@ async function processPhotoAsOwner(event, opts, recognized, signaturePromise) {
       ? mergePhotoFields(fields, extra.fields,
         { aVision: usedVision, bVision: extra.usedVision }) : null;
     if (merged) {
-      fields = merged;
+      fields = applyPixelFill(merged, {
+        size: recognized.pixelInfo && recognized.pixelInfo.size,
+        gender: recognized.pixelInfo && recognized.pixelInfo.gender,
+        weatherStats: recognized.pixelInfo &&
+          recognized.pixelInfo.weatherStats,
+      });
       usedVision = usedVision || extra.usedVision;
     } else if (extra.fields && extra.fields.species_en) {
       incompatibleExtras.push(extra);
@@ -4344,7 +4456,10 @@ async function processPhotoAsOwner(event, opts, recognized, signaturePromise) {
   // 上一張 pending（2 分鐘內）：第二張晚到也合併補齊，座標沿用上一張
   let prev = userId ? await getPendingPhotoFields(userId) : null;
   if (prev && (!prev.fields ||
-      Date.now() - (prev.ts || 0) > PHOTO_MERGE_TTL_SECONDS * 1000)) {
+      Date.now() - (prev.ts || 0) > PHOTO_MERGE_TTL_SECONDS * 1000 ||
+      // 自己辨識中先登記的像素／視覺欄位不是上一張，不自我合併
+      (opts && opts.claimToken &&
+       prev.claimToken === opts.claimToken))) {
     prev = null;
   }
   let prevMerged = null;
@@ -4374,15 +4489,37 @@ async function processPhotoAsOwner(event, opts, recognized, signaturePromise) {
   } else if (!coord && userId) {
     coord = (await takeWaitingCoord(userId)) || "";
   }
-  if (second && second.status === "fields" && second.fields) {
-    const merged = fields ? mergePhotoFields(fields, second.fields,
+  if (second && (second.status === "fields" ||
+      second.status === "pixel") && second.fields) {
+    let merged = fields ? mergePhotoFields(fields, second.fields,
       { aVision: usedVision, bVision: second.usedVision }) : null;
+    if (merged && second.status === "pixel") {
+      merged = applyPixelFill(merged, {
+        size: second.fields.size, gender: second.fields.gender,
+        weatherStats: second.weatherStats,
+      });
+      // 像素合併還不齊全：不吃掉第二張，等它視覺完成再合併補齊
+      if (!siblingMergeComplete(fields, {
+        size: second.fields.size, gender: second.fields.gender,
+        weatherStats: second.weatherStats,
+        weatherPresent: second.weatherPresent,
+        bannerScores: second.bannerScores,
+      })) merged = null;
+    }
     if (merged) {
-      fields = merged;
+      fields = applyPixelFill(merged, {
+        size: recognized.pixelInfo && recognized.pixelInfo.size,
+        gender: recognized.pixelInfo && recognized.pixelInfo.gender,
+        weatherStats: recognized.pixelInfo &&
+          recognized.pixelInfo.weatherStats,
+      });
       usedVision = usedVision || Boolean(second.usedVision);
       await setSecondPhoto(userId,
         { ...second, status: "consumed", ts: Date.now() });
       console.log("[photo] two screenshots merged into one output");
+    } else if (second.status === "pixel") {
+      // 像素不齊全：第二張視覺還在跑，不標記，讓它完成後合併
+      console.log("[photo] second pixel incomplete, vision continues");
     } else {
       // 不是同一隻：第二張自己輸出，不硬合
       await setSecondPhoto(userId,
@@ -4457,15 +4594,85 @@ async function processPhotoAsOwner(event, opts, recognized, signaturePromise) {
   return { incompatibleExtras };
 }
 
+// 兩張一起貼的協調：像素先登記（owner 存 pending、第二張存
+// second pixel），視覺齊全也先登記；另一張發現「對方視覺＋
+// 自己像素」已齊全就停掉自己視覺，只交像素欄位合併，不逐對
+// 打完 10 台。owner 用 claimToken 認自己的登記、第二張用
+// token＋到達時的 claimToken，舊登記／上一隻不會誤停。
+function photoCoordination(opts) {
+  const c = opts && opts.coordination;
+  if (!c || !c.userId) return {};
+  const coord = opts.coord ? String(opts.coord).trim() : "";
+  if (c.role === "owner") {
+    return {
+      // owner 像素不登記 pending：會覆蓋上一張完整欄位（晚到
+      // 第二張就是 owner）；第二張只需要 owner 視覺齊全登記
+      onVisionFields: async (fields) => {
+        await setPendingPhotoFields(c.userId, {
+          fields, usedVision: true, claimToken: c.claimToken,
+          coord, output: false, ts: Date.now(),
+        });
+      },
+      shouldStopVision: async (pixelInfo) => {
+        const reg = await getSecondPhoto(c.userId);
+        return Boolean(reg && reg.status === "fields" &&
+          reg.usedVision && reg.fields &&
+          (reg.ts || 0) >= c.startedAt - 2000 &&
+          siblingMergeComplete(reg.fields, pixelInfo));
+      },
+    };
+  }
+  // role === "second"
+  const publishSecond = async (data) => {
+    const reg = await getSecondPhoto(c.userId);
+    if (reg && reg.token === c.token &&
+        (reg.status === "consumed" || reg.status === "not-consumed")) {
+      return; // 第一張已合併／判定不同隻，不覆蓋
+    }
+    await setSecondPhoto(c.userId,
+      { token: c.token, coord, ts: Date.now(), ...data });
+  };
+  return {
+    onPixel: async (pixelInfo, pixelFields) => {
+      await publishSecond({
+        status: "pixel", fields: pixelFields, usedVision: false,
+        weatherStats: pixelInfo.weatherStats,
+        weatherPresent: pixelInfo.weatherPresent,
+        bannerScores: pixelInfo.bannerScores,
+      });
+    },
+    onVisionFields: async (fields) => {
+      await publishSecond(
+        { status: "fields", fields, usedVision: true });
+    },
+    shouldStopVision: async (pixelInfo) => {
+      const reg = await getSecondPhoto(c.userId);
+      if (reg && reg.token === c.token && reg.status === "consumed") {
+        return true; // 第一張已用像素合併輸出
+      }
+      const pending = await getPendingPhotoFields(c.userId);
+      return Boolean(pending && pending.usedVision && pending.fields &&
+        c.claimToken && pending.claimToken === c.claimToken &&
+        siblingMergeComplete(pending.fields, pixelInfo));
+    },
+  };
+}
+
 // 第二張截圖（第一張處理中到達）：先登記到達、平行辨識、把欄位
 // 交給第一張合併，自己不輸出；第一張沒合併（不同隻／已結束）
 // 才自己接手輸出，避免漏掉或重複。
 async function handleSecondPhotoEvent(event, opts, signaturePromise) {
   const userId = event.source && event.source.userId;
   const token = crypto.randomUUID();
+  const startedAt = Date.now();
   await setSecondPhoto(userId,
-    { token, status: "arrived", ts: Date.now() });
-  const recognized = await recognizePhotoWithExtras(event, opts);
+    { token, status: "arrived", ts: startedAt });
+  const claim = await getPhotoClaim(userId);
+  const recognized = await recognizePhotoWithExtras(event, {
+    ...opts,
+    coordination: { role: "second", userId, token, startedAt,
+                    claimToken: claim && claim.token },
+  });
   let { fields, usedVision } = recognized;
   for (const extra of recognized.extras || []) {
     const merged = fields && extra.fields
@@ -4476,6 +4683,11 @@ async function handleSecondPhotoEvent(event, opts, signaturePromise) {
       usedVision = usedVision || extra.usedVision;
     }
   }
+  const regNow = await getSecondPhoto(userId);
+  if (regNow && regNow.token === token &&
+      regNow.status === "consumed") {
+    return; // 第一張已用這張像素合併輸出，不覆蓋、不重出
+  }
   await setSecondPhoto(userId, {
     token,
     // 物種沒認出來但有 CP／等級／性別等欄位也要交給第一張合併
@@ -4484,6 +4696,12 @@ async function handleSecondPhotoEvent(event, opts, signaturePromise) {
       fields.level != null || fields.iv || fields.gender ||
       fields.size || (fields.pvp || []).length) ? "fields" : "failed",
     fields, usedVision,
+    weatherStats: recognized.pixelInfo &&
+      recognized.pixelInfo.weatherStats,
+    weatherPresent: recognized.pixelInfo &&
+      recognized.pixelInfo.weatherPresent,
+    bannerScores: recognized.pixelInfo &&
+      recognized.pixelInfo.bannerScores,
     coord: opts && opts.coord ? String(opts.coord).trim() : "",
     ts: Date.now(),
   });
@@ -4520,10 +4738,38 @@ async function handleSecondPhotoEvent(event, opts, signaturePromise) {
 
 async function recognizePhotoWithExtras(event, opts) {
   const extras = (opts && opts.extraPhotos) || [];
+  // 同批多張（extraPhotos）共用 sibling 狀態：一張視覺齊全，
+  // 其他張只交像素欄位，不各自逐對打完模型
+  const shared = { visionFields: [] };
+  const wrap = (o, index) => {
+    const coord = photoCoordination(o);
+    return {
+      ...o,
+      onPixel: async (pixelInfo, pixelFields) => {
+        if (coord.onPixel) await coord.onPixel(pixelInfo, pixelFields);
+      },
+      onVisionFields: async (fields, pixelInfo) => {
+        shared.visionFields[index] = fields;
+        if (coord.onVisionFields) {
+          await coord.onVisionFields(fields, pixelInfo);
+        }
+      },
+      shouldStopVision: async (pixelInfo) => {
+        for (let i = 0; i < shared.visionFields.length; i++) {
+          if (i !== index && shared.visionFields[i] &&
+              siblingMergeComplete(shared.visionFields[i], pixelInfo)) {
+            return true;
+          }
+        }
+        return coord.shouldStopVision
+          ? coord.shouldStopVision(pixelInfo) : false;
+      },
+    };
+  };
   const [main, ...extraRecognized] = await Promise.all([
-    recognizePhoto(event, opts),
-    ...extras.map(async (extra) => ({
-      ...(await recognizePhoto(extra.event, extra)),
+    recognizePhoto(event, wrap(opts || {}, 0)),
+    ...extras.map(async (extra, i) => ({
+      ...(await recognizePhoto(extra.event, wrap(extra, i + 1))),
       event: extra.event, image: extra.image, ocrText: extra.ocrText,
     })),
   ]);
@@ -4556,9 +4802,12 @@ async function handleImageEvent(event, opts) {
   }
   let incompatibleExtras = [];
   try {
-    const recognized = await recognizePhotoWithExtras(event, opts);
+    const recognized = await recognizePhotoWithExtras(event, {
+      ...opts,
+      coordination: { role: "owner", userId, claimToken, startedAt },
+    });
     ({ incompatibleExtras } = await processPhotoAsOwner(
-      event, opts, recognized, signaturePromise));
+      event, { ...opts, claimToken }, recognized, signaturePromise));
   } finally {
     await releasePhotoClaim(userId, claimToken);
   }
@@ -5128,6 +5377,10 @@ export const _test = {
   fillMissingFromOcrFields,
   ocrFillNeeded,
   mergePhotoFields,
+  pixelFieldsFromInfo,
+  mergeSiblingPixel,
+  siblingMergeComplete,
+  recognizePhoto,
   photoFieldsIncomplete,
   synthesizePhotoReport,
   visionExtract,
