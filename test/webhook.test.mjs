@@ -318,12 +318,17 @@ global.fetch = async (url, opts) => {
     const args = JSON.parse(opts.body);
     redisCalls.push(args);
     const cmd = String(args[0]).toUpperCase();
-    if (redisGetPendingShouldFail && cmd === "GET" &&
-        String(args[1]).startsWith("pending:")) {
+    if (redisGetPendingShouldFail &&
+        ((cmd === "GET" && String(args[1]).startsWith("pending:")) ||
+         (cmd === "MGET" &&
+          args.slice(1).some((k) => String(k).startsWith("pending:"))))) {
       return { ok: false, status: 500, text: async () => "redis down" };
     }
     let result = null;
-    if (cmd === "GET") {
+    if (cmd === "MGET") {
+      result = args.slice(1).map(
+        (k) => redisStore.has(k) ? redisStore.get(k) : null);
+    } else if (cmd === "GET") {
       result = redisStore.has(args[1]) ? redisStore.get(args[1]) : null;
     } else if (cmd === "GETDEL") {
       result = redisStore.has(args[1]) ? redisStore.get(args[1]) : null;
