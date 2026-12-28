@@ -4416,16 +4416,16 @@ async function postEvent(text, replyToken, userId) {
       .includes("帕底亞烏波（聖誕帽）"), "400 fallthrough vision result");
     console.log("Gemini 400 fallthrough ✓");
 
-    // 10) 三批全失敗（4＋6＋最強 6 台重打）→ 才用
-    // GEMINI_MODEL 額外備援（不同模型）
-    process.env.GEMINI_MODEL = "gemini-env-fallback-test";
+    // 10) 三批全失敗（4＋6＋最強 6 台重打）→ GEMINI_MODEL
+    // 就算設了弱台也不准呼叫（免費強台 only），掉 OCR 備援
+    process.env.GEMINI_MODEL = "gemini-3.1-flash-lite";
     geminiStatusQueue = [...Array(16).fill(503), 200];
     const callsBeforeAllFail = geminiCalls.length;
     await signedPost(photoObj("UsepAllFail", "evt-allfail-1",
                               "token-allfail"));
     const allFailCalls = geminiCalls.slice(callsBeforeAllFail);
-    assert.strictEqual(allFailCalls.length, 17,
-      "three batches all-fail + env fallback: " +
+    assert.strictEqual(allFailCalls.length, 16,
+      "three batches all-fail, weak env model not called: " +
       allFailCalls.join(" "));
     const allBatchModels = ["gemini-helium", "gemini-4-hydrogen",
       "gemini-3.8-flash", "gemini-3.6-flash",
@@ -4434,16 +4434,15 @@ async function postEvent(text, replyToken, userId) {
       "gemini-3.7-flash", "gemini-3.5-flash",
       "gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash",
       "gemini-3.6-flash", "gemini-3-flash-preview",
-      "gemini-robotics-er-2-preview", "gemini-env-fallback-test"];
+      "gemini-robotics-er-2-preview"];
     allBatchModels.forEach((m, i) => assert.ok(
       allFailCalls[i].includes("/" + m + ":"),
       "all-fail model " + i + " is " + m + ": " +
       allFailCalls.join(" ")));
-    assert.ok(replies[replies.length - 1].messages
-      .map((m) => m.text).join("\n")
-      .includes("帕底亞烏波（聖誕帽）"), "env fallback vision result");
+    assert.ok(!allFailCalls.join(" ").includes("flash-lite"),
+      "weak flash-lite never called");
     delete process.env.GEMINI_MODEL;
-    console.log("Gemini three batches all-fail -> GEMINI_MODEL fallback ✓");
+    console.log("Gemini three batches all-fail -> weak env model ignored ✓");
 
     // 11) 第一、二批全失敗（限流情境）→ 第三批最強 6 台
     // 重打成功，不掉 OCR、不用使用者重貼
@@ -4536,6 +4535,32 @@ async function postEvent(text, replyToken, userId) {
       { species_en: "Tangela", gender: "♀" },
       { species_en: "Tangela", gender: "♂" }), null,
       "gender conflict no merge");
+    // 2026-12-28 實測：帕底亞烏波兩張，一張視覺成功（性別／天氣／
+    // 聖誕帽齊全）、一張 OCR 備援空欄／誤讀，合併後視覺欄位全保留
+    for (const [ocr, vision, opts] of [
+      [{ species_en: "Wooper", form_en: "Paldean", cp: 103, level: 5,
+         iv: [15, 15, 15], gender: "", weather: "", costume_en: "" },
+       { species_en: "Wooper", form_en: "Paldean", cp: 103, level: 5,
+         iv: [15, 15, 15], gender: "♀", weather: "rainy",
+         costume_en: "Santa Hat" },
+       { aVision: false, bVision: true }],
+      [{ species_en: "Wooper", form_en: "Paldean", cp: 103, level: 5,
+         iv: [15, 15, 15], gender: "♀", weather: "rainy",
+         costume_en: "Santa Hat" },
+       { species_en: "Wooper", form_en: "Paldean", cp: 999, level: 5,
+         iv: [15, 15, 15], gender: "♂", weather: "sunny",
+         costume_en: "" },
+       { aVision: true, bVision: false }],
+    ]) {
+      const m = _test.mergePhotoFields(ocr, vision, opts);
+      assert.ok(m, "vision+OCR merge not null");
+      assert.strictEqual(m.gender, "♀", "vision gender preserved");
+      assert.strictEqual(m.weather, "rainy", "vision weather preserved");
+      assert.strictEqual(m.costume_en, "Santa Hat",
+        "vision costume preserved");
+      assert.strictEqual(m.cp, 103, "vision CP preserved");
+    }
+    console.log("vision fields win over OCR empty/misread ✓");
 
     const img = { buf: Buffer.from([0xff, 0xd8, 0xff]), mime: "image/jpeg" };
     const ocrXxl = "蔓藤怪 超巨大！ LVL 8 100% 15/15/15";
