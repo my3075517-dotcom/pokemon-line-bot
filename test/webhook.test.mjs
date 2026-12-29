@@ -1205,6 +1205,76 @@ async function postEvent(text, replyToken, userId) {
   assert.ok(text.includes("對不起來"), "glued wrong-county mismatch note");
   console.log("Dratini glued wrong-county coord strict reject ✓");
 
+  // 以色列希伯來音譯（2026-12-29 Audino 例）：原文 Petaẖ Tiqva, HaMerkaz，
+  // 反查英文 Petah Tikva, Center District；正查原文地名查不到（無範圍框），
+  // 座標在最後一隻之後（無結構證據）→ 靠音譯別名段對上照配，不靠距離。
+  GEO["32.10949,34.89849"] = {
+    display_name: "Airobotics, Modiin, Sgula Industrial zone, Sgula, " +
+      "Petah Tikva, Petah Tikva Subdistrict, Center District, 4947900, Israel",
+    address: {
+      office: "Airobotics", road: "Modiin",
+      industrial: "Sgula Industrial zone", suburb: "Sgula",
+      town: "Petah Tikva", state_district: "Petah Tikva Subdistrict",
+      state: "Center District", postcode: "4947900",
+      country: "Israel", country_code: "il",
+    },
+  };
+  const audinoBatch =
+    "### Camerupt <:malesign:1516318602201141329>\n" +
+    "<:IV:1516296225471729727> 100% (15/15/15) · <:level:1516295705927487548> 19 · <:power:1516295294944280777> 1190\n" +
+    "<:moveset:1516296788250988604> Incinerate / Rock Tomb\n" +
+    "Despawns <t:" + auditEpoch + ":R> (<t:" + auditEpoch + ":t>)\n" +
+    "🇯🇵 Fukuoka, Japan\n" +
+    "### Sableye <:femalesign:1516319198350020819>\n" +
+    "<:IV:1516296225471729727> 100% (15/15/15) · <:level:1516295705927487548> 21 · <:power:1516295294944280777> 885\n" +
+    "<:moveset:1516296788250988604> Feint Attack / Power Gem\n" +
+    "Despawns <t:" + auditEpoch + ":R> (<t:" + auditEpoch + ":t>)\n" +
+    "🇩🇪 Trier, Rheinland-Pfalz, Germany\n" +
+    "### Audino <:femalesign:1516319198350020819> <:partly:1516326902585884732>\n" +
+    "<:IV:1516296225471729727> 100% (15/15/15) · <:level:1516295705927487548> 31 · <:power:1516295294944280777> 1466\n" +
+    "<:moveset:1516296788250988604> Pound / Disarming Voice\n" +
+    "Despawns <t:" + auditEpoch + ":R> (<t:" + auditEpoch + ":t>)\n" +
+    "🇮🇱 Petaẖ Tiqva, HaMerkaz, Israel\n" +
+    "32.10949,34.89849";
+  reply = await postEvent(audinoBatch, "token-audino-petah", "Uaudino");
+  text = reply.messages.map((m) => m.text).join("\n");
+  console.log("--- Audino Petaẖ Tiqva ---\n" + text);
+  const audinoSpawn = reply.messages
+    .map((m) => m.text).find((t) => t.includes("#0531")) || "";
+  assert.ok(audinoSpawn.includes("♀ ⛅ ⚪"), "Audino gender/weather/type");
+  assert.ok(audinoSpawn.includes("𝑪𝑷 1466   𝑳𝑽 31"), "Audino cp/lv");
+  assert.ok(/🇮🇱 Petaẖ Tiqva, HaMerkaz  𝑼𝑻𝑪\+2/.test(audinoSpawn),
+    "Audino place+utc: " + audinoSpawn);
+  assert.ok(!audinoSpawn.includes("座標未提供"), "Audino coord paired");
+  assert.ok(!text.includes("對不起來"), "Audino no mismatch note");
+  assert.ok(audinoSpawn.endsWith("32.10949,34.89849"),
+    "Audino coord last line");
+  assert.ok(reply.messages[reply.messages.length - 1].text.includes("#0531"),
+    "Audino paired spawn last");
+  console.log("Audino Petaẖ Tiqva/HaMerkaz transliteration paired ✓");
+
+  // 同批嚴格反例：座標換到 Jerusalem（城市與區段都對不上）→ 不硬配
+  GEO["31.76830,35.21370"] = {
+    display_name: "Jerusalem, Jerusalem District, Israel",
+    address: {
+      city: "Jerusalem", state: "Jerusalem District",
+      country: "Israel", country_code: "il",
+    },
+  };
+  reply = await postEvent(
+    audinoBatch.replace("32.10949,34.89849", "31.76830,35.21370"),
+    "token-audino-jerusalem", "Uaudino2"
+  );
+  text = reply.messages.map((m) => m.text).join("\n");
+  const audinoWrongSpawn = reply.messages
+    .map((m) => m.text).find((t) => t.includes("#0531")) || "";
+  assert.ok(audinoWrongSpawn.includes("座標未提供"),
+    "Jerusalem coord not force-paired to Audino: " + text);
+  assert.ok(!audinoWrongSpawn.includes("31.76830,35.21370"),
+    "wrong coord not in Audino block");
+  assert.ok(text.includes("對不起來"), "Audino mismatch note");
+  console.log("Audino Jerusalem coord strict reject ✓");
+
   // LVL 格式多筆：逐筆分開、等級/CP/地名/座標不串
   reply = await postEvent(
     "<a:206:1015931686896287785> **Dunsparce** <:Normal:700344260280451123> 💯 " +
