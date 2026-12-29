@@ -563,7 +563,7 @@ async function parseSpawnText(raw, now, signature, opts) {
   spawns.forEach((s) => parser.reconcileSpawnGeo(s));
   // signature 可傳 Promise：署名查詢與座標反查平行跑，到格式化才等它
   const resolvedSignature = await signature;
-  const texts = spawns.map((s) =>
+  const texts = parser.orderSpawnsByCoord(spawns).map((s) =>
     parser.formatSpawn(s,
       formatSignature(resolvedSignature || DEFAULT_SIGNATURE))
   );
