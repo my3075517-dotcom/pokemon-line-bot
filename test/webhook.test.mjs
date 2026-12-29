@@ -2164,11 +2164,13 @@ async function postEvent(text, replyToken, userId) {
     assert.ok(all.includes("座標未提供"), "Ekans webhook coord missing: " + all);
     assert.ok(!all.includes("43.63090,1.03890\n") || all.includes("沒有硬配"),
       "Ekans coord only in mismatch note");
-    assert.ok(!reply.messages[0].text.includes("𝑼𝑻𝑪"),
-      "Ekans webhook no UTC: " + reply.messages[0].text);
-    assert.ok(!reply.messages[0].text.includes("𝑳𝒐𝒄𝒂𝒍"),
+    assert.ok(reply.messages[0].text.includes("沒有硬配"),
+      "Ekans mismatch warning first: " + reply.messages[0].text);
+    assert.ok(!reply.messages[1].text.includes("𝑼𝑻𝑪"),
+      "Ekans webhook no UTC: " + reply.messages[1].text);
+    assert.ok(!reply.messages[1].text.includes("𝑳𝒐𝒄𝒂𝒍"),
       "Ekans webhook no local time");
-    assert.ok(reply.messages[0].text.endsWith("座標未提供"),
+    assert.ok(reply.messages[1].text.endsWith("座標未提供"),
       "Ekans webhook last line missing coord");
     assert.strictEqual(nominatimCalls, 1, "Ekans reverse once");
     assert.strictEqual(searchCalls, 1, "Ekans forward Nice once");
@@ -6240,6 +6242,22 @@ async function postEvent(text, replyToken, userId) {
       ordered.texts[3].endsWith("53.01662,-2.26888"),
       "ordered texts keep coords: " + JSON.stringify(ordered.texts));
     console.log("multi-spawn order unmatched-first regression ✓");
+    // 沒配到的提醒放最上面，不放最新；配到的怪仍在最下面
+    const batches = _test.buildMessageBatches(
+      ["unpaired", "paired"], [{ lat: -38.05737, lon: 145.11513 }]);
+    assert.strictEqual(batches[0].length, 3);
+    assert.ok(batches[0][0].text.includes("沒有硬配") &&
+      batches[0][0].text.includes("-38.05737,145.11513"),
+      "mismatch warning first: " + JSON.stringify(batches));
+    assert.strictEqual(batches[0][1].text, "unpaired");
+    assert.strictEqual(batches[0][2].text, "paired");
+    const many = _test.buildMessageBatches(
+      ["u1", "u2", "u3", "u4", "p1", "p2"],
+      [{ lat: 1, lon: 2 }]);
+    assert.ok(many[0][0].text.includes("沒有硬配"));
+    assert.strictEqual(many[1][many[1].length - 1].text, "p2",
+      "paired spawn remains newest/bottom");
+    console.log("mismatch warning top regression ✓");
   }
   console.log("\nALL TESTS PASSED");
 })().catch((e) => {
