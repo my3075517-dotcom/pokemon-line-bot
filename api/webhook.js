@@ -596,22 +596,18 @@ function buildMessageBatches(texts, mismatched, prefixNote, extraNote) {
       : [{ type: "text", text: USAGE }];
     return [msgs];
   }
-  // extraNote（邊境救回提醒）是額外一則，先提醒再轉怪：
-  // 排在解析結果之前（prefixNote 若有仍在最前）；
+  // 沒配到的座標提醒放最上面、解析結果之前，不放在最新一則；
+  // extraNote（邊境救回提醒）同樣先提醒再轉怪。
   // 一樣受每批 5 則上限，超過就分批 push，不跟解析文擠同一則
+  const note = mismatchNote(mismatched);
   const all = (prefixNote ? [prefixNote] : [])
-    .concat(extraNote ? [extraNote] : [], texts);
+    .concat(note ? [note] : [],
+      extraNote ? [extraNote] : [], texts);
   const batches = [];
   for (let i = 0; i < all.length; i += MAX_MESSAGES_PER_REPLY) {
     batches.push(
       all.slice(i, i + MAX_MESSAGES_PER_REPLY).map((text) => ({ type: "text", text }))
     );
-  }
-  const note = mismatchNote(mismatched);
-  if (note) {
-    const last = batches[batches.length - 1];
-    if (last.length < MAX_MESSAGES_PER_REPLY) last.push({ type: "text", text: note });
-    else last[last.length - 1].text += "\n\n" + note;
   }
   return batches;
 }
@@ -667,8 +663,8 @@ async function sendSpawnMessages(event, texts, mismatched, prefixNote, opts, ext
   if (!userId && batches.length > 1) {
     // 拿不到 userId 就無法 push 補送，至少回前 5 則並註明
     const first = batches[0];
-    const rest = texts.length + (prefixNote ? 1 : 0) +
-      (extraNote ? 1 : 0) - MAX_MESSAGES_PER_REPLY;
+    const rest = texts.length + (mismatched && mismatched.length ? 1 : 0) +
+      (prefixNote ? 1 : 0) + (extraNote ? 1 : 0) - MAX_MESSAGES_PER_REPLY;
     first[first.length - 1].text +=
       "\n\n還有 " + rest + " 筆未顯示，請分批貼上。";
     await replyOrPush(event, first, opts);
