@@ -1254,16 +1254,17 @@ async function postEvent(text, replyToken, userId) {
   assert.ok(reply.messages[0].text.includes("🇯🇵 Hitoto, Ishikawa"), "1st place Japan");
   assert.ok(reply.messages[0].text.includes("座標未提供"), "1st no coord");
   assert.ok(!reply.messages[0].text.includes("36.12000"), "1st not given TN coord");
-  assert.ok(reply.messages[1].text.includes("#0282 沙奈朵"), "2nd is Gardevoir");
-  assert.ok(reply.messages[1].text.includes("🇺🇸 Forest Hills, Tennessee"),
-    "2nd place Tennessee: " + reply.messages[1].text);
-  assert.ok(reply.messages[1].text.includes("36.12000,-86.83956"),
-    "2nd paired with 36.12 coord: " + reply.messages[1].text);
-  assert.ok(!reply.messages[1].text.includes("座標未提供"), "2nd coord not missing");
-  assert.ok(reply.messages[2].text.includes("#0169 叉字蝠"), "3rd is Crobat");
-  assert.ok(reply.messages[2].text.includes("🇫🇷 Saint-Chamas"), "3rd place France");
-  assert.ok(reply.messages[2].text.includes("座標未提供"), "3rd no coord");
-  assert.ok(!reply.messages[2].text.includes("36.12000"), "3rd not given TN coord");
+  // 輸出排序：沒配到的兩隻叉字蝠在上（原文序），配到的沙奈朵在最下面
+  assert.ok(reply.messages[1].text.includes("#0169 叉字蝠"), "2nd is Crobat");
+  assert.ok(reply.messages[1].text.includes("🇫🇷 Saint-Chamas"), "2nd place France");
+  assert.ok(reply.messages[1].text.includes("座標未提供"), "2nd no coord");
+  assert.ok(!reply.messages[1].text.includes("36.12000"), "2nd not given TN coord");
+  assert.ok(reply.messages[2].text.includes("#0282 沙奈朵"), "3rd is Gardevoir");
+  assert.ok(reply.messages[2].text.includes("🇺🇸 Forest Hills, Tennessee"),
+    "3rd place Tennessee: " + reply.messages[2].text);
+  assert.ok(reply.messages[2].text.includes("36.12000,-86.83956"),
+    "3rd paired with 36.12 coord: " + reply.messages[2].text);
+  assert.ok(!reply.messages[2].text.includes("座標未提供"), "3rd coord not missing");
   assert.ok(!reply.messages.some((m) => m.text.includes("對不起來")),
     "no mismatch note for paired coord");
   console.log("audit 2-decimal lat coord pairs to middle spawn ✓");
@@ -6137,6 +6138,38 @@ async function postEvent(text, replyToken, userId) {
     assert.strictEqual(parser.pogoCostumeById[76], undefined);
     assert.strictEqual(Object.keys(parser.pogoCostumeById).length, 87);
     console.log("暴力攻X form/costume enum embedded ✓");
+  }
+  // 多筆排序：沒配到座標在上、配到的在最下面，同組維持原文順序
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    const fake = [
+      { id: "paired1", coord: { lat: 1, lon: 2 } },
+      { id: "unpaired1", coord: null },
+      { id: "paired2", coord: { lat: 3, lon: 4 } },
+      { id: "unpaired2" },
+    ];
+    assert.deepStrictEqual(
+      parser.orderSpawnsByCoord(fake).map((x) => x.id),
+      ["unpaired1", "unpaired2", "paired1", "paired2"],
+      "unmatched first, paired last, stable");
+    assert.deepStrictEqual(fake.map((x) => x.id),
+      ["paired1", "unpaired1", "paired2", "unpaired2"],
+      "ordering does not mutate input");
+    const ordered = await _test.parseSpawnText(
+      "### Pikachu\nIV100 (15/15/15) LV20 CP500\n25.03300,121.56540\n" +
+      "### Eevee\nIV100 (15/15/15) LV20 CP600\n" +
+      "### Squirtle\nIV100 (15/15/15) LV20 CP400\n53.01662,-2.26888\n" +
+      "### Bulbasaur\nIV100 (15/15/15) LV20 CP700",
+      Date.now(), "");
+    const heads = ordered.texts.map((t) => t.split("\n")[0]);
+    assert.ok(heads[0].includes("伊布") && heads[1].includes("妙蛙種子") &&
+      heads[2].includes("皮卡丘") && heads[3].includes("傑尼龜"),
+      "LINE output order unmatched first: " + JSON.stringify(heads));
+    assert.ok(ordered.texts[0].endsWith("座標未提供") &&
+      ordered.texts[3].endsWith("53.01662,-2.26888"),
+      "ordered texts keep coords: " + JSON.stringify(ordered.texts));
+    console.log("multi-spawn order unmatched-first regression ✓");
   }
   console.log("\nALL TESTS PASSED");
 })().catch((e) => {
