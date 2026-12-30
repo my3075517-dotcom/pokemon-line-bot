@@ -1395,7 +1395,22 @@ async function postEvent(text, replyToken, userId) {
       postcode: "OL4 3BN", country: "United Kingdom",
       country_code: "gb" },
   }]]);
+  // Oldham 單獨正查（Nominatim 實查形狀）：Metropolitan Borough
+  // 大框候選排在 town 小框前面，兩者地名段同分。舊邏輯同分取第一
+  // 個 → 選到 borough 大框（lat 跨 0.133°、lon 跨 0.276°，超過父段
+  // 救回的鎮級小框上限）→ Lees 座標被拒。必須偏好 town 小框。
+  // borough 範圍取 Oldham Council 公布 extent
+  // （lat 53.491139–53.624244、lon -2.185922–-1.909621）。
   SEARCH.push(["Oldham", [{
+    lat: "53.5443", lon: "-2.1192",
+    display_name: "Metropolitan Borough of Oldham, " +
+      "Greater Manchester, England, United Kingdom",
+    boundingbox: ["53.491139", "53.624244", "-2.185922", "-1.909621"],
+    name: "Metropolitan Borough of Oldham", addresstype: "borough",
+    address: { borough: "Oldham",
+      state_district: "Greater Manchester", state: "England",
+      country: "United Kingdom", country_code: "gb" },
+  }, {
     lat: "53.5415797", lon: "-2.1147831",
     display_name: "Oldham, Greater Manchester, England, " +
       "OL1 1HE, United Kingdom",
@@ -1405,6 +1420,15 @@ async function postEvent(text, replyToken, userId) {
       state: "England", postcode: "OL1 1HE",
       country: "United Kingdom", country_code: "gb" },
   }]]);
+  // 舊版 fwd: 快取裡已存的 borough 大框（候選偏好修正前選錯的結果）：
+  // 快取版本 bump 後不可再讀到它，否則修好候選排序也救不回來。
+  redisStore.set("fwd:GB|Oldham", JSON.stringify({
+    lat: 53.5443, lon: -2.1192,
+    bbox: [53.491139, 53.624244, -2.185922, -1.909621],
+    displayName: "Metropolitan Borough of Oldham, " +
+      "Greater Manchester, England, United Kingdom",
+    addresstype: "borough", countryCode: "GB",
+  }));
   const dragonairLees =
     "### Dragonair\n" +
     "IV100 (A15/D15/S15)\nCP 1000 LV 35\n" +
@@ -1421,6 +1445,12 @@ async function postEvent(text, replyToken, userId) {
   assert.ok(reply.messages[0].text.endsWith("53.51236,-2.08325"),
     "Dragonair coord last line");
   console.log("Dragonair Lees/Oldham parent-town bbox paired ✓");
+  // 正查結果寫入新版快取鍵，且選到的是 town 小框不是 borough 大框
+  await new Promise((r) => setTimeout(r, 10));
+  const fwdOldham = JSON.parse(redisStore.get("fwd2:GB|Oldham") || "null");
+  assert.ok(fwdOldham && fwdOldham.addresstype === "town",
+    "fwd2 cache holds Oldham town, not borough: " +
+    JSON.stringify(fwdOldham));
 
   // 同原文嚴格反例：座標換到 Manchester 市中心（同屬 Greater
   // Manchester、共享上層段，但不在 Oldham 鎮框內）→ 不硬配，
@@ -2352,7 +2382,7 @@ async function postEvent(text, replyToken, userId) {
     _test.forwardMemoryCache.clear();
     redisStore.delete("geo:43.63090,1.03890");
     for (const k of [...redisStore.keys()]) {
-      if (k.startsWith("fwd:")) redisStore.delete(k);
+      if (k.startsWith("fwd")) redisStore.delete(k);
     }
     nominatimCalls = 0;
     searchCalls = 0;
@@ -2485,7 +2515,7 @@ async function postEvent(text, replyToken, userId) {
       _test.forwardMemoryCache.clear();
       redisStore.delete("geo:35.07265,-80.76360");
       for (const k of [...redisStore.keys()]) {
-        if (k.startsWith("fwd:")) redisStore.delete(k);
+        if (k.startsWith("fwd")) redisStore.delete(k);
       }
       const reply = await postEvent(swadloon, "token-weddington", "Uwedd");
       const all = reply.messages.map((m) => m.text).join("\n");
