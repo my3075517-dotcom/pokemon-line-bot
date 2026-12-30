@@ -1364,6 +1364,119 @@ async function postEvent(text, replyToken, userId) {
     console.log("South Slavic Grad/Opština admin prefix norm ✓");
   }
 
+  // 英國村＋鎮父段框（2026-12-30 Dragonair 例）：原文
+  // Lees, Oldham, United Kingdom、座標 53.51236,-2.08325
+  // 反查在 Lincoln Close, Hurst Cross, Ashton-under-Lyne, Tameside,
+  // Greater Manchester，Lees／Oldham 一段都對不上，且在 Lees 村
+  // 節點小框（lat 53.518–53.558）南邊外側；只寫 Oldham 時座標
+  // 本來就在 Oldham 鎮框內。組合正查確認 Lees 上層是 Oldham、
+  // 父段 Oldham 鎮級小框包含座標、兩邊共享上層 Greater
+  // Manchester → 照配（### 格式、非 Pokedex100 邊境例外），
+  // 顯示照原文 Lees, Oldham。
+  GEO["53.51236,-2.08325"] = {
+    display_name: "Lincoln Close, Hurst Cross, Ashton-under-Lyne, " +
+      "Tameside, Greater Manchester, England, OL6 8BS, United Kingdom",
+    address: {
+      road: "Lincoln Close", suburb: "Hurst Cross",
+      town: "Ashton-under-Lyne", city: "Tameside",
+      state_district: "Greater Manchester", state: "England",
+      postcode: "OL6 8BS", country: "United Kingdom",
+      country_code: "gb",
+    },
+  };
+  SEARCH.push(["Lees", [{
+    lat: "53.5382578", lon: "-2.0733461",
+    display_name: "Lees, Oldham, Greater Manchester, England, " +
+      "OL4 3BN, United Kingdom",
+    boundingbox: ["53.5182578", "53.5582578", "-2.0933461", "-2.0533461"],
+    name: "Lees", addresstype: "village",
+    address: { village: "Lees", city: "Oldham",
+      state_district: "Greater Manchester", state: "England",
+      postcode: "OL4 3BN", country: "United Kingdom",
+      country_code: "gb" },
+  }]]);
+  SEARCH.push(["Oldham", [{
+    lat: "53.5415797", lon: "-2.1147831",
+    display_name: "Oldham, Greater Manchester, England, " +
+      "OL1 1HE, United Kingdom",
+    boundingbox: ["53.5015797", "53.5815797", "-2.1547831", "-2.0747831"],
+    name: "Oldham", addresstype: "town",
+    address: { town: "Oldham", state_district: "Greater Manchester",
+      state: "England", postcode: "OL1 1HE",
+      country: "United Kingdom", country_code: "gb" },
+  }]]);
+  const dragonairLees =
+    "### Dragonair\n" +
+    "IV100 (A15/D15/S15)\nCP 1000 LV 35\n" +
+    "🇬🇧 Lees, Oldham, United Kingdom\n" +
+    "53.51236,-2.08325";
+  reply = await postEvent(dragonairLees, "token-dragonair-lees", "Ulees");
+  text = reply.messages.map((m) => m.text).join("\n");
+  console.log("--- Dragonair Lees, Oldham ---\n" + text);
+  assert.ok(text.includes("#0148 哈克龍"), "Dragonair zh: " + text);
+  assert.ok(/🇬🇧 Lees, Oldham  𝑼𝑻𝑪(\+1)?/.test(text),
+    "Dragonair place+utc: " + text);
+  assert.ok(!text.includes("座標未提供"), "Dragonair coord paired");
+  assert.ok(!text.includes("對不起來"), "Dragonair no mismatch note");
+  assert.ok(reply.messages[0].text.endsWith("53.51236,-2.08325"),
+    "Dragonair coord last line");
+  console.log("Dragonair Lees/Oldham parent-town bbox paired ✓");
+
+  // 同原文嚴格反例：座標換到 Manchester 市中心（同屬 Greater
+  // Manchester、共享上層段，但不在 Oldham 鎮框內）→ 不硬配，
+  // 共享郡段本身不放行。
+  GEO["53.48080,-2.24260"] = {
+    display_name: "Manchester, Greater Manchester, England, " +
+      "M2 5DB, United Kingdom",
+    address: {
+      city: "Manchester", state_district: "Greater Manchester",
+      state: "England", postcode: "M2 5DB",
+      country: "United Kingdom", country_code: "gb",
+    },
+  };
+  reply = await postEvent(
+    dragonairLees.replace("53.51236,-2.08325", "53.48080,-2.24260"),
+    "token-dragonair-manchester", "Ulees2"
+  );
+  const dragonairWrongSpawn = reply.messages
+    .map((m) => m.text).find((t) => t.includes("#0148")) || "";
+  text = reply.messages.map((m) => m.text).join("\n");
+  assert.ok(dragonairWrongSpawn.includes("座標未提供"),
+    "Manchester coord not force-paired to Dragonair: " + text);
+  assert.ok(!dragonairWrongSpawn.includes("53.48080,-2.24260"),
+    "wrong coord not in Dragonair block");
+  assert.ok(text.includes("對不起來"), "Dragonair Manchester mismatch note");
+  console.log("Dragonair Manchester coord strict reject ✓");
+
+  // 多筆不串配：Lees 哈克龍（父段框救回）＋Ashton 皮卡丘
+  // （段對上）各配各的座標，救回分數不搶段對上的座標。
+  GEO["53.48654,-2.09869"] = {
+    display_name: "Ashton-under-Lyne, Tameside, Greater Manchester, " +
+      "England, OL6 7TZ, United Kingdom",
+    address: {
+      town: "Ashton-under-Lyne", city: "Tameside",
+      state_district: "Greater Manchester", state: "England",
+      postcode: "OL6 7TZ", country: "United Kingdom",
+      country_code: "gb",
+    },
+  };
+  reply = await postEvent(
+    dragonairLees + "\n" +
+    "### Pikachu\nIV100 (A15/D15/S15)\nCP 500 LV 35\n" +
+    "🇬🇧 Ashton-under-Lyne, Tameside, United Kingdom\n" +
+    "53.48654,-2.09869",
+    "token-dragonair-lees-multi", "Ulees3"
+  );
+  const leesSpawn = reply.messages
+    .map((m) => m.text).find((t) => t.includes("#0148")) || "";
+  const ashtonSpawn = reply.messages
+    .map((m) => m.text).find((t) => t.includes("#0025")) || "";
+  assert.ok(leesSpawn.endsWith("53.51236,-2.08325"),
+    "multi Lees keeps own coord: " + leesSpawn);
+  assert.ok(ashtonSpawn.endsWith("53.48654,-2.09869"),
+    "multi Ashton keeps own coord: " + ashtonSpawn);
+  console.log("Dragonair Lees + Ashton multi no cross-pair ✓");
+
   // LVL 格式多筆：逐筆分開、等級/CP/地名/座標不串
   reply = await postEvent(
     "<a:206:1015931686896287785> **Dunsparce** <:Normal:700344260280451123> 💯 " +
