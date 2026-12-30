@@ -461,21 +461,46 @@ async function cachedReverseGeocode(co, timeoutMs) {
   return geo || null;
 }
 
-// 正查 fetcher（原文地點距離驗證）：記憶體 → Redis fwd:CC|query
-// → Nominatim search
+// 正查 fetcher（原文地點距離驗證）：記憶體 → Redis fwd2:CC|query
+// → Nominatim search。快取鍵版本 fwd2（2026-12-30 bump）：舊 fwd:
+// 存的是候選偏好修正前選到的結果（如 Oldham 選到 Metropolitan
+// Borough 大框而非 town 小框），30 天 TTL 內會一直救不回來，
+// bump 後舊鍵自然過期、不再讀。
+const FORWARD_CACHE_PREFIX = "fwd2:";
+// geo log：正查選到哪個候選（類型／框跨度／來源）寫進 Vercel log，
+// 配對被拒時可直接看出是選錯候選、框太大還是快取舊值，不用猜。
+function logGeoForward(query, countryCode, source, point) {
+  try {
+    const bb = point && point.bbox;
+    console.log("[geo] fwd " + JSON.stringify({
+      q: query, cc: countryCode || "", src: source,
+      type: (point && point.addresstype) || null,
+      display: (point && point.displayName) || null,
+      bboxSpan: bb && bb.length === 4
+        ? [+(bb[1] - bb[0]).toFixed(4), +(bb[3] - bb[2]).toFixed(4)]
+        : null,
+    }));
+  } catch (e) { /* log 失敗不影響解析 */ }
+}
 async function cachedForwardGeocode(query, countryCode, timeoutMs) {
   const key = (countryCode || "") + "|" + query;
-  if (forwardMemoryCache.has(key)) return forwardMemoryCache.get(key);
-  const cached = await cachedJson("fwd:" + key);
+  if (forwardMemoryCache.has(key)) {
+    const hit = forwardMemoryCache.get(key);
+    logGeoForward(query, countryCode, "memory", hit);
+    return hit;
+  }
+  const cached = await cachedJson(FORWARD_CACHE_PREFIX + key);
   if (cached) {
     forwardMemoryCache.set(key, cached);
+    logGeoForward(query, countryCode, "redis", cached);
     return cached;
   }
   const point = await raceTimeout(parser.forwardGeocode(query, countryCode),
     timeoutMs != null ? timeoutMs : GEO_PER_REQUEST_MS);
+  logGeoForward(query, countryCode, "nominatim", point);
   if (point) {
     forwardMemoryCache.set(key, point);
-    storeJson("fwd:" + key, point);
+    storeJson(FORWARD_CACHE_PREFIX + key, point);
   }
   return point || null;
 }
