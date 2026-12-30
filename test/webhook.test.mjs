@@ -3317,7 +3317,7 @@ async function postEvent(text, replyToken, userId) {
       assert.ok(!parser.placeSegAlias[k], "ambiguous/chain not in table: " + k);
     const cases = [
       ["🇰🇮 Apaiang, Kiribati", "KI", [["Abaiang", "city"]]],
-      ["🇰🇮 Tabueran, Kiribati", "KI", [["Fanning", "city"]]],
+      ["🇰🇮 Tabueran, Kiribati", "KI", [["Fanning Island", "city"]]],
       ["🇰🇮 CXI, Kiribati", "KI", [["Christmas Island", "city"]]],
       ["🇳🇿 Wharekauri, New Zealand", "NZ", [["Chatham", "city"]]],
       ["🇳🇿 Hamutana, New Zealand", "NZ", [["Hamilton", "city"]]],
@@ -3438,6 +3438,168 @@ async function postEvent(text, replyToken, userId) {
       assert.ok(!parsed.spawns[1].coord, place + " other not force-paired");
     }
     console.log("Round10 US place alias pairing ✓");
+  }
+
+  // 41) 第11輪：西→東 UTC-12→+14 系統掃描（2026-12-30）：
+  //     Baker/Howland（UTC-12）起，各時區帶行政前後綴
+  //     （Stadt/Gemeente/Kommune/Obec/Gorod/Kota/Tinh/Barangay/
+  //     Mkoa/Woreda/Ostan/Muhafazat…）、格/屬格（Helsingin/
+  //     Københavns/Warszawy/Prahy/Athinaion/Qahirah…）與
+  //     「行政詞+of/de/di/do/da/ng/wa/ya」片語代表例配對，
+  //     另一隻不硬配；島名/方向/聖人區別字嚴格守衛，
+  //     Baker≠Baker Island、New York≠York、Saint Louis≠Louis 等
+  //     同名異地不互相配，裸 christmas/rok/cabra/gta 不收。
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    assert.ok(Object.keys(parser.placeSegAlias).length >= 21160,
+      "round11 alias table, got " + Object.keys(parser.placeSegAlias).length);
+    for (const k of ["christmas", "rok", "cabra", "gta", "tabora", "salon", "martina"])
+      assert.ok(!parser.placeSegAlias[k], "ambiguous/chain not in table: " + k);
+    const cases = [
+      // UTC-12 Baker/Howland、-11~-9 太平洋/阿拉斯加
+      ["🇺🇲 Baker Island, United States Minor Outlying Islands", "UM", [["Baker Island", "city"]]],
+      ["🇺🇲 Howland Island, United States Minor Outlying Islands", "UM", [["Howland Island", "city"]]],
+      ["🇺🇲 Baker Island National Wildlife Refuge, United States Minor Outlying Islands", "UM", [["Baker Island", "city"]]],
+      ["🇺🇲 New Nantucket, United States Minor Outlying Islands", "UM", [["Baker Island", "city"]]],
+      ["🇺🇲 Ulukou, United States Minor Outlying Islands", "UM", [["Howland Island", "city"]]],
+      ["🇦🇸 Pago Pago, American Samoa", "AS", [["Pago Pago", "city"]]],
+      ["🇺🇸 Big Island, Hawaii, United States", "US", [["Hawaii Island", "city"], ["Hawaii", "state"]]],
+      ["🇺🇸 Mat-Su, Alaska, United States", "US", [["Matanuska-Susitna Borough", "city"], ["Alaska", "state"]]],
+      // UTC-8~-5 北美/墨西哥/加勒比/安地斯
+      ["🇨🇦 Greater Vancouver, British Columbia, Canada", "CA", [["Metro Vancouver", "city"], ["British Columbia", "state"]]],
+      ["🇲🇽 Ciudad de Tijuana, Baja California, Mexico", "MX", [["Tijuana", "city"], ["Baja California", "state"]]],
+      ["🇲🇽 Alcaldía de Coyoacán, Ciudad de México, Mexico", "MX", [["Coyoacán", "city"], ["Mexico City", "state"]]],
+      ["🇨🇴 Distrito Capital de Bogotá, Colombia", "CO", [["Bogotá", "city"]]],
+      ["🇵🇦 Corregimiento de Bella Vista, Panamá, Panama", "PA", [["Bella Vista", "city"], ["Panama", "state"]]],
+      // UTC-4~-1 南美/大西洋
+      ["🇨🇱 Región Metropolitana de Santiago, Chile", "CL", [["Santiago Metropolitan Region", "state"]]],
+      ["🇧🇷 Cidade de São Paulo, Brasil", "BR", [["São Paulo", "city"]]],
+      ["🇦🇷 Ciudad Autónoma de Buenos Aires, Argentina", "AR", [["Buenos Aires", "city"]]],
+      ["🇵🇹 Região Autónoma dos Açores, Portugal", "PT", [["Azores", "state"]]],
+      // UTC0~+2 西歐/中歐/北歐/東歐/南非
+      ["🇯🇪 Parish of St Helier, Jersey", "JE", [["Saint Helier", "city"]]],
+      ["🇬🇧 Outer Hebrides, Scotland, United Kingdom", "GB", [["Western Isles", "state"], ["Scotland", "state"]]],
+      ["🇫🇷 Ville de Paris, France", "FR", [["Paris", "city"]]],
+      ["🇩🇪 Stadt München, Bayern, Germany", "DE", [["Munich", "city"], ["Bavaria", "state"]]],
+      ["🇩🇪 Landkreis München, Bayern, Germany", "DE", [["Munich", "city"], ["Bavaria", "state"]]],
+      ["🇮🇹 Comune di Roma, Lazio, Italy", "IT", [["Rome", "city"], ["Lazio", "state"]]],
+      ["🇪🇸 Ciudad de Madrid, Spain", "ES", [["Madrid", "city"]]],
+      ["🇳🇱 Gemeente Amsterdam, Noord-Holland, Netherlands", "NL", [["Amsterdam", "city"], ["North Holland", "state"]]],
+      ["🇩🇰 Københavns Kommune, Denmark", "DK", [["Copenhagen", "city"]]],
+      ["🇸🇪 Stockholms stad, Sweden", "SE", [["Stockholm", "city"]]],
+      ["🇫🇮 Helsingin kaupunki, Finland", "FI", [["Helsinki", "city"]]],
+      ["🇵🇱 Warszawy, Poland", "PL", [["Warsaw", "city"]]],
+      ["🇨🇿 Prahy, Czech Republic", "CZ", [["Prague", "city"]]],
+      ["🇭🇺 Budapest Főváros, Hungary", "HU", [["Budapest", "city"]]],
+      ["🇷🇴 Municipiul București, Romania", "RO", [["Bucharest", "city"]]],
+      ["🇬🇷 Dimos Athinaion, Greece", "GR", [["Athens", "city"]]],
+      ["🇳🇬 State of Lagos, Nigeria", "NG", [["Lagos", "state"]]],
+      ["🇿🇦 City of Cape Town Metropolitan Municipality, South Africa", "ZA", [["Cape Town", "city"]]],
+      // UTC+3~+6 中東/東非/中亞/南亞
+      ["🇹🇷 İstanbul Büyükşehir Belediyesi, Turkey", "TR", [["Istanbul", "city"]]],
+      ["🇪🇬 Muhafazat al Qahirah, Egypt", "EG", [["Cairo", "city"]]],
+      ["🇦🇪 Imarat Dubayy, United Arab Emirates", "AE", [["Dubai", "city"]]],
+      ["🇦🇪 Imarat Abu Zaby, United Arab Emirates", "AE", [["Abu Dhabi", "city"]]],
+      ["🇰🇪 Kaunti ya Nairobi, Kenya", "KE", [["Nairobi", "city"]]],
+      ["🇹🇿 Mkoa wa Dar es Salaam, Tanzania", "TZ", [["Dar es Salaam", "city"]]],
+      ["🇮🇷 Ostan-e Tehran, Iran", "IR", [["Tehran", "city"]]],
+      ["🇦🇫 Wilayat-e Kabul, Afghanistan", "AF", [["Kabul", "city"]]],
+      ["🇺🇿 Toshkent shahri, Uzbekistan", "UZ", [["Tashkent", "city"]]],
+      ["🇳🇵 Kathmandu Mahanagarpalika, Nepal", "NP", [["Kathmandu", "city"]]],
+      ["🇧🇩 Zila Dhaka, Bangladesh", "BD", [["Dhaka", "city"]]],
+      // UTC+6:30~+9 緬甸/東南亞/東亞
+      ["🇲🇲 Taing Yangon, Myanmar", "MM", [["Yangon", "city"]]],
+      ["🇹🇭 Amphoe Mueang Chiang Mai, Thailand", "TH", [["Chiang Mai", "city"]]],
+      ["🇮🇩 Kota Bandung, Jawa Barat, Indonesia", "ID", [["Bandung", "city"], ["West Java", "state"]]],
+      ["🇲🇾 Bandaraya Kuala Lumpur, Malaysia", "MY", [["Kuala Lumpur", "city"]]],
+      ["🇻🇳 Thanh pho Ho Chi Minh, Vietnam", "VN", [["Ho Chi Minh City", "city"]]],
+      ["🇻🇳 Quan 1, Ho Chi Minh City, Vietnam", "VN", [["District 1", "city"], ["Ho Chi Minh City", "state"]]],
+      ["🇰🇭 Krong Siem Reab, Cambodia", "KH", [["Siem Reap", "city"]]],
+      ["🇵🇭 Lungsod ng Maynila, Philippines", "PH", [["Manila", "city"]]],
+      ["🇹🇼 Xinyi Qu, Taipei, Taiwan", "TW", [["Xinyi District", "city"], ["Taipei", "state"]]],
+      ["🇯🇵 Shinjuku-ku, Tokyo, Japan", "JP", [["Shinjuku", "city"], ["Tokyo", "state"]]],
+      ["🇰🇷 Gangnam-gu, Seoul, South Korea", "KR", [["Gangnam", "city"], ["Seoul", "state"]]],
+      // UTC+9:30~+14 澳洲/紐西蘭/太平洋
+      ["🇦🇺 Brisbane City Council, Queensland, Australia", "AU", [["Brisbane", "city"], ["Queensland", "state"]]],
+      ["🇳🇿 Auckland Council, New Zealand", "NZ", [["Auckland", "city"]]],
+      ["🇫🇯 Suva City Council, Fiji", "FJ", [["Suva", "city"]]],
+      ["🇳🇨 Province des Îles Loyauté, New Caledonia", "NC", [["Loyalty Islands", "state"]]],
+      ["🇰🇮 Kiritimati Island, Kiribati", "KI", [["Christmas Island", "city"]]],
+      ["🇰🇮 Tabuaeran, Kiribati", "KI", [["Fanning Island", "city"]]],
+    ];
+    for (const [place, cc, names] of cases) {
+      const text =
+        "### Aggron <:femalesign:1>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 32 · <:power:5> 2657\n" +
+        place + "\n" +
+        "### Crobat <:malesign:7>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 7 · <:power:5> 516\n" +
+        "🇫🇷 Bonneville, Haute-Savoie, France\n" +
+        "10.00000,20.00000";
+      const parsed = parser.parseAll(text);
+      parsed.coords[0].geo = {
+        countryCode: cc, country: "", state: "", stateCode: "",
+        city: names[0][0], road: "",
+        names: names.map(([name, kind]) => ({
+          name, kind, weight: kind === "city" ? 20000 : 5000,
+        })),
+      };
+      const mismatched = parser.assignCoords(parsed.spawns, parsed.coords);
+      assert.strictEqual(mismatched.length, 0, place + " coord not mismatched");
+      assert.ok(parsed.spawns[0].coord, place + " paired via round11 alias/prefix");
+      assert.ok(!parsed.spawns[1].coord, place + " other not force-paired");
+    }
+    // 嚴格守衛：區別字不同就是不同地點，不靠子字串硬配
+    for (const [a, b] of [
+      ["Baker", "Baker Island"], ["Baker City", "Baker Island"],
+      ["Howland", "Howland Island"], ["Baker Island", "Howland Island"],
+      ["Wake", "Wake Island"], ["Jarvis", "Jarvis Island"],
+      ["Fanning", "Fanning Island"], ["Midway", "Midway Atoll"],
+      ["Palmyra", "Palmyra Atoll"], ["Johnston", "Johnston Atoll"],
+      ["Kingman", "Kingman Reef"], ["Christmas", "Christmas Island"],
+      ["Washington", "Washington Island"], ["Victoria", "Victoria Island"],
+      ["Hawaii", "Hawaii Island"], ["Auckland", "Auckland Islands"],
+      ["Hamilton", "Hamilton Island"], ["Flinders", "Flinders Island"],
+      ["Smith", "Smith Island"], ["James", "James Island"],
+      ["Long", "Long Island"], ["New York", "York"],
+      ["North Carolina", "Carolina"], ["West Virginia", "Virginia"],
+      ["Saint Louis", "Louis"], ["San Marcos", "Marcos"],
+      ["Fort Worth", "Worth"], ["Port Arthur", "Arthur"],
+      ["Mount Vernon", "Vernon"], ["District of Columbia", "Columbia"],
+      ["State of Mexico", "Mexico"], ["State of Mexico", "Mexico City"],
+      ["British Columbia", "Columbia"], ["Kota Kinabalu", "Kinabalu"],
+      ["Rancho Santa Margarita", "Santa Margarita"],
+      ["Guinea-Bissau", "Guinea"], ["District Heights", "Heights"],
+      ["State College", "College"], ["City Island", "Island"],
+      ["Town Creek", "Creek"], ["County Line", "Line"],
+      ["Village Green", "Green"], ["Holmes Chapel", "Brereton"],
+      ["Novi Grad", "Novi Sad"],
+    ]) assert.ok(!parser.placeSegMatch(a, b), a + " !~ " + b);
+    // 群島專名基底仍可對上完整形、單複數等價
+    for (const [a, b] of [
+      ["Galapagos", "Galapagos Islands"], ["Azores", "Azores Islands"],
+      ["Faroe", "Faroe Islands"], ["Efate", "Efate Island"],
+      ["Funafuti", "Funafuti Atoll"], ["Tongatapu", "Tongatapu Island"],
+      ["Bali", "Bali Island"], ["Sylvania Waters", "Sylvania"],
+      ["Baker Island", "Baker Islands"], ["Midway Atoll", "Midway Atolls"],
+    ]) assert.ok(parser.placeSegMatch(a, b), a + " ~ " + b);
+    // Baker/Howland UTC-12 顯示與國旗
+    for (const [place, lat, lon] of [
+      ["Baker Island", "0.19360", "-176.47690"],
+      ["Howland Island", "0.81130", "-176.61770"],
+    ]) {
+      const parsed = parser.parseAll(
+        "### Pikachu <:femalesign:1>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 20 · <:power:5> 600\n" +
+        "🇺🇲 " + place + ", United States Minor Outlying Islands\n" +
+        lat + "," + lon);
+      parsed.spawns[0].coord = parsed.coords[0];
+      const out = parser.formatSpawn(parsed.spawns[0], "");
+      assert.ok(out.includes("🇺🇲 " + place), place + " flag: " + out);
+      assert.ok(out.includes("𝑼𝑻𝑪-12"), place + " tz UTC-12: " + out);
+    }
+    console.log("Round11 west-to-east UTC-12 to +14 place alias/prefix/suffix + strict island guard ✓");
   }
 
   // 下雪天氣加成符號 ⛄️（冰屬性圖示仍 ❄️）、雨天 ☔️（水屬性仍 💧）
