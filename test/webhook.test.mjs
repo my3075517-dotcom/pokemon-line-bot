@@ -1275,6 +1275,95 @@ async function postEvent(text, replyToken, userId) {
   assert.ok(text.includes("對不起來"), "Audino mismatch note");
   console.log("Audino Jerusalem coord strict reject ✓");
 
+  // 塞爾維亞行政前綴（2026-12-30 Ampharos 例）：原文
+  // Filmski Grad, Grad Beograd, Serbia、座標 44.7317,20.43123
+  // 反查在 Kneževac／Rakovica（同屬 City of Belgrade），
+  // Filmski Grad 正查小框（lat 44.741–44.761）在座標北邊、座標在框外。
+  // Grad Beograd 是「市＋地名」行政寫法，須對上反查 county
+  // City of Belgrade（grad beograd→beograd→belgrade），
+  // 靠郡段對上照配，不靠距離、不用邊境例外；顯示照原文。
+  GEO["44.73170,20.43123"] = {
+    display_name: "Кнежевац, Другог септембра, Kneževac, Rakovica, " +
+      "Rakovica Urban Municipality, City of Belgrade, Central Serbia, " +
+      "11136, Serbia",
+    address: {
+      road: "Другог септембра", quarter: "Kneževac", suburb: "Rakovica",
+      city: "Rakovica Urban Municipality", county: "City of Belgrade",
+      state: "Central Serbia", postcode: "11136",
+      country: "Serbia", country_code: "rs",
+    },
+  };
+  SEARCH.push(["Filmski Grad", [{
+    lat: "44.7510004", lon: "20.4322005",
+    display_name: "Filmski grad, Cerak, Belgrade (Čukarica), " +
+      "Cukarica Urban Municipality, City of Belgrade, Central Serbia, " +
+      "11135, Serbia",
+    boundingbox: ["44.7410004", "44.7610004", "20.4222005", "20.4422005"],
+    name: "Filmski grad",
+    address: { suburb: "Filmski grad", city: "Belgrade",
+      county: "City of Belgrade", state: "Central Serbia",
+      country: "Serbia", country_code: "rs" },
+  }]]);
+  const ampharosBelgrade =
+    "### Ampharos\n" +
+    "🇷🇸 Filmski Grad, Grad Beograd, Serbia\n" +
+    "44.7317,20.43123";
+  reply = await postEvent(ampharosBelgrade, "token-ampharos-beograd",
+    "Uampharos");
+  text = reply.messages.map((m) => m.text).join("\n");
+  console.log("--- Ampharos Filmski Grad ---\n" + text);
+  assert.ok(text.includes("#0181 電龍"), "Ampharos zh: " + text);
+  assert.ok(/🇷🇸 Filmski Grad, Grad Beograd  𝑼𝑻𝑪\+[12]/.test(text),
+    "Ampharos place+utc: " + text);
+  assert.ok(!text.includes("座標未提供"), "Ampharos coord paired");
+  assert.ok(!text.includes("對不起來"), "Ampharos no mismatch note");
+  assert.ok(reply.messages[0].text.endsWith("44.73170,20.43123"),
+    "Ampharos coord last line, 5dp padded");
+  console.log("Ampharos Filmski Grad/Grad Beograd paired ✓");
+
+  // 同原文嚴格反例：座標換到 Novi Sad（同國、City of Novi Sad，
+  // 段全對不上且在 Filmski Grad 正查框外）→ 不硬配
+  GEO["45.26710,19.83350"] = {
+    display_name: "Novi Sad, City of Novi Sad, South Bačka District, " +
+      "Vojvodina, Serbia",
+    address: {
+      city: "Novi Sad", county: "City of Novi Sad",
+      state: "Vojvodina", country: "Serbia", country_code: "rs",
+    },
+  };
+  reply = await postEvent(
+    ampharosBelgrade.replace("44.7317,20.43123", "45.2671,19.8335"),
+    "token-ampharos-novi-sad", "Uampharos2"
+  );
+  text = reply.messages.map((m) => m.text).join("\n");
+  const ampharosWrongSpawn = reply.messages
+    .map((m) => m.text).find((t) => t.includes("#0181")) || "";
+  assert.ok(ampharosWrongSpawn.includes("座標未提供"),
+    "Novi Sad coord not force-paired to Ampharos: " + text);
+  assert.ok(!ampharosWrongSpawn.includes("45.26710,19.83350"),
+    "wrong coord not in Ampharos block");
+  assert.ok(text.includes("對不起來"), "Ampharos mismatch note");
+  console.log("Ampharos Novi Sad coord strict reject ✓");
+
+  // 南斯拉夫行政前綴同系統寫法＋段尾 Grad 不剝（Novi Grad≠Novi Sad）
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    assert.strictEqual(parser.placeSegNorm("Grad Beograd"), "belgrade");
+    assert.strictEqual(parser.placeSegNorm("Grad Sarajevo"), "sarajevo");
+    assert.strictEqual(parser.placeSegNorm("Grad Skopje"), "skopje");
+    assert.strictEqual(parser.placeSegNorm("Glavni grad Podgorica"),
+      "podgorica");
+    assert.strictEqual(parser.placeSegNorm("Mestna občina Ljubljana"),
+      "ljubljana");
+    assert.strictEqual(parser.placeSegNorm("Gradska opština Rakovica"),
+      "rakovica");
+    assert.strictEqual(parser.placeSegNorm("Filmski Grad"), "filmski grad");
+    assert.ok(!parser.placeSegMatch("Novi Grad", "Novi Sad"),
+      "trailing Grad is part of the name, Novi Grad must not match Novi Sad");
+    console.log("South Slavic Grad/Opština admin prefix norm ✓");
+  }
+
   // LVL 格式多筆：逐筆分開、等級/CP/地名/座標不串
   reply = await postEvent(
     "<a:206:1015931686896287785> **Dunsparce** <:Normal:700344260280451123> 💯 " +
