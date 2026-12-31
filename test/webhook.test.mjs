@@ -1599,6 +1599,132 @@ async function postEvent(text, replyToken, userId) {
   assert.ok(text.includes("對不起來"), "Blastoise mismatch note");
   console.log("Blastoise Groningen coord strict reject ✓");
 
+  // 英格蘭 unitary 禮儀郡（2026-12-31 Mesprit 例）：原文
+  // Water Eaton, Milton Keynes, United Kingdom、座標
+  // 51.95202,-0.6987。反查在 Great Brickhill, Buckinghamshire，
+  // Water Eaton／Milton Keynes 一段都對不上；組合正查 display
+  // 為 Water Eaton, …, Milton Keynes, City of Milton Keynes
+  // （county 欄是 unitary 本身、禮儀郡 Buckinghamshire 不出現），
+  // 座標在 Water Eaton 合成小框（lat 51.9688–52.0088）與
+  // Milton Keynes 城市框（lat 51.9699–52.1026，跨度
+  // 0.133°×0.223° 超過父段小框上限）南緣外約 1.9 公里，
+  // 父段框包含＋共享上層段都救不回。禮儀郡路徑：組合 display
+  // 確認小地名在 City of Milton Keynes 下、反查 county 正是其
+  // 禮儀郡 Buckinghamshire、座標貼著兩框邊緣 → 照配（### 格式、
+  // 非 Pokedex100 邊境例外），顯示照原文 Water Eaton, Milton Keynes。
+  GEO["51.95202,-0.69870"] = {
+    display_name: "Three Locks Golf Club, Ivy Lane, Bragenham, " +
+      "Great Brickhill, Buckinghamshire, England, MK17 9BH, " +
+      "United Kingdom",
+    address: {
+      road: "Ivy Lane", suburb: "Great Brickhill",
+      hamlet: "Bragenham", county: "Buckinghamshire",
+      state: "England", postcode: "MK17 9BH",
+      country: "United Kingdom", country_code: "gb",
+    },
+  };
+  SEARCH.push(["Water Eaton", [{
+    lat: "51.988816", lon: "-0.7218508",
+    display_name: "Water Eaton, Bletchley and Fenny Stratford, " +
+      "Fenny Stratford, Milton Keynes, City of Milton Keynes, " +
+      "England, MK2 3RP, United Kingdom",
+    boundingbox: ["51.968816", "52.008816", "-0.7418508", "-0.7018508"],
+    name: "Water Eaton", addresstype: "suburb",
+    address: { suburb: "Water Eaton", town: "Fenny Stratford",
+      city: "Milton Keynes", county: "City of Milton Keynes",
+      state: "England", postcode: "MK2 3RP",
+      country: "United Kingdom", country_code: "gb" },
+  }]]);
+  SEARCH.push(["Milton Keynes", [{
+    lat: "52.0406502", lon: "-0.7594092",
+    display_name: "Milton Keynes, City of Milton Keynes, England, " +
+      "United Kingdom",
+    boundingbox: ["51.969853", "52.1025671", "-0.8630339", "-0.6402005"],
+    name: "Milton Keynes", addresstype: "city",
+    address: { city: "Milton Keynes", county: "City of Milton Keynes",
+      state: "England", country: "United Kingdom",
+      country_code: "gb" },
+  }]]);
+  const mespritWaterEaton =
+    "### Mesprit\n" +
+    "IV100 (A15/D15/S15)\nCP 1000 LV 35\n" +
+    "🇬🇧 Water Eaton, Milton Keynes, United Kingdom\n" +
+    "51.95202,-0.6987";
+  reply = await postEvent(mespritWaterEaton, "token-mesprit-water-eaton",
+    "Umesprit");
+  text = reply.messages.map((m) => m.text).join("\n");
+  console.log("--- Mesprit Water Eaton, Milton Keynes ---\n" + text);
+  assert.ok(text.includes("#0481 艾姆利多"), "Mesprit zh: " + text);
+  assert.ok(/🇬🇧 Water Eaton, Milton Keynes  𝑼𝑻𝑪(\+1)?/.test(text),
+    "Mesprit place+utc: " + text);
+  assert.ok(!text.includes("座標未提供"), "Mesprit coord paired");
+  assert.ok(!text.includes("對不起來"), "Mesprit no mismatch note");
+  assert.ok(reply.messages[0].text.endsWith("51.95202,-0.69870"),
+    "Mesprit coord last line, 5dp padded");
+  console.log("Mesprit Water Eaton/Milton Keynes ceremonial-county paired ✓");
+  // 同原文嚴格反例一：座標換到同禮儀郡 Buckinghamshire 的
+  // Aylesbury（貼不著 Water Eaton／Milton Keynes 框緣）→ 不硬配，
+  // 禮儀郡段本身不放行同郡遠地座標。
+  GEO["51.81560,-0.80840"] = {
+    display_name: "Aylesbury, Buckinghamshire, England, United Kingdom",
+    address: {
+      town: "Aylesbury", county: "Buckinghamshire", state: "England",
+      country: "United Kingdom", country_code: "gb",
+    },
+  };
+  reply = await postEvent(
+    mespritWaterEaton.replace("51.95202,-0.6987", "51.8156,-0.8084"),
+    "token-mesprit-aylesbury", "Umesprit2"
+  );
+  text = reply.messages.map((m) => m.text).join("\n");
+  const mespritWrongSpawn = reply.messages
+    .map((m) => m.text).find((t) => t.includes("#0481")) || "";
+  assert.ok(mespritWrongSpawn.includes("座標未提供"),
+    "Aylesbury coord not force-paired to Mesprit: " + text);
+  assert.ok(!mespritWrongSpawn.includes("51.81560,-0.80840"),
+    "wrong coord not in Mesprit block");
+  assert.ok(text.includes("對不起來"), "Mesprit Aylesbury mismatch note");
+  console.log("Mesprit Aylesbury same-county strict reject ✓");
+  // 同原文嚴格反例二：座標同樣貼著框緣、但反查 county 是鄰郡
+  // Northamptonshire（不是 Milton Keynes 的禮儀郡）→ 不硬配，
+  // 貼框緣本身不放行。
+  GEO["51.95500,-0.69500"] = {
+    display_name: "Farthinghoe, Northamptonshire, England, United Kingdom",
+    address: {
+      village: "Farthinghoe", county: "Northamptonshire",
+      state: "England", country: "United Kingdom", country_code: "gb",
+    },
+  };
+  reply = await postEvent(
+    mespritWaterEaton.replace("51.95202,-0.6987", "51.955,-0.695"),
+    "token-mesprit-northants", "Umesprit3"
+  );
+  text = reply.messages.map((m) => m.text).join("\n");
+  const mespritWrongSpawn2 = reply.messages
+    .map((m) => m.text).find((t) => t.includes("#0481")) || "";
+  assert.ok(mespritWrongSpawn2.includes("座標未提供"),
+    "Northamptonshire coord not force-paired to Mesprit: " + text);
+  assert.ok(text.includes("對不起來"), "Mesprit Northants mismatch note");
+  console.log("Mesprit neighbouring-county strict reject ✓");
+  // 多筆不串配：Mesprit（禮儀郡救回）＋London 皮卡丘（段對上）
+  // 各配各的座標，救回分數不搶段對上的座標。
+  reply = await postEvent(
+    mespritWaterEaton + "\n" +
+    "### Pikachu\nIV100 (A15/D15/S15)\nCP 500 LV 35\n" +
+    "🇬🇧 London, United Kingdom\n" +
+    "51.5074,-0.1278",
+    "token-mesprit-multi", "Umesprit4"
+  );
+  const mespritSpawn = reply.messages
+    .map((m) => m.text).find((t) => t.includes("#0481")) || "";
+  const londonSpawn = reply.messages
+    .map((m) => m.text).find((t) => t.includes("#0025")) || "";
+  assert.ok(mespritSpawn.endsWith("51.95202,-0.69870"),
+    "multi Mesprit keeps own coord: " + mespritSpawn);
+  assert.ok(londonSpawn.endsWith("51.50740,-0.12780"),
+    "multi London keeps own coord: " + londonSpawn);
+  console.log("Mesprit Water Eaton + London multi no cross-pair ✓");
+
   // LVL 格式多筆：逐筆分開、等級/CP/地名/座標不串
   reply = await postEvent(
     "<a:206:1015931686896287785> **Dunsparce** <:Normal:700344260280451123> 💯 " +
