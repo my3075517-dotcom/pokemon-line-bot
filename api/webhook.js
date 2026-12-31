@@ -461,12 +461,13 @@ async function cachedReverseGeocode(co, timeoutMs) {
   return geo || null;
 }
 
-// 正查 fetcher（原文地點距離驗證）：記憶體 → Redis fwd2:CC|query
-// → Nominatim search。快取鍵版本 fwd2（2026-12-30 bump）：舊 fwd:
-// 存的是候選偏好修正前選到的結果（如 Oldham 選到 Metropolitan
-// Borough 大框而非 town 小框），30 天 TTL 內會一直救不回來，
-// bump 後舊鍵自然過期、不再讀。
-const FORWARD_CACHE_PREFIX = "fwd2:";
+// 正查 fetcher（原文地點距離驗證）：記憶體 → Redis fwd3:CC|query
+// → Nominatim search。快取鍵版本 fwd3（2026-12-31 bump）：舊
+// fwd:/fwd2: 存的是候選偏好修正前選到的結果（如 Oldham 選到
+// Metropolitan Borough 大框而非 town 小框、Piney Green 選到
+// town 節點合成小框而非 statistical 真邊界），30 天 TTL 內會
+// 一直救不回來，bump 後舊鍵自然過期、不再讀。
+const FORWARD_CACHE_PREFIX = "fwd3:";
 // geo log：正查選到哪個候選（類型／框跨度／來源）寫進 Vercel log，
 // 配對被拒時可直接看出是選錯候選、框太大還是快取舊值，不用猜。
 function logGeoForward(query, countryCode, source, point) {
