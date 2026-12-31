@@ -4870,7 +4870,7 @@ async function postEvent(text, replyToken, userId) {
       assert.ok(_test.VISION_PROMPT.includes(word),
         "known costumes in prompt: " + word);
     }
-    assert.ok(_test.KNOWN_COSTUMES.length < 10000 && _test.VISION_PROMPT.length < 12000,
+    assert.ok(_test.KNOWN_COSTUMES.length < 10000 && _test.VISION_PROMPT.length < 12300,
       "catalog compact: " + _test.KNOWN_COSTUMES.length);
     const costumeCases = [
       ["Eevee", "Flower Crown", "伊布（花冠）"],
@@ -6598,7 +6598,7 @@ async function postEvent(text, replyToken, userId) {
     assert.ok(_test.VISION_PROMPT.includes("畫面中央被抓的") &&
       _test.VISION_PROMPT.includes("不要用進化型名稱"),
       "vision prompt main is caught one");
-    assert.ok(_test.VISION_PROMPT.length < 12000, "prompt length");
+    assert.ok(_test.VISION_PROMPT.length < 12300, "prompt length");
     // 無 PvP 標籤、主怪誤認進化型：家族＋CP 公式換回
     const noLabels = _test.normalizePhotoFields({
       species_en: "Carkol", gender: "♀", cp: 550, level: 33,
@@ -6636,6 +6636,135 @@ async function postEvent(text, replyToken, userId) {
       merged.size === "XXL" && merged.gender === "♀",
       "family merge one output Rolycoly");
     console.log("evolution family all-dex + CP cross-check ✓");
+  }
+
+  // 嘟嘟 IV67 捏造三圍＋CP 漏讀（2026-12-31）：視覺只看到
+  // 67% 卻拆成 15/9/6、CP 沒讀到。prompt 明示 Pokemod 覆蓋層
+  // 逐行照抄、只見百分比 iv=null；確定性交叉核對丟捏造三圍
+  // 保真 CP、共識三圍不一致丟三圍、OCR 真三圍蓋過捏造三圍。
+  {
+    for (const word of ["Pokemod 覆蓋層在畫面上方",
+                        "67% LVL 35.0",
+                        "ATK 15 | DEF 9 | STA 6",
+                        "絕不把 67% 拆成總和相同的三圍",
+                        "cp 抄寶可夢上方 CP 弧",
+                        "絕不猜 CP／等級／三圍"]) {
+      assert.ok(_test.VISION_PROMPT.includes(word),
+        "vision prompt Pokemod overlay: " + word);
+    }
+    // 真 CP1020 LV35＋捏造 15/9/6（公式 1040）：丟三圍保 CP，
+    // 不能用捏造三圍公式把 CP 改成 1040
+    const invented = _test.synthesizePhotoReport({
+      species_en: "Doduo", gender: "♀", iv_percent: 67,
+      iv: [15, 9, 6], cp: 1020, level: 35, pvp: [],
+    });
+    assert.ok(invented.includes("IV67") &&
+      !invented.includes("A15/D9/S6") &&
+      invented.includes("CP 1020") &&
+      !invented.includes("1040") &&
+      invented.includes("Level 35"),
+      "Doduo invented split dropped, real CP kept: " + invented);
+    const inventedParsed = await _test.parseSpawnText(
+      invented, Date.now(), "");
+    assert.ok(inventedParsed.texts[0].includes("#0084 嘟嘟") &&
+      inventedParsed.texts[0].includes("𝑰𝑽 67%") &&
+      !inventedParsed.texts[0].includes("𝑨15") &&
+      inventedParsed.texts[0].includes("𝑪𝑷 1020"),
+      "Doduo output IV67% no split CP1020: " +
+        inventedParsed.texts[0]);
+    // 同總和唯一一組吻合 CP1018：救回真三圍 0/15/15
+    assert.deepStrictEqual(_test.normalizePhotoFields({
+      species_en: "Doduo", gender: "♀", iv_percent: 67,
+      iv: [15, 9, 6], cp: 1018, level: 35, pvp: [],
+    }).iv, [0, 15, 15], "unique split recovered from CP+level");
+    // 只剩百分比＋CP＋等級：多組吻合不猜三圍，CP 照出不漏
+    const pctOnly = _test.synthesizePhotoReport({
+      species_en: "Doduo", gender: "♀", iv_percent: 67, iv: null,
+      cp: 1020, level: 35, pvp: [],
+    });
+    assert.ok(pctOnly.includes("IV67") &&
+      pctOnly.includes("CP 1020"),
+      "percent-only Doduo keeps CP: " + pctOnly);
+    // 三圍總和與百分比對不上：丟三圍保百分比
+    assert.strictEqual(_test.normalizePhotoFields({
+      species_en: "Doduo", iv_percent: 67, iv: [15, 15, 15],
+      cp: null, level: null, pvp: [],
+    }).iv, null, "split/percent mismatch drops split");
+    // IV100 球數 CP601 誤讀既有行為不變：保三圍公式校正 CP
+    assert.ok(_test.synthesizePhotoReport({
+      species_en: "Tangela", cp: 601, level: 8,
+      iv_percent: 100, iv: [15, 15, 15], pvp: [],
+    }).includes("CP 504"), "IV100 ball CP still formula-corrected");
+    // 共識三圍不一致：丟三圍保百分比（不挑捏造那台）
+    const disagree = _test.consensusVisionFields([
+      { species_en: "Doduo", gender: "♀", iv_percent: 67,
+        iv: [15, 9, 6], cp: null, level: 35, pvp: [] },
+      { species_en: "Doduo", gender: "♀", iv_percent: 67,
+        iv: [10, 10, 10], cp: null, level: 35, pvp: [] },
+    ]);
+    assert.ok(disagree.iv === null && disagree.iv_percent === 67,
+      "consensus split disagreement drops split");
+    // 共識一致真三圍＋公式吻合：保留
+    const agree = _test.consensusVisionFields([
+      { species_en: "Doduo", gender: "♀", iv_percent: 67,
+        iv: [1, 15, 14], cp: 1020, level: 35, pvp: [] },
+      { species_en: "Doduo", gender: "♀", iv_percent: 67,
+        iv: [1, 15, 14], cp: 1020, level: 35, pvp: [] },
+    ]);
+    assert.deepStrictEqual(agree.iv, [1, 15, 14],
+      "consensus agreed split kept");
+    // CP 沒讀到＋非極端三圍：要 OCR 補欄核對；IV100 不用
+    assert.strictEqual(_test.ocrFillNeeded({
+      species_en: "Doduo", gender: "♀", iv_percent: 67,
+      iv: [15, 9, 6], cp: null, level: 35,
+      pvp: [{ league: "GL", rank: 1, species_en: "Doduo" }],
+    }), true, "uncorroborated split needs OCR fill");
+    assert.strictEqual(_test.ocrFillNeeded({
+      species_en: "Tangela", gender: "♂", iv_percent: 100,
+      iv: [15, 15, 15], cp: null, level: 8,
+      pvp: [{ league: "GL", rank: 1, species_en: "Tangela" }],
+    }), false, "IV100 banner CP formula trusted, no OCR fill");
+    // OCR 覆蓋層變體：單字母標籤、分隔三圍、C P、IV67 無 %
+    for (const [text, iv, cp] of [
+      ["嘟嘟\n67% LVL 35.0\nA 1 D 15 S 14\nCP 1020",
+       [1, 15, 14], 1020],
+      ["嘟嘟 67% LVL35 1 | 15 | 14 C P 1020", [1, 15, 14], 1020],
+      ["嘟嘟 IV67 LVL35 CP1020", null, 1020],
+      ["嘟嘟\n67% LVL 35.0\nATK 1 | DEF 15 | STA 14\n" +
+       "嘟嘟: GL#1234 UL#5678\n嘟嘟利: GL#999 UL#888\nCP 1020",
+       [1, 15, 14], 1020],
+    ]) {
+      const f = _test.extractPhotoFields(text);
+      assert.strictEqual(f.species_en, "Doduo",
+        "Doduo OCR species: " + text);
+      assert.strictEqual(f.level, 35, "Doduo OCR level: " + text);
+      assert.strictEqual(f.iv_percent, 67,
+        "Doduo OCR percent: " + text);
+      assert.deepStrictEqual(f.iv, iv, "Doduo OCR iv: " + text);
+      assert.strictEqual(f.cp, cp, "Doduo OCR CP: " + text);
+    }
+    // OCR 真三圍（1/15/14，公式 CP1020）蓋過視覺捏造 15/9/6，
+    // CP／等級一併補齊
+    const ocrWins = _test.fillMissingFromOcrFields(
+      { species_en: "Doduo", gender: "♀", iv_percent: 67,
+        iv: [15, 9, 6], cp: null, level: null, pvp: [] },
+      _test.extractPhotoFields(
+        "嘟嘟\n67% LVL 35.0\nATK 1 | DEF 15 | STA 14\nCP 1020"));
+    assert.deepStrictEqual(ocrWins.iv, [1, 15, 14],
+      "OCR real split wins over invented vision split");
+    assert.ok(ocrWins.cp === 1020 && ocrWins.level === 35,
+      "OCR fills Doduo CP+level");
+    // 兩張三圍衝突同總和：公式吻合邊留、合併一筆不拆兩筆
+    const mergedIv = _test.mergePhotoFields(
+      { species_en: "Doduo", gender: "♀", iv_percent: 67,
+        iv: [15, 9, 6], cp: null, level: 35, pvp: [] },
+      { species_en: "Doduo", gender: "♀", iv_percent: 67,
+        iv: [1, 15, 14], cp: 1020, level: 35, pvp: [] });
+    assert.ok(mergedIv && mergedIv.cp === 1020,
+      "merge iv conflict one output");
+    assert.deepStrictEqual(mergedIv.iv, [1, 15, 14],
+      "merge keeps formula-matching split");
+    console.log("Doduo IV67 invented split + CP missing fixed ✓");
   }
 
   // 全部範例圖回歸（2026-12-22 使用者 23 張截圖、17 張不重複
