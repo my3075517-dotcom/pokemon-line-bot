@@ -1447,9 +1447,9 @@ async function postEvent(text, replyToken, userId) {
   console.log("Dragonair Lees/Oldham parent-town bbox paired ✓");
   // 正查結果寫入新版快取鍵，且選到的是 town 小框不是 borough 大框
   await new Promise((r) => setTimeout(r, 10));
-  const fwdOldham = JSON.parse(redisStore.get("fwd2:GB|Oldham") || "null");
+  const fwdOldham = JSON.parse(redisStore.get("fwd3:GB|Oldham") || "null");
   assert.ok(fwdOldham && fwdOldham.addresstype === "town",
-    "fwd2 cache holds Oldham town, not borough: " +
+    "fwd3 cache holds Oldham town, not borough: " +
     JSON.stringify(fwdOldham));
 
   // 同原文嚴格反例：座標換到 Manchester 市中心（同屬 Greater
@@ -1598,6 +1598,153 @@ async function postEvent(text, replyToken, userId) {
     "wrong coord not in Blastoise block");
   assert.ok(text.includes("對不起來"), "Blastoise mismatch note");
   console.log("Blastoise Groningen coord strict reject ✓");
+
+  // 美國 CDP statistical 真邊界（2026-12-31 三隻例）：Totodile
+  // Bonate Sotto（義大利）、Swablu Lancaster（PA）、Rookidee
+  // Piney Green（NC）座標 34.78428,-77.35824 被 LINE 拒配。
+  // 反查為 Country Club Road, Humphrey, Pumpkin Center, Onslow
+  // County, North Carolina，Piney Green 段對不上；正查第一候選
+  // statistical（Census CDP 真邊界，lat 34.7126670–34.7898920、
+  // lon -77.3636050–-77.2742840）包住座標，第二候選 town 只是
+  // 節點合成小框（lat 上限 34.7559959）包不住。statistical 未列
+  // 候選層級（tier=5）時輸給 town → 框外嚴格拒配。修法只把
+  // statistical 提升到與 city/town 同級、同分維持 Nominatim
+  // 原順序取真邊界，不靠距離、不放寬段比對；Redis 正查快取
+  // 同步 bump fwd3，舊 fwd2 存的 town 小框不再讀。
+  GEO["45.66678,9.56139"] = {
+    display_name: "Bonate Sotto, Bergamo, Lombardy, 24040, Italy",
+    address: {
+      village: "Bonate Sotto", county: "Bergamo", region: "Lombardy",
+      country: "Italy", country_code: "it",
+    },
+  };
+  GEO["40.03800,-76.30567"] = {
+    display_name: "Lancaster, Lancaster County, Pennsylvania, " +
+      "17575, United States",
+    address: {
+      city: "Lancaster", county: "Lancaster County",
+      state: "Pennsylvania", "ISO3166-2-lvl4": "US-PA",
+      country: "United States", country_code: "us",
+    },
+  };
+  GEO["34.78428,-77.35824"] = {
+    display_name: "Country Club Road, Humphrey, Pumpkin Center, " +
+      "Onslow County, North Carolina, 28546, United States",
+    address: {
+      road: "Country Club Road", hamlet: "Humphrey",
+      village: "Pumpkin Center", county: "Onslow County",
+      state: "North Carolina", "ISO3166-2-lvl4": "US-NC",
+      postcode: "28546", country: "United States", country_code: "us",
+    },
+  };
+  SEARCH.push(["Piney Green", [
+    {
+      lat: "34.7515717", lon: "-77.3193772",
+      display_name: "Piney Green, Pumpkin Center, Onslow County, " +
+        "North Carolina, 28544, United States",
+      boundingbox: ["34.7126670", "34.7898920",
+        "-77.3636050", "-77.2742840"],
+      name: "Piney Green", addresstype: "statistical",
+      type: "statistical",
+      address: { statistical: "Piney Green", village: "Pumpkin Center",
+        county: "Onslow County", state: "North Carolina",
+        "ISO3166-2-lvl4": "US-NC", postcode: "28544",
+        country: "United States", country_code: "us" },
+    },
+    {
+      lat: "34.7159959", lon: "-77.3202363",
+      display_name: "Piney Green, Jacksonville, Onslow County, " +
+        "North Carolina, 28544, United States",
+      boundingbox: ["34.6759959", "34.7559959",
+        "-77.3602363", "-77.2802363"],
+      name: "Piney Green", addresstype: "town", type: "town",
+      address: { town: "Piney Green", city: "Jacksonville",
+        county: "Onslow County", state: "North Carolina",
+        "ISO3166-2-lvl4": "US-NC", postcode: "28544",
+        country: "United States", country_code: "us" },
+    },
+    {
+      lat: "35.0934033", lon: "-78.4778620",
+      display_name: "Piney Green, Sampson County, North Carolina, " +
+        "United States",
+      boundingbox: ["35.0734033", "35.1134033",
+        "-78.4978620", "-78.4578620"],
+      name: "Piney Green", addresstype: "hamlet", type: "hamlet",
+      address: { hamlet: "Piney Green", county: "Sampson County",
+        state: "North Carolina", "ISO3166-2-lvl4": "US-NC",
+        country: "United States", country_code: "us" },
+    },
+  ]]);
+  // 舊版 fwd2 快取裡已存的 town 合成小框（候選修正前選錯的結果）：
+  // bump fwd3 後不可再讀，否則重貼還是被小框拒配。
+  redisStore.set("fwd2:US|Piney Green", JSON.stringify({
+    lat: 34.7159959, lon: -77.3202363,
+    bbox: [34.6759959, 34.7559959, -77.3602363, -77.2802363],
+    displayName: "Piney Green, Jacksonville, Onslow County, " +
+      "North Carolina, 28544, United States",
+    addresstype: "town", countryCode: "US",
+  }));
+  const threeSpawnsPiney =
+    ":flag_it: ***Totodile*** 💯 IV100 (A15/D15/S15) CP 500 LV 20 " +
+    "DSP in 10m - Bonate Sotto, Italy\n45.66678,9.56139\n" +
+    ":flag_us: ***Swablu*** 💯 IV100 (A15/D15/S15) CP 500 LV 20 " +
+    "DSP in 10m - Lancaster, United States\n40.03800,-76.30567\n" +
+    ":flag_us: ***Rookidee*** 💯 IV100 (A15/D15/S15) CP 500 LV 20 " +
+    "DSP in 10m - Piney Green, United States\n34.78428,-77.35824";
+  reply = await postEvent(threeSpawnsPiney, "token-piney-green",
+    "Upiney");
+  text = reply.messages.map((m) => m.text).join("\n");
+  console.log("--- Totodile/Swablu/Rookidee Piney Green ---\n" + text);
+  assert.ok(!text.includes("座標未提供"),
+    "all three paired, none missing: " + text);
+  assert.ok(!text.includes("對不起來"),
+    "no mismatch note: " + text);
+  const totodileSpawn = reply.messages.map((m) => m.text)
+    .find((t) => t.includes("#0158")) || "";
+  const swabluSpawn = reply.messages.map((m) => m.text)
+    .find((t) => t.includes("#0333")) || "";
+  const rookideeSpawn = reply.messages.map((m) => m.text)
+    .find((t) => t.includes("#0821")) || "";
+  assert.ok(totodileSpawn.includes("🇮🇹 Bonate Sotto") &&
+    totodileSpawn.endsWith("45.66678,9.56139"),
+    "Totodile keeps Bonate Sotto coord: " + totodileSpawn);
+  assert.ok(swabluSpawn.includes("🇺🇸 Lancaster") &&
+    swabluSpawn.endsWith("40.03800,-76.30567"),
+    "Swablu keeps Lancaster coord: " + swabluSpawn);
+  assert.ok(rookideeSpawn.includes("🇺🇸 Piney Green") &&
+    rookideeSpawn.endsWith("34.78428,-77.35824"),
+    "Rookidee paired inside statistical bbox: " + rookideeSpawn);
+  const fwdPiney = JSON.parse(
+    redisStore.get("fwd3:US|Piney Green") || "null");
+  assert.ok(fwdPiney && fwdPiney.addresstype === "statistical",
+    "fwd3 cache holds statistical boundary, not town node: " +
+    JSON.stringify(fwdPiney));
+  console.log("Rookidee Piney Green statistical bbox paired ✓");
+  // 嚴格反例：同原文座標換到同郡 Jacksonville 市中心（statistical
+  // 框西緣外、段也對不上）→ 不硬配，CDP 真邊界不放行框外座標。
+  GEO["34.75167,-77.43024"] = {
+    display_name: "Jacksonville, Onslow County, North Carolina, " +
+      "28540, United States",
+    address: {
+      city: "Jacksonville", county: "Onslow County",
+      state: "North Carolina", "ISO3166-2-lvl4": "US-NC",
+      country: "United States", country_code: "us",
+    },
+  };
+  reply = await postEvent(
+    "### Rookidee\nIV100 (A15/D15/S15)\nCP 500 LV 20\n" +
+    "🇺🇸 Piney Green, United States\n34.75167,-77.43024",
+    "token-piney-jacksonville", "Upiney2"
+  );
+  text = reply.messages.map((m) => m.text).join("\n");
+  const rookideeWrongSpawn = reply.messages
+    .map((m) => m.text).find((t) => t.includes("#0821")) || "";
+  assert.ok(rookideeWrongSpawn.includes("座標未提供"),
+    "Jacksonville coord not force-paired to Rookidee: " + text);
+  assert.ok(!rookideeWrongSpawn.includes("34.75167,-77.43024"),
+    "wrong coord not in Rookidee block");
+  assert.ok(text.includes("對不起來"), "Rookidee mismatch note");
+  console.log("Rookidee Jacksonville coord strict reject ✓");
 
   // 英格蘭 unitary 禮儀郡（2026-12-31 Mesprit 例）：原文
   // Water Eaton, Milton Keynes, United Kingdom、座標
