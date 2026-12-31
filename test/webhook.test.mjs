@@ -1507,6 +1507,98 @@ async function postEvent(text, replyToken, userId) {
     "multi Ashton keeps own coord: " + ashtonSpawn);
   console.log("Dragonair Lees + Ashton multi no cross-pair ✓");
 
+  // 荷蘭省名英文外名（2026-12-31 Blastoise 例）：原文
+  // Gorredijk, Friesland, Netherlands、座標 52.97001,6.0695
+  // 反查（accept-language=en）為 Oudehorne, Heerenveen, Frisia：
+  // Gorredijk 段對不上、座標又在 Gorredijk 鎮框南緣外約 31 公尺，
+  // 省段 Friesland（荷蘭文）／Fryslân（弗里斯蘭文）／Frisia
+  // （英文外名，Nominatim en 寫法）是同一省 NL-FR，別名表缺
+  // frisia 時省段也對不上 → 整筆嚴格拒配。補 frisia→friesland
+  // 靠省段對上照配（既有州／省段規則），不靠距離／框外容忍救；
+  // East／North Frisia（德國 Ost-/Nordfriesland）與 West
+  // Friesland（北荷蘭地區）是不同地區、不可誤配。
+  GEO["52.97001,6.06950"] = {
+    display_name: "Tweede Compagnonsweg, Oudehorne, Heerenveen, " +
+      "Frisia, Netherlands, 8413 RV, Netherlands",
+    address: {
+      road: "Tweede Compagnonsweg", village: "Oudehorne",
+      municipality: "Heerenveen", state: "Frisia",
+      "ISO3166-2-lvl4": "NL-FR", region: "Netherlands",
+      postcode: "8413 RV", country: "Netherlands", country_code: "nl",
+    },
+  };
+  SEARCH.push(["Gorredijk", [{
+    lat: "53.0059606", lon: "6.0641634",
+    display_name: "Gorredijk, Opsterland, Frisia, Netherlands",
+    boundingbox: ["52.9702911", "53.0174436", "6.0310101", "6.0997221"],
+    name: "Gorredijk", addresstype: "town",
+    address: { town: "Gorredijk", municipality: "Opsterland",
+      state: "Frisia", "ISO3166-2-lvl4": "NL-FR",
+      country: "Netherlands", country_code: "nl" },
+  }]]);
+  SEARCH.push(["Friesland", [{
+    lat: "53.0923689", lon: "5.7770430",
+    display_name: "Frisia, Netherlands",
+    boundingbox: ["52.7648052", "53.5397134", "4.8183758", "6.4276147"],
+    name: "Frisia", addresstype: "state",
+    address: { state: "Frisia", "ISO3166-2-lvl4": "NL-FR",
+      country: "Netherlands", country_code: "nl" },
+  }]]);
+  const blastoiseGorredijk =
+    "### Blastoise\n" +
+    "IV100 (A15/D15/S15)\nCP 3000 LV 35\n" +
+    "🇳🇱 Gorredijk, Friesland, Netherlands\n" +
+    "52.97001,6.0695";
+  reply = await postEvent(blastoiseGorredijk, "token-blastoise-gorredijk",
+    "Ublastoise");
+  text = reply.messages.map((m) => m.text).join("\n");
+  console.log("--- Blastoise Gorredijk, Friesland ---\n" + text);
+  assert.ok(text.includes("#0009 水箭龜"), "Blastoise zh: " + text);
+  assert.ok(/🇳🇱 Gorredijk, Friesland  𝑼𝑻𝑪\+[12]/.test(text),
+    "Blastoise place+utc: " + text);
+  assert.ok(!text.includes("座標未提供"), "Blastoise coord paired");
+  assert.ok(!text.includes("對不起來"), "Blastoise no mismatch note");
+  assert.ok(reply.messages[0].text.endsWith("52.97001,6.06950"),
+    "Blastoise coord last line, 5dp padded");
+  console.log("Blastoise Gorredijk/Friesland=Frisia paired ✓");
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    assert.strictEqual(parser.placeSegNorm("Frisia"), "friesland");
+    assert.ok(parser.placeSegMatch("Friesland", "Frisia"));
+    assert.ok(parser.placeSegMatch("Fryslân", "Frisia"));
+    assert.ok(!parser.placeSegMatch("Friesland", "East Frisia"),
+      "East Frisia is Germany, must not match Friesland province");
+    assert.ok(!parser.placeSegMatch("Friesland", "North Frisia"),
+      "North Frisia is Germany, must not match Friesland province");
+    assert.ok(!parser.placeSegMatch("Friesland", "West Friesland"),
+      "West Friesland is North Holland region, must not match");
+    console.log("Frisia=Friesland alias, East/North/West guards ✓");
+  }
+  // 同原文嚴格反例：座標換到隔壁 Groningen 省（同國、省段也
+  // 對不上、Gorredijk 鎮框外）→ 不硬配，省段別名不放行異省座標。
+  GEO["53.21940,6.56650"] = {
+    display_name: "Groningen, Groningen, Netherlands",
+    address: {
+      city: "Groningen", state: "Groningen",
+      "ISO3166-2-lvl4": "NL-GR",
+      country: "Netherlands", country_code: "nl",
+    },
+  };
+  reply = await postEvent(
+    blastoiseGorredijk.replace("52.97001,6.0695", "53.2194,6.5665"),
+    "token-blastoise-groningen", "Ublastoise2"
+  );
+  text = reply.messages.map((m) => m.text).join("\n");
+  const blastoiseWrongSpawn = reply.messages
+    .map((m) => m.text).find((t) => t.includes("#0009")) || "";
+  assert.ok(blastoiseWrongSpawn.includes("座標未提供"),
+    "Groningen coord not force-paired to Blastoise: " + text);
+  assert.ok(!blastoiseWrongSpawn.includes("53.21940,6.56650"),
+    "wrong coord not in Blastoise block");
+  assert.ok(text.includes("對不起來"), "Blastoise mismatch note");
+  console.log("Blastoise Groningen coord strict reject ✓");
+
   // LVL 格式多筆：逐筆分開、等級/CP/地名/座標不串
   reply = await postEvent(
     "<a:206:1015931686896287785> **Dunsparce** <:Normal:700344260280451123> 💯 " +
