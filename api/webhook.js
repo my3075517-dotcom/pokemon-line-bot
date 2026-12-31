@@ -1023,6 +1023,12 @@ const VISION_PROMPT =
   "那隻／名稱列主怪，絕不是 PvP 框後面列的進化型；PvP 框第一列" +
   "是主怪、後面列是進化排名（如小炭仔主怪，大炭車／巨炭山只是" +
   "進化列）。照名稱列，不要用進化型名稱。" +
+  "Pokemod 覆蓋層在畫面上方：物種名下一行「67% LVL 35.0」、" +
+  "再下一行「ATK 15 | DEF 9 | STA 6」、再下 PvP 列，逐行照抄。" +
+  "iv 只抄 ATK/DEF/STA 實際三個數字；只看到百分比、沒看到三圍" +
+  "就 iv=null，絕不把 67% 拆成總和相同的三圍（如 15/9/6）。" +
+  "cp 抄寶可夢上方 CP 弧的 CP####、level 抄 LVL 後數字；" +
+  "被橫幅蓋住或看不到就 null，絕不猜 CP／等級／三圍。" +
   "性別只認主怪名稱旁實際看見的♀/♂符號，" +
   "看不到或被橫幅蓋住就空字串，絕不依外觀猜；" +
   "天氣只認畫面上的天氣加成圖示，藍天／背景不算，沒有圖示就空字串。" +
@@ -1048,7 +1054,8 @@ const VISION_PROMPT =
   '"costume_en":"裝扮照目錄 exact name，無則空字串","gender":"名稱旁實際♂/♀符號，看不到空字串",' +
   '"weather":"有天氣加成圖示才 sunny/rainy/partly/cloudy/windy/snow/fog，否則空字串",' +
   "\"size\":\"XXL/XXS/HXXL/WXXL 等標記照抄，無則空字串\"," +
-  '"cp":數字,"level":數字,"iv_percent":數字,"iv":[攻,防,體],' +
+  '"cp":數字或null,"level":數字或null,"iv_percent":數字或null,' +
+  '"iv":[攻,防,體]或null,' +
   '"pvp":[{"species_en":"該列標籤的寶可夢英文名（主怪或進化型，照畫面逐列填）",' +
   '"league":"GL/UL/ML/LL/LC","rank":數字}]}';
 
@@ -1576,7 +1583,7 @@ async function loadSharp() {
   }
   return sharpPromise;
 }
-async function ocrCrop(buf, rect) {
+async function ocrCrop(buf, rect, timeoutMs) {
   const sharp = await loadSharp();
   if (sharp) {
     try {
@@ -1587,14 +1594,14 @@ async function ocrCrop(buf, rect) {
         .grayscale().normalize().sharpen()
         .png().toBuffer();
       return await ocrRecognize(cropped,
-        { psm: rect.psm, timeoutMs: 8000 });
+        { psm: rect.psm, timeoutMs: timeoutMs || 8000 });
     } catch (e) {
       console.error("sharp crop failed, rectangle fallback:",
         e && e.message);
     }
   }
   return ocrRecognize(buf, {
-    psm: rect.psm, timeoutMs: 8000,
+    psm: rect.psm, timeoutMs: timeoutMs || 8000,
     rectangle: { left: rect.left, top: rect.top,
                  width: rect.width, height: rect.height },
   });
@@ -2254,7 +2261,11 @@ async function ocrImageFields(buf, bannerPromise, pixelPromises) {
       ocrCropRects(size.width, size.height).map((r) => [r.name, r]));
     const plan = [];
     if (!fields.size || !fields.gender) plan.push("banner", "nameLeft");
-    if (!fields.species_en || fields.level == null || !fields.iv) {
+    // CP 弧在寶可夢上方、與覆蓋層同區（67% LVL／ATK|DEF|STA），
+    // CP 缺失也要跑 overlay 裁切重讀，不能只跑名稱列 nameBar
+    // （嘟嘟 IV67 CP 漏讀：全圖讀到百分比、CP/三圍沒進來）
+    if (!fields.species_en || fields.level == null || !fields.iv ||
+        fields.cp == null) {
       plan.push("overlay");
     }
     for (const name of [...new Set(plan)]) {
@@ -2266,7 +2277,8 @@ async function ocrImageFields(buf, bannerPromise, pixelPromises) {
         console.error("ocr crop failed:", name, e && e.message);
       }
       if (fields.size && fields.gender && fields.species_en &&
-          fields.level != null && fields.iv) break;
+          fields.level != null && fields.iv &&
+          fields.cp != null) break;
     }
     if (!fields.gender || fields.cp == null) {
       try {
@@ -2364,7 +2376,7 @@ function extractPhotoFields(ocrText) {
     return li;
   };
 
-  const cpM = squashed.match(/\bCP\s*[:.]?\s*(\d{2,5})\b/i);
+  const cpM = squashed.match(/\bC\s*P\s*[:.]?\s*(\d{2,5})\b/i);
   // CP 00 之類 <= 0 是沒讀到，不是 CP 0（公式／第二張再補）
   const cp = cpM ? validPhotoCp(cpM[1]) : null;
   // 等級：LVL 11.0 / LVL11.5 / L V L 11 / LUL 11 / 1VL 11 / LEVEL 11 /
@@ -2407,8 +2419,24 @@ function extractPhotoFields(ocrText) {
   const atk = ivLabel("A\\s*T\\s*K|ATTACK|攻擊");
   const def = ivLabel("D\\s*E\\s*F|DEFENSE|防禦");
   const sta = ivLabel("S\\s*T\\s*A|STAMINA|耐力");
-  const labelIv = atk != null && def != null && sta != null
+  let labelIv = atk != null && def != null && sta != null
     ? [atk, def, sta] : null;
+  if (!labelIv) {
+    // 標籤被 OCR 吃成單字母：A 15 D 9 S 6（順序固定才認，
+    // 避免一般英文 A/D/S 字母誤湊三圍）
+    const m = squashed.match(
+      /\bA\s*[:=]?\s*(\d{1,2})\b[^\d]{0,12}?\bD\s*[:=]?\s*(\d{1,2})\b[^\d]{0,12}?\bS\s*[:=]?\s*(\d{1,2})\b/i);
+    if (m) labelIv = [Number(m[1]), Number(m[2]), Number(m[3])];
+  }
+  if (!labelIv && (level != null || /\d{1,3}\s*%/.test(squashed))) {
+    // 標籤全掉只剩分隔三圍：15 | 9 | 6（要有等級／百分比錨點，
+    // 且三個值都在 0–15，避免日期／排名誤認）
+    const m = squashed.match(
+      /(?:^|\s)(\d{1,2})\s*\|\s*(\d{1,2})\s*\|\s*(\d{1,2})(?:\s|$)/);
+    if (m && [m[1], m[2], m[3]].every((v) => Number(v) <= 15)) {
+      labelIv = [Number(m[1]), Number(m[2]), Number(m[3])];
+    }
+  }
   const ivM = squashed.match(/(\d{1,2})\s*\/\s*(\d{1,2})\s*\/\s*(\d{1,2})/);
   // IV%：狀態列電量等 % 也會被 OCR 讀進來，優先取最靠近
   // 等級/三圍標籤的那個 %，沒有錨點才取第一個
@@ -2427,6 +2455,13 @@ function extractPhotoFields(ocrText) {
     });
   } else if (pctMatches.length) {
     pctM = pctMatches[0];
+  }
+  if (!pctM) {
+    // 覆蓋層百分比的 % 被 OCR 吃掉：IV67 LVL35（IV 後接斜線
+    // 三圍 IV 15/9/6 不是百分比，守衛排除）
+    const ivPctM = squashed.match(
+      /\bIV\s*[:.]?\s*(\d{1,3})\b(?!\s*\/)/i);
+    if (ivPctM && Number(ivPctM[1]) <= 100) pctM = ivPctM;
   }
   let ivPercent = pctM ? Number(pctM[1]) : null;
   // 三圍優先序：ATK/DEF/STA 標籤 > 15/15/15 斜線 > 百分比推回
@@ -3110,6 +3145,92 @@ function derivePhotoLevel(rawF) {
   return deriveLevelForFields(normalizePhotoFields(rawF));
 }
 
+// IV 三圍／百分比／CP／等級交叉核對（2026-12-31 嘟嘟 IV67 實測：
+// 視覺只看到 67% 卻捏造 15/9/6，CP 又沒讀到）。百分比是大字、
+// CP 弧與 LVL 是大字，三圍是覆蓋層小字、也是模型最會用百分比
+// 總和捏造的欄位，所以證據衝突時丟三圍、保百分比＋CP＋等級，
+// 絕不用捏造三圍的公式 CP 覆蓋讀到的 CP。
+// - 三圍總和與百分比對不上：公式 CP 證明三圍對才改百分比，
+//   否則丟三圍（百分比為準）。
+// - CP＋等級＋三圍公式對不上（非 IV100/0，三圍不唯一）：
+//   同總和只有一組三圍吻合 CP 才換成那組（救回真三圍）；
+//   多組吻合不能挑、零組吻合代表總和或 CP 有誤，都丟三圍、
+//   保 CP＋等級＋百分比輸出，不捏造。
+// - IV100/0 三圍唯一確定：公式對不上是 CP 誤讀（精靈球數量
+//   601），保三圍，合成時公式校正 CP（既有行為不變）。
+// - 只剩百分比＋CP＋等級：同總和唯一一組吻合 CP 才補回三圍。
+// - 只剩百分比＋CP（等級沒讀到）：等級＋三圍組合唯一才全補，
+//   等級唯一就只補等級，三圍不猜。
+function ivSplitsForTotal(total) {
+  const out = [];
+  for (let a = 0; a <= 15; a++) {
+    for (let d = 0; d <= 15; d++) {
+      const sta = total - a - d;
+      if (sta >= 0 && sta <= 15) out.push([a, d, sta]);
+    }
+  }
+  return out;
+}
+function reconcilePhotoIvCp(f) {
+  if (!f || !f.species_en) return f;
+  const pct = f.iv_percent;
+  const pctTotal = Number.isInteger(pct) && pct >= 0 && pct <= 100
+    ? Math.round(pct / 100 * 45) : null;
+  const pctValid = pctTotal != null &&
+    Math.round(pctTotal / 45 * 100) === pct;
+  if (Array.isArray(f.iv) && pct != null) {
+    const derived = Math.round(
+      (f.iv[0] + f.iv[1] + f.iv[2]) / 45 * 100);
+    if (derived !== pct) {
+      if (f.cp != null && f.level != null &&
+          calculateCpForFields(f) === f.cp) {
+        f.iv_percent = derived;
+      } else {
+        f.iv = null;
+      }
+    }
+  }
+  const extreme = pct === 100 || pct === 0 ||
+    (Array.isArray(f.iv) &&
+     (f.iv.every((v) => v === 15) || f.iv.every((v) => v === 0)));
+  if (f.cp != null && f.level != null && !extreme) {
+    if (Array.isArray(f.iv)) {
+      if (calculateCpForFields(f) !== f.cp) {
+        const total = f.iv[0] + f.iv[1] + f.iv[2];
+        const matches = ivSplitsForTotal(total).filter((iv) =>
+          calculateCpForFields({ ...f, iv }) === f.cp);
+        f.iv = matches.length === 1 ? matches[0] : null;
+        if (f.iv && f.iv_percent == null) {
+          f.iv_percent = Math.round(total / 45 * 100);
+        }
+      }
+    } else if (pctValid) {
+      const matches = ivSplitsForTotal(pctTotal).filter((iv) =>
+        calculateCpForFields({ ...f, iv }) === f.cp);
+      if (matches.length === 1) f.iv = matches[0];
+    }
+  } else if (f.cp != null && f.level == null && !extreme &&
+             !Array.isArray(f.iv) && pctValid) {
+    const hits = [];
+    for (let idx = 0; idx < CP_MULTIPLIER.length; idx++) {
+      const level = 1 + idx / 2;
+      for (const iv of ivSplitsForTotal(pctTotal)) {
+        if (calculateCpForFields({ ...f, level, iv }) === f.cp) {
+          hits.push({ level, iv });
+        }
+      }
+    }
+    const levels = [...new Set(hits.map((h) => h.level))];
+    if (hits.length === 1) {
+      f.level = hits[0].level;
+      f.iv = hits[0].iv;
+    } else if (levels.length === 1) {
+      f.level = levels[0];
+    }
+  }
+  return f;
+}
+
 // 體型：截圖橫幅「超巨大！」=XXL、「超迷你！」=XXS（英文 It's huge!/tiny!），
 // 覆蓋層 HXXL/WXXL 等標記照原樣保留；模型寫法不一都收斂
 function normalizeSize(value) {
@@ -3396,6 +3517,8 @@ function normalizePhotoFields(f) {
   // 等級沒讀到但 CP＋物種＋IV 齊全：exact match 唯一才反推等級
   // （名稱列裁切只讀到「¥miBwm30 CP550」這種形狀靠這步補 LV30）
   if (out.level == null) out.level = deriveLevelForFields(out);
+  // 三圍／百分比／CP／等級交叉核對：捏造三圍不能覆蓋真 CP
+  reconcilePhotoIvCp(out);
   return out;
 }
 
@@ -3568,6 +3691,40 @@ function consensusVisionFields(rawList) {
       (b.f.pvp || []).length - (a.f.pvp || []).length)[0];
     if (fill && (fill.f.pvp || []).length) out.pvp = [...fill.f.pvp];
   }
+  // 三圍投票（嘟嘟 IV67 捏造 15/9/6）：多台三圍不一致代表至少
+  // 一台沒讀到 ATK/DEF/STA、在用百分比拆三圍。只有一組三圍
+  // 與 CP＋等級公式吻合才留那組，否則丟三圍保百分比，讓
+  // photoCoreComplete 不齊全、下一對模型／OCR 補欄再讀，
+  // 不要挑完整度最高那台的捏造三圍直接出。
+  {
+    const distinctIv = [];
+    for (const item of pool) {
+      if (item.f.iv && !distinctIv.some((iv) =>
+          iv.join("/") === item.f.iv.join("/"))) {
+        distinctIv.push(item.f.iv);
+      }
+    }
+    if (distinctIv.length > 1) {
+      const matching = out.cp != null && out.level != null
+        ? distinctIv.filter((iv) =>
+            calculateCpForFields({ ...out, iv }) === out.cp)
+        : [];
+      out.iv = matching.length === 1 ? matching[0] : null;
+    }
+    // CP／等級投票同理：多台不一致時，公式吻合的那個才留，
+    // 沒有公式證據維持底稿（reconcile 再丟衝突三圍保 CP）
+    for (const key of ["cp", "level"]) {
+      const distinct = [...new Set(pool.map((item) => item.f[key])
+        .filter((v) => v != null))];
+      if (distinct.length > 1 && out.iv &&
+          out.cp != null && out.level != null) {
+        const matching = distinct.filter((v) =>
+          calculateCpForFields({ ...out, [key]: v }) ===
+            (key === "cp" ? v : out.cp));
+        if (matching.length === 1) out[key] = matching[0];
+      }
+    }
+  }
   return validatePhotoFields(out);
 }
 // 像素補欄（與視覺平行跑的橫幅／性別顏色／天氣圖示）：
@@ -3600,9 +3757,30 @@ function applyPixelFill(rawFields, pixel) {
 // OCR 推論的裝扮／天氣不進視覺結果（文字看不到裝扮、推論
 // 可能誤加；天氣 OCR 本來就讀不到圖示）。
 function fillMissingFromOcrFields(visionRaw, ocrRaw) {
-  const vision = validatePhotoFields(visionRaw);
+  let vision = validatePhotoFields(visionRaw);
   const ocr = normalizePhotoFields(ocrRaw);
   if (!vision || !ocr) return vision;
+  // OCR 三圍 vs 視覺三圍衝突（嘟嘟 IV67）：OCR 三圍來自
+  // ATK/DEF/STA 或 a/b/c 文字、視覺三圍可能是只看到百分比
+  // 捏造的。同總和（百分比相同）或 OCR 公式吻合而視覺不吻合
+  // 時以 OCR 三圍為準；視覺公式已吻合就不被 OCR 誤讀蓋掉。
+  if (vision.species_en && ocr.species_en &&
+      vision.species_en.toLowerCase() ===
+        ocr.species_en.toLowerCase() &&
+      vision.iv && ocr.iv &&
+      vision.iv.join("/") !== ocr.iv.join("/")) {
+    const formulaOk = (f) => f.cp != null && f.level != null &&
+      calculateCpForFields(f) === f.cp;
+    const sameTotal =
+      vision.iv[0] + vision.iv[1] + vision.iv[2] ===
+      ocr.iv[0] + ocr.iv[1] + ocr.iv[2];
+    if ((formulaOk(ocr) && !formulaOk(vision)) ||
+        (sameTotal && !formulaOk(vision))) {
+      vision = { ...vision, iv: ocr.iv,
+                 iv_percent: ocr.iv_percent != null
+                   ? ocr.iv_percent : vision.iv_percent };
+    }
+  }
   const merged = mergePhotoFields(vision,
     { ...ocr, costume_en: "", weather: "" },
     { aVision: true, bVision: false });
@@ -3610,8 +3788,15 @@ function fillMissingFromOcrFields(visionRaw, ocrRaw) {
 }
 function ocrFillNeeded(rawFields) {
   const f = validatePhotoFields(rawFields);
+  // CP 沒讀到但等級＋非極端三圍算得出公式 CP 時也要 OCR 補欄：
+  // 三圍可能是模型只看到百分比捏造的（嘟嘟 IV67 捏造 15/9/6），
+  // 公式 CP 跟著錯。OCR 讀 CP 弧／ATK/DEF/STA 交叉核對；
+  // IV100/0 三圍唯一確定、橫幅蓋 CP 公式補算可信，不跑 OCR。
+  const uncorroboratedIv = f && f.cp == null && f.iv &&
+    f.iv_percent !== 100 && f.iv_percent !== 0 &&
+    !f.iv.every((v) => v === 15) && !f.iv.every((v) => v === 0);
   return Boolean(f && f.species_en &&
-    (!f.gender || f.level == null || !f.iv ||
+    (!f.gender || f.level == null || !f.iv || uncorroboratedIv ||
      (f.cp == null && calculatePhotoCp(f) == null) ||
      !(f.pvp || []).length));
 }
@@ -3636,9 +3821,26 @@ function photoFieldsConflict(a, b) {
   return false;
 }
 function mergePhotoFields(rawA, rawB, opts) {
-  const a = validatePhotoFields(rawA);
-  const b = validatePhotoFields(rawB);
+  let a = validatePhotoFields(rawA);
+  let b = validatePhotoFields(rawB);
   if (!a || !b) return null;
+  // 兩邊三圍不同但總和相同（百分比相同）：一邊可能是只看到
+  // 百分比捏造的。CP＋等級公式只吻合一邊就留那邊，否則兩邊
+  // 都丟三圍保百分比合併成一筆，不要因三圍衝突拆成兩筆輸出。
+  if (a.iv && b.iv && a.iv.join("/") !== b.iv.join("/") &&
+      a.iv[0] + a.iv[1] + a.iv[2] === b.iv[0] + b.iv[1] + b.iv[2] &&
+      a.species_en && b.species_en &&
+      a.species_en.toLowerCase() === b.species_en.toLowerCase()) {
+    const cp = a.cp != null ? a.cp : b.cp;
+    const level = a.level != null ? a.level : b.level;
+    const matching = cp != null && level != null
+      ? [a.iv, b.iv].filter((iv) => calculateCpForFields({
+          ...a, cp, level, iv }) === cp)
+      : [];
+    const chosen = matching.length === 1 ? matching[0] : null;
+    a = { ...a, iv: chosen };
+    b = { ...b, iv: chosen };
+  }
   if (!a.species_en && !b.species_en) return null;
   // 視覺辨識優先：OCR 空欄／誤讀絕不覆蓋視覺的性別／天氣／裝扮
   const visionSide = opts && opts.aVision && !opts.bVision ? a
@@ -4462,6 +4664,40 @@ async function recognizePhoto(event, opts) {
                     level: fields.level, iv: fields.iv,
                     pvp: (fields.pvp || []).length,
                   }));
+              }
+            }
+            // 全圖 OCR 仍缺 CP／等級／三圍（或三圍未經 CP 核對）：
+            // 裁 overlay 區放大重讀（67% LVL／ATK|DEF|STA／CP 弧
+            // 都在上方小字，全圖 OCR 常整段漏掉，嘟嘟 IV67 實測），
+            // CP 仍缺再裁名稱列。worker warm 才跑、短逾時不拖回覆。
+            if (!(opts && opts.ocrText != null) && ocrWorkerReady &&
+                (fields.cp == null || fields.level == null ||
+                 !fields.iv)) {
+              const imgSize = imageSize(buf);
+              const rects = imgSize ? Object.fromEntries(
+                ocrCropRects(imgSize.width, imgSize.height)
+                  .map((r) => [r.name, r])) : {};
+              for (const name of ["overlay", "nameBar"]) {
+                if (name === "nameBar" && fields.cp != null) break;
+                if (!rects[name]) continue;
+                try {
+                  const cropText = await ocrCrop(buf, rects[name],
+                    name === "overlay" ? 2500 : 1500);
+                  if (cropText) {
+                    fields = fillMissingFromOcrFields(fields,
+                      extractPhotoFields(cropText));
+                    console.log("[photo-vision] OCR " + name +
+                      " crop fill: " + JSON.stringify({
+                        cp: fields.cp, level: fields.level,
+                        iv: fields.iv,
+                      }));
+                  }
+                } catch (e) {
+                  console.error("vision OCR crop fill failed:", name,
+                    e && e.message);
+                }
+                if (fields.cp != null && fields.level != null &&
+                    fields.iv) break;
               }
             }
           }
@@ -5553,6 +5789,7 @@ export const _test = {
   normalizeCostumeName,
   normalizeSize,
   calculatePhotoCp,
+  reconcilePhotoIvCp,
   derivePhotoLevel,
   genderFromNameLeftCrop,
   genderColorRect,
