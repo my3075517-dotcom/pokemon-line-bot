@@ -4279,6 +4279,57 @@ async function postEvent(text, replyToken, userId) {
     console.log("Round12 west-to-east UTC-12 to +14 place alias/genitive/admin + ambiguous bare removal ✓");
   }
 
+  // 43) 官方地名異動維護（2027-01-01 查核）：2026 南非 Gazette
+  //     Barkly East->Ekhephini、Adendorp->Bishop Limba（Graaff-Reinet/
+  //     East London 限定寫法已在表）、2026 Odisha 拼寫更正未配到的
+  //     唯一舊名 Bargarh/Pallahara/Reamal、Kerala->Keralam、
+  //     Nauru->Naoero（含國名換國旗）。同名裸名不配：Aberdeen/
+  //     East London/Aul/Salipur/Soro/Nilgiri/Podia/Jalalabad；
+  //     Jeypore 裸名移除（Odisha Jayapur 與 Rajasthan 歷史名
+  //     Jeypore=Jaipur 同拼寫），不可誤配 Jaipur。Paschimbanga
+  //     只是提案未生效，只作連寫別名。
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    assert.ok(!parser.placeSegAlias["jeypore"], "jeypore bare alias removed");
+    for (const [a, b] of [
+      ["Barkly East", "Ekhephini"], ["Adendorp", "Bishop Limba"],
+      ["Graaff-Reinet", "Robert Sobukwe"], ["Graaff-Reinet", "Robert Sobukwe Town"],
+      ["East London South Africa", "KuGompo City"],
+      ["East London Eastern Cape", "KuGompo City"],
+      ["Aberdeen Eastern Cape", "Xamdeboo"],
+      ["Bargarh", "Baragada"], ["Pallahara", "Palalahada"],
+      ["Reamal", "Riamal"], ["Aul Odisha", "Aali"],
+      ["Salipur Odisha", "Salepur"], ["Nilgiri Odisha", "Nilagiri"],
+      ["Jeypore Odisha", "Jayapur"], ["Jeypore", "Jeypore"],
+      ["Kerala", "Keralam"], ["Nauru", "Naoero"],
+      ["Cuttack", "Kataka"], ["Balasore", "Baleshwar"],
+      ["Paschimbanga", "West Bengal"], ["Gaya", "Gaya Ji"],
+      ["Port Blair", "Sri Vijaya Puram"],
+    ]) assert.ok(parser.placeSegMatch(a, b), a + " ~ " + b);
+    for (const [a, b] of [
+      ["Aberdeen", "Xamdeboo"], ["East London", "KuGompo City"],
+      ["East London", "London"], ["Aul", "Aali"],
+      ["Salipur", "Salepur"], ["Soro", "Sora"],
+      ["Nilgiri", "Nilagiri"], ["Podia", "Padia"],
+      ["Jeypore", "Jaipur"], ["Jeypore", "Jayapur"],
+      ["Jalalabad", "Parshurampuri"], ["Barkly East", "Barkly West"],
+      ["Bargarh", "Balangir"], ["Keralam", "Karnataka"],
+      ["Naoero", "Palau"],
+    ]) assert.ok(!parser.placeSegMatch(a, b), a + " !~ " + b);
+    // Naoero 國名段換國旗（2026 官方改名，舊名 Nauru 照舊）
+    for (const country of ["Naoero", "Republic of Naoero", "Nauru"]) {
+      const parsed = parser.parseAll(
+        "### Pikachu <:malesign:1>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 35 · <:power:5> 871\n" +
+        "Yaren, " + country + "\n-0.54700,166.92100");
+      parsed.spawns[0].coord = parsed.coords[0];
+      const out = parser.formatSpawn(parsed.spawns[0], "");
+      assert.ok(out.includes("🇳🇷 Yaren"), country + " flag: " + out);
+    }
+    console.log("Official place-name changes 2026 (ZA/Odisha/Keralam/Naoero) + ambiguous bare guards ✓");
+  }
+
   // 下雪天氣加成符號 ⛄️（冰屬性圖示仍 ❄️）、雨天 ☔️（水屬性仍 💧）
   {
     const { createRequire } = await import("node:module");
