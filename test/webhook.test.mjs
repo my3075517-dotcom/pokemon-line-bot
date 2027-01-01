@@ -2995,7 +2995,7 @@ async function postEvent(text, replyToken, userId) {
       ["🇱🇹 Wilno, Lithuania", "LT", [["Vilnius", "city"]]],
       ["🇲🇩 Kishinev, Moldova", "MD", [["Chisinau", "city"]]],
       ["🇲🇪 Titograd, Montenegro", "ME", [["Podgorica", "city"]]],
-      ["🇲🇰 Monastir, North Macedonia", "MK", [["Bitola", "city"]]],
+      ["🇲🇰 Üsküp, North Macedonia", "MK", [["Skopje", "city"]]],
       ["🇳🇴 Christiania, Norway", "NO", [["Oslo", "city"]]],
       ["🇵🇱 Bromberg, Poland", "PL", [["Bydgoszcz", "city"]]],
       ["🇷🇴 Kronstadt, Romania", "RO", [["Brașov", "city"]]],
@@ -3048,7 +3048,7 @@ async function postEvent(text, replyToken, userId) {
       ["🇲🇦 Dar el Beida, Morocco", "MA", [["Casablanca", "city"]]],
       ["🇲🇿 Lourenço Marques, Mozambique", "MZ", [["Maputo", "city"]]],
       ["🇿🇦 Kaapstad, South Africa", "ZA", [["Cape Town", "city"]]],
-      ["🇿🇼 Salisbury, Zimbabwe", "ZW", [["Harare", "city"]]],
+      ["🇿🇼 Umtali, Zimbabwe", "ZW", [["Mutare", "city"]]],
       ["🇬🇲 Bathurst, Gambia", "GM", [["Banjul", "city"]]],
       ["🇸🇴 Xamar, Somalia", "SO", [["Mogadishu", "city"]]],
       // 美洲
@@ -4133,6 +4133,150 @@ async function postEvent(text, replyToken, userId) {
       assert.ok(out.includes("𝑼𝑻𝑪-12"), place + " tz UTC-12: " + out);
     }
     console.log("Round11 west-to-east UTC-12 to +14 place alias/prefix/suffix + strict island guard ✓");
+  }
+
+  // 42) 第12輪：西→東 UTC-12→+14 再掃描（2027-01-01）：
+  //     群島完整形（Cayman/Falkland/PEI/Cocos 等）、西/葡/法
+  //     加勒比與大西洋島名、海地克里奧爾省名、尼加拉瓜自治區、
+  //     北歐/波羅的海/波捷斯洛伐克/克塞波斯洛維尼亞屬格、
+  //     義/法/捷/波/印/印尼/英聯邦行政前綴、國家原生名與舊名；
+  //     同時移除裸名歧義別名（Bergen/Broken Hill/Kanton/Wallis/
+  //     Westmorland/Saint-Jean/Cocos/Distrito Federal/Eger/
+  //     Monastir/Salisbury/East/Bay/Saint/Nova），嚴格地理不放寬，
+  //     另一隻不硬配。
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    assert.ok(Object.keys(parser.placeSegAlias).length >= 21900,
+      "round12 alias table, got " + Object.keys(parser.placeSegAlias).length);
+    for (const k of ["bergen", "broken hill", "kanton", "wallis",
+      "westmorland", "saint jean", "cocos", "distrito federal",
+      "east", "bay", "saint", "nova", "eger", "monastir", "salisbury",
+      "osh", "uvea", "ayer hitam", "butterworth", "saint carlos", "ocean",
+      "ragusa", "kashi", "montalban", "faizabad", "susa", "thebes",
+      "valenca", "marienburg", "rosenau", "mackenzie", "fort victoria",
+      "admiralty", "saint blas", "isabel", "beaver", "golden", "silver",
+      "evergreen", "aloha"])
+      assert.ok(!parser.placeSegAlias[k], "ambiguous bare alias removed: " + k);
+    const cases = [
+      ["🇺🇸 Dutch Harbor, Alaska, United States", "US", [["Dutch Harbor", "city"], ["Alaska", "state"]]],
+      ["🇨🇦 Qamani'tuaq, Nunavut, Canada", "CA", [["Baker Lake", "city"], ["Nunavut", "state"]]],
+      ["🇺🇸 Mineápolis, Minnesota, United States", "US", [["Minneapolis", "city"], ["Minnesota", "state"]]],
+      ["🇪🇨 Lago Agrio, Sucumbíos, Ecuador", "EC", [["Nueva Loja", "city"], ["Sucumbíos", "state"]]],
+      ["🇩🇴 Santo Domingo, República Dominicana", "DO", [["Santo Domingo", "city"], ["Dominican Republic", "state"]]],
+      ["🇰🇾 George Town, Islas Caimán", "KY", [["George Town", "city"], ["Cayman Islands", "state"]]],
+      ["🇰🇾 George Town, Gran Caimán", "KY", [["George Town", "city"], ["Grand Cayman", "state"]]],
+      ["🇫🇰 Stanley, Islas Malvinas", "FK", [["Stanley", "city"], ["Falkland Islands", "state"]]],
+      ["🇨🇦 Charlottetown, Isla del Príncipe Eduardo, Canada", "CA", [["Charlottetown", "city"], ["Prince Edward Island", "state"]]],
+      ["🇵🇹 Santa Cruz das Flores, Ilha das Flores, Portugal", "PT", [["Santa Cruz das Flores", "city"], ["Flores Island", "state"]]],
+      ["🇵🇹 Vila do Porto, Ilha de Santa Maria, Portugal", "PT", [["Vila do Porto", "city"], ["Santa Maria Island", "state"]]],
+      ["🇵🇲 Saint-Pierre, San Pedro y Miquelón", "PM", [["Saint Pierre", "city"], ["Saint Pierre and Miquelon", "state"]]],
+      ["🇧🇶 Kralendijk, Caribisch Nederland", "BQ", [["Kralendijk", "city"], ["Caribbean Netherlands", "state"]]],
+      ["🇭🇹 Cap-Haïtien, Depatman Nò, Haiti", "HT", [["Cap-Haïtien", "city"], ["North Department", "state"]]],
+      ["🇵🇦 El Porvenir, Kuna Yala, Panama", "PA", [["El Porvenir", "city"], ["Guna Yala", "state"]]],
+      ["🇳🇮 Puerto Cabezas, Región Autónoma de la Costa Caribe Norte, Nicaragua", "NI", [["Puerto Cabezas", "city"], ["North Caribbean Coast Autonomous Region", "state"]]],
+      ["🇩🇴 Santo Domingo, Distrito Nacional, Dominican Republic", "DO", [["Santo Domingo", "city"], ["National District", "state"]]],
+      ["🇨🇱 Coyhaique, Aisén, Chile", "CL", [["Coyhaique", "city"], ["Aysén Region", "state"]]],
+      ["🇵🇾 Assunção, Paraguay", "PY", [["Asunción", "city"]]],
+      ["🇺🇾 Montevidéu, Uruguay", "UY", [["Montevideo", "city"]]],
+      ["🇭🇹 Porto Príncipe, Haiti", "HT", [["Port-au-Prince", "city"]]],
+      ["🇺🇸 Newark, Nova Jérsei, United States", "US", [["Newark", "city"], ["New Jersey", "state"]]],
+      ["🇨🇷 Isla del Coco, Costa Rica", "CR", [["Cocos Island", "city"], ["Costa Rica", "state"]]],
+      ["🇨🇨 West Island, Cocos (Keeling) Islands, Australia", "CC", [["West Island", "city"], ["Cocos (Keeling) Islands", "state"]]],
+      ["🇳🇴 Bergens kommune, Norway", "NO", [["Bergen", "city"]]],
+      ["🇭🇷 Grad Zagreba, Croatia", "HR", [["Zagreb", "city"]]],
+      ["🇸🇮 Mestna občina Ljubljane, Slovenia", "SI", [["Ljubljana", "city"]]],
+      ["🇵🇱 Bielska-Białej, Poland", "PL", [["Bielsko-Biała", "city"]]],
+      ["🇸🇰 Banskej Bystrice, Slovakia", "SK", [["Banská Bystrica", "city"]]],
+      ["🇮🇹 Città metropolitana di Milano, Italy", "IT", [["Milan", "city"]]],
+      ["🇮🇹 Città metropolitana di Roma Capitale, Italy", "IT", [["Rome", "city"]]],
+      ["🇨🇿 Městská část Praha 1, Czech Republic", "CZ", [["Prague 1", "city"]]],
+      ["🇨🇿 Hlavní město Praha, Czech Republic", "CZ", [["Prague", "city"]]],
+      ["🇫🇷 Métropole de Lyon, France", "FR", [["Lyon", "city"]]],
+      ["🇦🇱 Bashkia e Tiranës, Albania", "AL", [["Tirana", "city"]]],
+      ["🇧🇬 Sofia, Balgariya", "BG", [["Sofia", "city"], ["Bulgaria", "state"]]],
+      ["🇷🇺 Moscow, Rossiya", "RU", [["Moscow", "city"], ["Russia", "state"]]],
+      ["🇨🇳 Beijing, Zhongguo", "CN", [["Beijing", "city"], ["China", "state"]]],
+      ["🇵🇭 Manila, Pilipinas", "PH", [["Manila", "city"], ["Philippines", "state"]]],
+      ["🇪🇬 Cairo, Misr", "EG", [["Cairo", "city"], ["Egypt", "state"]]],
+      ["🇰🇷 Seoul, Hanguk", "KR", [["Seoul", "city"], ["South Korea", "state"]]],
+      ["🇮🇩 Kota Administrasi Jakarta Selatan, Indonesia", "ID", [["South Jakarta", "city"]]],
+      ["🇮🇩 Kabupaten Administrasi Kepulauan Seribu, Indonesia", "ID", [["Thousand Islands", "city"]]],
+      ["🇮🇳 Brihanmumbai Municipal Corporation, India", "IN", [["Mumbai", "city"]]],
+      ["🇰🇷 Seoul Special City, South Korea", "KR", [["Seoul", "city"]]],
+      ["🇯🇵 Tokyo Metropolis, Japan", "JP", [["Tokyo", "city"]]],
+      ["🇦🇺 Shire of Broome, Western Australia, Australia", "AU", [["Broome", "city"], ["Western Australia", "state"]]],
+      ["🇰🇪 Westlands Sub-County, Nairobi, Kenya", "KE", [["Westlands", "city"], ["Nairobi", "state"]]],
+      ["🇦🇺 Broken Hill, New South Wales, Australia", "AU", [["Broken Hill", "city"], ["New South Wales", "state"]]],
+      ["🇳🇴 Bergen, Vestland, Norway", "NO", [["Bergen", "city"], ["Vestland", "state"]]],
+      ["🇹🇳 Monastir, Tunisia", "TN", [["Monastir", "city"]]],
+      ["🇬🇧 Salisbury, England, United Kingdom", "GB", [["Salisbury", "city"], ["England", "state"]]],
+      ["🇰🇮 Kanton, Kiribati", "KI", [["Kanton", "city"]]],
+      ["🇼🇫 Mata-Utu, Wallis, Wallis and Futuna", "WF", [["Mata-Utu", "city"], ["Wallis", "state"]]],
+      ["🇺🇲 Île Baker, United States Minor Outlying Islands", "UM", [["Baker Island", "city"]]],
+      ["🇨🇦 Queen Charlotte Islands, British Columbia, Canada", "CA", [["Haida Gwaii", "city"], ["British Columbia", "state"]]],
+      ["🇫🇷 Ryssel, France", "FR", [["Lille", "city"]]],
+      ["🇲🇻 Addu Atoll, Maldives", "MV", [["Seenu Atoll", "city"]]],
+      ["🇳🇿 Rakiura, New Zealand", "NZ", [["Stewart Island", "city"]]],
+      ["🇰🇮 Hull Island, Kiribati", "KI", [["Orona", "city"]]],
+      ["🇰🇮 Abariringa, Kiribati", "KI", [["Kanton", "city"]]],
+    ];
+    for (const [place, cc, names] of cases) {
+      const text =
+        "### Aggron <:femalesign:1>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 32 · <:power:5> 2657\n" +
+        place + "\n" +
+        "### Crobat <:malesign:7>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 7 · <:power:5> 516\n" +
+        "🇫🇷 Bonneville, Haute-Savoie, France\n" +
+        "10.00000,20.00000";
+      const parsed = parser.parseAll(text);
+      parsed.coords[0].geo = {
+        countryCode: cc, country: "", state: "", stateCode: "",
+        city: names[0][0], road: "",
+        names: names.map(([name, kind]) => ({
+          name, kind, weight: kind === "city" ? 20000 : 5000,
+        })),
+      };
+      const mismatched = parser.assignCoords(parsed.spawns, parsed.coords);
+      assert.strictEqual(mismatched.length, 0, place + " coord not mismatched");
+      assert.ok(parsed.spawns[0].coord, place + " paired via round12 alias/prefix");
+      assert.ok(!parsed.spawns[1].coord, place + " other not force-paired");
+    }
+    for (const [a, b] of [
+      ["Bergen", "Mons"], ["Monastir", "Bitola"], ["Salisbury", "Harare"],
+      ["Broken Hill", "Kabwe"], ["Kanton", "Guangzhou"], ["Wallis", "Valais"],
+      ["Eger", "Cheb"], ["Westmorland", "Cumbria"],
+      ["Saint Jean", "Prince Edward Island"],
+      ["Cocos Island", "Cocos (Keeling) Islands"], ["Cocos", "Cocos Island"],
+      ["Cocos", "Cocos (Keeling) Islands"],
+      ["Distrito Federal", "Mexico City"], ["East", "Istog"],
+      ["Bay", "Massachusetts"], ["Saint", "Espiritu Santo"],
+      ["Nova", "Northern Virginia"], ["Nova Varoš", "Northern Virginia"],
+      ["Greater London", "London"], ["Sint Maarten", "Saint Martin"],
+      ["Saint John", "St. John's"],
+      ["Prince Edward Island", "Prince Edward Islands"],
+      ["Flores Island", "Flores"], ["Santa Maria Island", "Santa Maria"],
+      ["Cayman Islands", "Cayman"], ["Falkland Islands", "Falkland"],
+      ["Cook Islands", "Cook"], ["Marshall Islands", "Marshall"],
+      ["Solomon Islands", "Solomon"],
+      ["Mariana Islands", "Northern Mariana Islands"],
+      ["Northern Ireland", "Ireland"], ["Southern California", "California"],
+      ["Koprivnice", "Koprivnica"], ["Pokrovsk", "Engels"],
+      ["Osh", "Oshkosh"], ["Uvea", "Valais"], ["Butterworth", "Gcuwa"],
+      ["Ragusa", "Dubrovnik"], ["Kashi", "Kashgar"], ["Susa", "Shush"],
+      ["Thebes", "Thiva"], ["Mackenzie", "Linden"],
+      ["Fort Victoria", "Masvingo"], ["Admiralty Island", "Manus"],
+      ["San Blas", "Guna Yala"], ["Hull", "Orona"], ["Sydney", "Manra"],
+      ["Baker", "Baker Island"], ["Howland", "Howland Island"],
+      ["Christmas", "Christmas Island"], ["Washington", "Washington Island"],
+      ["Victoria", "Victoria Island"], ["Hawaii", "Hawaii Island"],
+      ["Auckland", "Auckland Islands"], ["New York", "York"],
+      ["North Carolina", "Carolina"], ["West Virginia", "Virginia"],
+      ["Kota Kinabalu", "Kinabalu"], ["Guinea-Bissau", "Guinea"],
+      ["Holmes Chapel", "Brereton"],
+    ]) assert.ok(!parser.placeSegMatch(a, b), a + " !~ " + b);
+    console.log("Round12 west-to-east UTC-12 to +14 place alias/genitive/admin + ambiguous bare removal ✓");
   }
 
   // 下雪天氣加成符號 ⛄️（冰屬性圖示仍 ❄️）、雨天 ☔️（水屬性仍 💧）
