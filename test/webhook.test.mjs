@@ -24,6 +24,7 @@ const pushes = [];
 let nominatimCalls = 0;
 let nominatimDelayMs = 0;
 let nominatimFail = false;
+let nominatimFailTimes = 0; // 只失敗前 N 次（相片無地名反查重試測試）
 let searchCalls = 0;
 let searchDelayMs = 0;
 let searchFail = false;
@@ -81,6 +82,26 @@ const GEO = {
     display_name: "Ariake, Koto, Tokyo, Japan",
     address: { suburb: "Ariake", city: "Koto", state: "Tokyo",
       country: "Japan", country_code: "jp" },
+  },
+  // Tuas, Singapore（2027-01-01 相片+座標 1.27993,103.63957 缺國旗地名例，
+  // Nominatim 實回：road Tuas Nexus Drive、neighbourhood Tuas View
+  // Extension、suburb Tuas、borough West Region、city/country Singapore）
+  "1.27993,103.63957": {
+    display_name: "Tuas Nexus Drive, Tuas View Extension, Tuas, West Region, Singapore, 637051, Singapore",
+    address: { road: "Tuas Nexus Drive",
+      neighbourhood: "Tuas View Extension", suburb: "Tuas",
+      borough: "West Region", city: "Singapore", postcode: "637051",
+      country: "Singapore", country_code: "sg" },
+  },
+  "1.29000,103.85000": {
+    display_name: "Bugis, Singapore, 188021, Singapore",
+    address: { suburb: "Bugis", city: "Singapore",
+      country: "Singapore", country_code: "sg" },
+  },
+  "1.30000,103.80000": {
+    display_name: "Jurong East, Singapore, 609601, Singapore",
+    address: { suburb: "Jurong East", city: "Singapore",
+      country: "Singapore", country_code: "sg" },
   },
   // Tatsuno, Hyogo（相片+座標：小地名 Koinumaru 不搶城市＋縣）
   "34.85649,134.49451": {
@@ -426,6 +447,10 @@ global.fetch = async (url, opts) => {
     nominatimCalls++;
     if (nominatimDelayMs) {
       await new Promise((r) => setTimeout(r, nominatimDelayMs));
+    }
+    if (nominatimFailTimes > 0) {
+      nominatimFailTimes--;
+      return { ok: false, status: 503, json: async () => ({}) };
     }
     if (nominatimFail) {
       return { ok: false, status: 503, json: async () => ({}) };
@@ -4261,6 +4286,62 @@ async function postEvent(text, replyToken, userId) {
     assert.ok(out2.endsWith("35.63116,139.79664"),
       "photo+coord coord: " + out2);
     console.log("photo spawn OCR + coord follow-up ✓");
+  }
+
+  // 相片無原文地名＋新加坡座標：國旗地名全靠反查補。反查先失敗
+  // 一次（503）要重試補回 🇸🇬 Tuas, Singapore  𝑼𝑻𝑪+8＋Local time，
+  // 不可只剩 𝑼𝑻𝑪+8 一行（2027-01-01 1.27993,103.63957 例）
+  {
+    const report = _test.synthesizePhotoReport({
+      species_en: "Pikachu", gender: "♂", cp: 871, level: 35,
+      iv: [15, 15, 15], pvp: [],
+    });
+    nominatimFailTimes = 1;
+    const callsBefore = nominatimCalls;
+    const parsed = await _test.parseSpawnText(
+      report + "\n1.27993,103.63957", Date.now(), "sig",
+      { geoRetryDelayMs: 0 });
+    assert.strictEqual(nominatimCalls - callsBefore, 2,
+      "photo no-place geo retried once after 503");
+    assert.strictEqual(parsed.mismatched.length, 0,
+      "Singapore photo coord paired");
+    const out = parsed.texts[0];
+    assert.ok(out.includes("🇸🇬 Tuas, Singapore  𝑼𝑻𝑪+8"),
+      "Singapore flag place UTC: " + out);
+    assert.ok(out.includes("𝑳𝒐𝒄𝒂𝒍 𝒕𝒊𝒎𝒆: "),
+      "Singapore local time: " + out);
+    assert.ok(out.endsWith("1.27993,103.63957"),
+      "Singapore coord last: " + out);
+
+    // 空 geo 毒快取（記憶體＋Redis 都有無國家無城市的舊 geo）：
+    // 當 miss 重查補回，不可被快取擋 30 天
+    const emptyGeo = { countryCode: null, city: "", hierarchy: [],
+                       names: [], displayName: "" };
+    _test.geoMemoryCache.set("1.29000,103.85000", emptyGeo);
+    redisStore.set("geo:1.29000,103.85000", JSON.stringify(emptyGeo));
+    const parsed2 = await _test.parseSpawnText(
+      report + "\n1.29000,103.85000", Date.now(), "sig",
+      { geoRetryDelayMs: 0 });
+    assert.ok(parsed2.texts[0].includes("🇸🇬 Bugis, Singapore  𝑼𝑻𝑪+8"),
+      "empty geo cache re-fetched: " + parsed2.texts[0]);
+
+    // 反查全失敗：照舊配座標、𝑼𝑻𝑪/Local time 照出，且失敗不進
+    // 快取——服務恢復後同座標重貼就補得回國旗地名
+    nominatimFail = true;
+    const parsed3 = await _test.parseSpawnText(
+      report + "\n1.30000,103.80000", Date.now(), "sig",
+      { geoRetryDelayMs: 0 });
+    nominatimFail = false;
+    assert.ok(parsed3.texts[0].includes("𝑼𝑻𝑪+8") &&
+              parsed3.texts[0].endsWith("1.30000,103.80000"),
+      "geo down still UTC+coord: " + parsed3.texts[0]);
+    const parsed4 = await _test.parseSpawnText(
+      report + "\n1.30000,103.80000", Date.now(), "sig",
+      { geoRetryDelayMs: 0 });
+    assert.ok(parsed4.texts[0].includes(
+      "🇸🇬 Jurong East, Singapore  𝑼𝑻𝑪+8"),
+      "geo failure not cached, retest recovers: " + parsed4.texts[0]);
+    console.log("photo Singapore coord flag/place/UTC retry+cache ✓");
   }
 
   // 相片視覺辨識（Gemini 現行模型＋404 fallback）＋座標同批：
