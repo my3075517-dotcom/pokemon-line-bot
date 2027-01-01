@@ -438,27 +438,41 @@ function storeJson(redisKey, value) {
 // 反查 fetcher（注入 assignCoordsVerified）：記憶體 → Redis geo:lat,lon
 // → Nominatim；命中快取不打 Nominatim
 const geoPrefetchMiss = new Map(); // key -> 預載確認 Redis 無快取的時間
+// 反查可用判定（與 parser geoUsable 同義）：國家碼／城市／地名層級
+// 至少一項。空 geo（Nominatim 錯誤 JSON 組出的無國家無城市物件）
+// 不可進記憶體／Redis 快取，舊快取裡的空 geo 當 miss 重查並覆寫；
+// 相片怪沒有原文地名，空 geo 被快取 30 天就每貼必缺國旗地名行
+// （2027-01-01 新加坡 1.27993,103.63957 相片例，只剩 𝑼𝑻𝑪+8）。
+function geoUsable(geo) {
+  return Boolean(geo && (geo.countryCode || geo.city ||
+    (geo.hierarchy && geo.hierarchy.length)));
+}
 async function cachedReverseGeocode(co, timeoutMs) {
   const key = geoKey(co);
   if (geoMemoryCache.has(key)) {
-    return JSON.parse(JSON.stringify(geoMemoryCache.get(key)));
+    const mem = geoMemoryCache.get(key);
+    if (geoUsable(mem)) return JSON.parse(JSON.stringify(mem));
+    geoMemoryCache.delete(key); // 空 geo 毒快取：丟掉重查
   }
-  // 剛預載確認 Redis 沒這筆：不再多打一趟 GET，直接反查
+  // 剛預載確認 Redis 沒這筆（或只有空 geo）：不再多打一趟 GET，直接反查
   const missAt = geoPrefetchMiss.get(key);
   const cached = missAt && Date.now() - missAt < 30000
     ? null
     : await cachedJson("geo:" + key);
-  if (cached) {
+  if (geoUsable(cached)) {
     geoMemoryCache.set(key, cached);
     return cached;
   }
-  const geo = await raceTimeout(parser.reverseGeocode(co),
+  const geo = await raceTimeout(
+    parser.reverseGeocode(co,
+      timeoutMs != null ? timeoutMs : GEO_PER_REQUEST_MS),
     timeoutMs != null ? timeoutMs : GEO_PER_REQUEST_MS);
-  if (geo) {
+  if (geoUsable(geo)) {
     geoMemoryCache.set(key, geo);
     storeJson("geo:" + key, geo);
+    return geo;
   }
-  return geo || null;
+  return null;
 }
 
 // 正查 fetcher（原文地點距離驗證）：記憶體 → Redis fwd3:CC|query
@@ -530,7 +544,12 @@ async function prefetchGeoCache(coords) {
         geoPrefetchMiss.set(keys[i], Date.now());
         return;
       }
-      try { geoMemoryCache.set(keys[i], JSON.parse(value)); } catch (e) {}
+      try {
+        const parsed = JSON.parse(value);
+        // 空 geo 毒快取不進記憶體，當 miss 直接反查、成功後覆寫 Redis
+        if (geoUsable(parsed)) geoMemoryCache.set(keys[i], parsed);
+        else geoPrefetchMiss.set(keys[i], Date.now());
+      } catch (e) {}
     });
   } catch (e) { /* 快取預載失敗照常逐筆查 */ }
 }
@@ -575,6 +594,7 @@ async function parseSpawnText(raw, now, signature, opts) {
         perRequestMs:
           opts.perRequestMs != null ? opts.perRequestMs : GEO_PER_REQUEST_MS,
         concurrency: opts.concurrency || GEO_CONCURRENCY,
+        geoRetryDelayMs: opts.geoRetryDelayMs,
         reverseGeocode: cachedReverseGeocode,
         forwardGeocode: cachedForwardGeocode,
       }) || [];
