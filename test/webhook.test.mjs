@@ -861,7 +861,7 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
   assert.ok(text.includes("⚙️子彈拳 / 👻暗影球"));
   assert.ok(/⏰ 19 मिनट में गायब होगा ⏰/.test(text), "remaining");
   assert.ok(text.includes("🇺🇸 San Marcos, California"), "place+utc");
-  assert.ok(/🇺🇸 San Marcos, California\n𝑳𝒐𝒄𝒂𝒍 𝒕𝒊𝒎𝒆: \d{2}:\d{2}  𝑼𝑻𝑪-8/.test(text), "UTC after local time");
+  assert.ok(/🇺🇸 San Marcos, California\n\d{2}:\d{2} 𝑳𝑻  𝑼𝑻𝑪-8/.test(text), "UTC after local time");
   assert.ok(text.includes("फ़्रॉम：🌈彩虹巨星阿仁的經紀人🌈\n🐬鄭阿仁男神粉絲後援會🐬"));
   assert.ok(text.endsWith("33.14340,-117.16610"), "coords 5dp");
 
@@ -927,7 +927,7 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
   assert.ok(text.includes("XXL"));
   assert.ok(!text.includes("⏰"), "no remaining time");
   assert.ok(text.includes("🇫🇷") && text.includes("Versailles") &&
-            text.includes("𝑼𝑻𝑪+1") && text.includes("𝑳𝒐𝒄𝒂𝒍 𝒕𝒊𝒎𝒆:"),
+            text.includes("𝑼𝑻𝑪+1") && /\d\d:\d\d 𝑳𝑻/.test(text),
     "polygonX fast reverse supplements flag/place: " + text);
   assert.ok(text.endsWith("48.80437,2.11653"));
 
@@ -1361,7 +1361,7 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
     for (const e of expects) {
       assert.ok(out.includes(e), name + " missing: " + e + "\n" + out);
     }
-    assert.ok(/𝑳𝒐𝒄𝒂𝒍 𝒕𝒊𝒎𝒆: \d{2}:\d{2}/.test(out) ||
+    assert.ok(/\d{2}:\d{2} 𝑳𝑻/.test(out) ||
       out.includes("座標未提供"), name + " local time");
     console.log("audit " + name + " ✓");
   }
@@ -1403,7 +1403,7 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
   assert.ok(text.includes("♀ 🐉"), "Dratini gender+type");
   assert.ok(text.includes("𝑪𝑷 401   𝑳𝑽 14"), "Dratini cp/lv");
   assert.ok(text.includes("🐉龍息 / 🐉龍捲風"), "Dratini moves");
-  assert.ok(/🇬🇧 Holmes Chapel, Cheshire East\n𝑳𝒐𝒄𝒂𝒍 𝒕𝒊𝒎𝒆: \d\d:\d\d  𝑼𝑻𝑪(\+1)?/.test(text), "Dratini place+utc: " + text);
+  assert.ok(/🇬🇧 Holmes Chapel, Cheshire East\n\d\d:\d\d 𝑳𝑻  𝑼𝑻𝑪(\+1)?/.test(text), "Dratini place+utc: " + text);
   assert.ok(!text.includes("座標未提供"), "Dratini glued coord paired");
   assert.ok(!text.includes("對不起來"), "Dratini no mismatch note");
   assert.ok(reply.messages[0].text.endsWith("53.18544,-2.30792"),
@@ -1479,7 +1479,7 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
     .map((m) => m.text).find((t) => t.includes("#0531")) || "";
   assert.ok(audinoSpawn.includes("♀ ⛅ ⚪"), "Audino gender/weather/type");
   assert.ok(audinoSpawn.includes("𝑪𝑷 1466   𝑳𝑽 31"), "Audino cp/lv");
-  assert.ok(/🇮🇱 Petaẖ Tiqva, HaMerkaz\n𝑳𝒐𝒄𝒂𝒍 𝒕𝒊𝒎𝒆: \d\d:\d\d  𝑼𝑻𝑪\+2/.test(audinoSpawn), "Audino place+utc: " + audinoSpawn);
+  assert.ok(/🇮🇱 Petaẖ Tiqva, HaMerkaz\n\d\d:\d\d 𝑳𝑻  𝑼𝑻𝑪\+2/.test(audinoSpawn), "Audino place+utc: " + audinoSpawn);
   assert.ok(!audinoSpawn.includes("座標未提供"), "Audino coord paired");
   assert.ok(!text.includes("對不起來"), "Audino no mismatch note");
   assert.ok(audinoSpawn.endsWith("32.10949,34.89849"),
@@ -1548,7 +1548,7 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
   text = reply.messages.map((m) => m.text).join("\n");
   console.log("--- Ampharos Filmski Grad ---\n" + text);
   assert.ok(text.includes("#0181 電龍"), "Ampharos zh: " + text);
-  assert.ok(/🇷🇸 Filmski Grad, Grad Beograd\n𝑳𝒐𝒄𝒂𝒍 𝒕𝒊𝒎𝒆: \d\d:\d\d  𝑼𝑻𝑪\+[12]/.test(text), "Ampharos place+utc: " + text);
+  assert.ok(/🇷🇸 Filmski Grad, Grad Beograd\n\d\d:\d\d 𝑳𝑻  𝑼𝑻𝑪\+[12]/.test(text), "Ampharos place+utc: " + text);
   assert.ok(!text.includes("座標未提供"), "Ampharos coord paired");
   assert.ok(!text.includes("對不起來"), "Ampharos no mismatch note");
   assert.ok(reply.messages[0].text.endsWith("44.73170,20.43123"),
@@ -1672,7 +1672,7 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
   text = reply.messages.map((m) => m.text).join("\n");
   console.log("--- Dragonair Lees, Oldham ---\n" + text);
   assert.ok(text.includes("#0148 哈克龍"), "Dragonair zh: " + text);
-  assert.ok(/🇬🇧 Lees, Oldham\n𝑳𝒐𝒄𝒂𝒍 𝒕𝒊𝒎𝒆: \d\d:\d\d  𝑼𝑻𝑪(\+1)?/.test(text), "Dragonair place+utc: " + text);
+  assert.ok(/🇬🇧 Lees, Oldham\n\d\d:\d\d 𝑳𝑻  𝑼𝑻𝑪(\+1)?/.test(text), "Dragonair place+utc: " + text);
   assert.ok(!text.includes("座標未提供"), "Dragonair coord paired");
   assert.ok(!text.includes("對不起來"), "Dragonair no mismatch note");
   assert.ok(reply.messages[0].text.endsWith("53.51236,-2.08325"),
@@ -1787,7 +1787,7 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
   text = reply.messages.map((m) => m.text).join("\n");
   console.log("--- Blastoise Gorredijk, Friesland ---\n" + text);
   assert.ok(text.includes("#0009 水箭龜"), "Blastoise zh: " + text);
-  assert.ok(/🇳🇱 Gorredijk, Friesland\n𝑳𝒐𝒄𝒂𝒍 𝒕𝒊𝒎𝒆: \d\d:\d\d  𝑼𝑻𝑪\+[12]/.test(text), "Blastoise place+utc: " + text);
+  assert.ok(/🇳🇱 Gorredijk, Friesland\n\d\d:\d\d 𝑳𝑻  𝑼𝑻𝑪\+[12]/.test(text), "Blastoise place+utc: " + text);
   assert.ok(!text.includes("座標未提供"), "Blastoise coord paired");
   assert.ok(!text.includes("對不起來"), "Blastoise no mismatch note");
   assert.ok(reply.messages[0].text.endsWith("52.97001,6.06950"),
@@ -2034,7 +2034,7 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
   text = reply.messages.map((m) => m.text).join("\n");
   console.log("--- Mesprit Water Eaton, Milton Keynes ---\n" + text);
   assert.ok(text.includes("#0481 艾姆利多"), "Mesprit zh: " + text);
-  assert.ok(/🇬🇧 Water Eaton, Milton Keynes\n𝑳𝒐𝒄𝒂𝒍 𝒕𝒊𝒎𝒆: \d\d:\d\d  𝑼𝑻𝑪(\+1)?/.test(text), "Mesprit place+utc: " + text);
+  assert.ok(/🇬🇧 Water Eaton, Milton Keynes\n\d\d:\d\d 𝑳𝑻  𝑼𝑻𝑪(\+1)?/.test(text), "Mesprit place+utc: " + text);
   assert.ok(!text.includes("座標未提供"), "Mesprit coord paired");
   assert.ok(!text.includes("對不起來"), "Mesprit no mismatch note");
   assert.ok(reply.messages[0].text.endsWith("51.95202,-0.69870"),
@@ -3927,7 +3927,7 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
       } else {
         assert.ok(!/[\u{1F1E6}-\u{1F1FF}]{2}/u.test(out) &&
                   out.includes("𝑼𝑻𝑪+13") &&
-                  out.includes("𝑳𝒐𝒄𝒂𝒍 𝒕𝒊𝒎𝒆:"),
+                  /\d\d:\d\d 𝑳𝑻/.test(out),
           "polygonX " + i + " failed lookup, UTC/local only: " + out);
       }
     });
@@ -5304,7 +5304,7 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
     const out = parsed.texts[0];
     assert.ok(out.includes("🇸🇬 Tuas, Singapore"),
       "Singapore flag place UTC: " + out);
-    assert.ok(out.includes("𝑳𝒐𝒄𝒂𝒍 𝒕𝒊𝒎𝒆: "),
+    assert.ok(/\d\d:\d\d 𝑳𝑻  𝑼𝑻𝑪/.test(out),
       "Singapore local time: " + out);
     assert.ok(out.endsWith("1.27993,103.63957"),
       "Singapore coord last: " + out);
