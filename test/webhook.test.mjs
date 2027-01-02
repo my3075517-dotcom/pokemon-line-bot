@@ -4539,6 +4539,202 @@ async function postEvent(text, replyToken, userId) {
     console.log("photo Singapore coord flag/place/UTC retry+cache ✓");
   }
 
+  // 無地名大批次（2027-01-02 Treecko 28 筆後 8 筆沒國旗例）：
+  // 反查每筆慢 900ms、前 4 筆第一次失敗、最後 1 筆回空 geo。
+  // 全部 28 筆必須先打完第一次反查才可重試，後段座標不可被
+  // 前段重試＋固定 20 秒預算餓死；空 geo 不進快取、服務恢復
+  // 後重貼補得回。總預算依波次放大（28/4=7 波→45 秒上限）。
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    const missingCoords = [
+      "1.835329,-157.335393", "1.835238,-157.333903",
+      "1.772317,-157.272357", "1.766678,-157.261091",
+      "1.701279,-157.213049", "1.92562,-157.38623",
+      "-37.58292,144.74356", "-41.31300,174.81259",
+    ];
+    const coords28 = [
+      ...Array.from({ length: 20 }, (_, i) =>
+        (1.6 + i * 0.002).toFixed(5) + "," +
+        (-157.4 + i * 0.002).toFixed(5)),
+      ...missingCoords,
+    ];
+    const text28 = coords28.map((coord, i) =>
+      "Pokemon: Treecko (252:0:0:1)\nIV: 15/15/15\nLevel: " +
+      (1 + i) + "\nCP: " + (100 + i) + "\nLocation: " + coord +
+      "\nTimestamp: 09:00:00\nNo cooldown").join("\n\n");
+    const parsed = parser.parseAll(text28);
+    assert.strictEqual(parsed.spawns.length, 28, "28 Treecko spawns");
+    assert.strictEqual(parsed.coords.length, 28, "28 Treecko coords");
+    const indexByCoord = new Map(coords28.map((coord, i) => [
+      parser.formatCoord(parsed.coords[i]), i,
+    ]));
+    const starts = [];
+    const attempts = new Map();
+    let recoverLast = false;
+    let forwardCalls = 0;
+    const slowReverse = async (co) => {
+      const key = parser.formatCoord(co);
+      const idx = indexByCoord.get(key);
+      starts.push(idx);
+      const attempt = (attempts.get(idx) || 0) + 1;
+      attempts.set(idx, attempt);
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      if (idx < 4 && attempt === 1) return null;
+      if (idx === 27 && !recoverLast) {
+        return { countryCode: null, city: "", hierarchy: [],
+                 names: [], displayName: "" };
+      }
+      if (idx === 25) {
+        return { countryCode: "AU", country: "Australia",
+                 city: "Melbourne", names: [
+                   { name: "Melbourne", kind: "city", weight: 7000 }],
+                 displayName: "Melbourne, Australia" };
+      }
+      if (idx >= 26) {
+        return { countryCode: "NZ", country: "New Zealand",
+                 city: "Wellington", names: [
+                   { name: "Wellington", kind: "city", weight: 7000 }],
+                 displayName: "Wellington, New Zealand" };
+      }
+      return { countryCode: "KI", country: "Kiribati",
+               city: "Tarawa", names: [
+                 { name: "Tarawa", kind: "city", weight: 7000 }],
+               displayName: "Tarawa, Kiribati" };
+    };
+    const startedAt = Date.now();
+    const mismatched = await parser.assignCoordsVerified(
+      parsed.spawns, parsed.coords, {
+        budgetMs: 20000, maxBudgetMs: 45000, perRequestMs: 3000,
+        concurrency: 4, geoRetryDelayMs: 0,
+        reverseGeocode: slowReverse,
+        forwardGeocode: async () => { forwardCalls++; return null; },
+      });
+    const took28 = Date.now() - startedAt;
+    assert.strictEqual(mismatched.length, 0, "28 no-place none mismatched");
+    assert.strictEqual(forwardCalls, 0, "28 no-place skips forward");
+    assert.strictEqual(starts.length, 33,
+      "28 first attempts + 5 retries, got " + starts.length);
+    assert.strictEqual(new Set(starts.slice(0, 28)).size, 28,
+      "every coord first attempt before any retry: " + starts.join(","));
+    assert.ok(starts.slice(28).every((idx) => idx < 4 || idx === 27),
+      "only failed essential coords retry: " + starts.join(","));
+    assert.ok(took28 >= 6000 && took28 < 12000,
+      "28 slow reverse phased, took " + took28 + "ms");
+    parsed.spawns.forEach((sp) => parser.reconcileSpawnGeo(sp));
+    const outputs28 = parsed.spawns.map((sp) =>
+      parser.formatSpawn(sp, "sig"));
+    for (let i = 0; i < 25; i++) {
+      assert.ok(outputs28[i].includes("🇰🇮 Tarawa"),
+        "Treecko " + i + " flag/place: " + outputs28[i]);
+    }
+    assert.ok(outputs28[25].includes("🇦🇺 Melbourne"),
+      "Treecko AU flag/place: " + outputs28[25]);
+    assert.ok(outputs28[26].includes("🇳🇿 Wellington"),
+      "Treecko NZ flag/place: " + outputs28[26]);
+    assert.ok(!outputs28[27].includes("🇳🇿") &&
+              !outputs28[27].includes("Wellington") &&
+              outputs28[27].includes("𝑼𝑻𝑪+13") &&
+              outputs28[27].endsWith("-41.31300,174.81259"),
+      "empty geo invents no flag/place: " + outputs28[27]);
+
+    // 空 geo 沒進 parser 記憶體快取：服務恢復後同批重跑，
+    // 只補最後一筆國旗地名，其餘已成功座標不重查。
+    recoverLast = true;
+    const startsBeforeRecover = starts.length;
+    await parser.assignCoordsVerified(parsed.spawns, parsed.coords, {
+      budgetMs: 20000, maxBudgetMs: 45000, perRequestMs: 3000,
+      concurrency: 4, geoRetryDelayMs: 0,
+      reverseGeocode: slowReverse,
+      forwardGeocode: async () => null,
+    });
+    assert.deepStrictEqual(starts.slice(startsBeforeRecover), [27],
+      "empty geo not cached, only failed coord re-fetched");
+    parser.reconcileSpawnGeo(parsed.spawns[27]);
+    assert.ok(parser.formatSpawn(parsed.spawns[27], "sig")
+      .includes("🇳🇿 Wellington"), "recovered coord flag/place");
+
+    // 純有地名批次：反查全失敗也不重試、不放大拖慢，
+    // 原文國旗地名照常顯示（嚴格配對行為不變）。
+    const namedText = Array.from({ length: 8 }, (_, i) =>
+      "### Lucario <:malesign:1>\n" +
+      "<:IV:3> 100% (15/15/15) · <:level:4> 35 · <:power:5> " +
+      (2400 + i) + "\n" +
+      "🇺🇸 San Marcos, California, United States\n" +
+      (33.3 + i * 0.01).toFixed(5) + ",-117.16610").join("\n\n");
+    const named = parser.parseAll(namedText);
+    const namedStarts = [];
+    const namedStartedAt = Date.now();
+    const namedMismatched = await parser.assignCoordsVerified(
+      named.spawns, named.coords, {
+        budgetMs: 20000, maxBudgetMs: 45000, perRequestMs: 3000,
+        concurrency: 4, geoRetryDelayMs: 0,
+        reverseGeocode: async (co) => {
+          namedStarts.push(parser.formatCoord(co));
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          return null;
+        },
+        forwardGeocode: async () => null,
+      });
+    assert.strictEqual(namedStarts.length, 8,
+      "named batch no reverse retry");
+    assert.strictEqual(new Set(namedStarts).size, 8,
+      "named batch each coord once");
+    assert.ok(Date.now() - namedStartedAt < 2000,
+      "named batch not slowed by essential budget");
+    assert.strictEqual(namedMismatched.length, 0,
+      "named reverse failure keeps structural pairing");
+    named.spawns.forEach((sp) => parser.reconcileSpawnGeo(sp));
+    assert.ok(named.spawns.every((sp) =>
+      parser.formatSpawn(sp, "sig").includes("🇺🇸 San Marcos")),
+      "named batch source flag/place retained");
+
+    // 混合結構批次：無地名首查優先，但有地名座標也必須在
+    // 無地名重試之前完成第一次反查。
+    const mixed = parser.parseAll([
+      "Pokemon: Treecko (252:0:0:1)\nIV: 15/15/15\nLevel: 1\n" +
+        "CP: 14\nLocation: 1.90000,-157.30000",
+      "### Lucario <:malesign:1>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 35 · <:power:5> 2400\n" +
+        "🇺🇸 San Marcos, California, United States\n33.50000,-117.16610",
+      "Pokemon: Treecko (252:0:0:1)\nIV: 15/15/15\nLevel: 2\n" +
+        "CP: 30\nLocation: 1.91000,-157.31000",
+      "### Lucario <:malesign:1>\n" +
+        "<:IV:3> 100% (15/15/15) · <:level:4> 35 · <:power:5> 2401\n" +
+        "🇺🇸 San Marcos, California, United States\n33.51000,-117.16610",
+    ].join("\n\n"));
+    const mixedStarts = [];
+    const mixedAttempts = new Map();
+    await parser.assignCoordsVerified(mixed.spawns, mixed.coords, {
+      budgetMs: 20000, maxBudgetMs: 45000, perRequestMs: 3000,
+      concurrency: 2, geoRetryDelayMs: 0,
+      reverseGeocode: async (co) => {
+        const key = parser.formatCoord(co);
+        mixedStarts.push(key);
+        const attempt = (mixedAttempts.get(key) || 0) + 1;
+        mixedAttempts.set(key, attempt);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        if (co.lat < 10 && attempt === 1) return null;
+        return co.lat < 10
+          ? { countryCode: "KI", country: "Kiribati", city: "Tarawa",
+              names: [{ name: "Tarawa", kind: "city", weight: 7000 }],
+              displayName: "Tarawa, Kiribati" }
+          : { countryCode: "US", country: "United States",
+              city: "San Marcos", state: "California", stateCode: "CA",
+              names: [{ name: "San Marcos", kind: "city", weight: 7000 },
+                      { name: "California", kind: "state", weight: 5000 }],
+              displayName: "San Marcos, California, United States" };
+      },
+      forwardGeocode: async () => null,
+    });
+    assert.strictEqual(new Set(mixedStarts.slice(0, 4)).size, 4,
+      "mixed batch all first attempts before retry: " +
+      mixedStarts.join(","));
+    assert.strictEqual(mixedStarts.length, 6,
+      "mixed batch only two essential retries");
+    console.log("28 no-place slow reverse first-attempts before retries ✓");
+  }
+
   // 相片視覺辨識（Gemini 現行模型＋404 fallback）＋座標同批：
   // 只輸出一次完整版，形態/裝扮/性別/天氣/等級/PvP 進化名/地名全對
   {
