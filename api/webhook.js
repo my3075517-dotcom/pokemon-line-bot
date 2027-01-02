@@ -41,6 +41,10 @@ const GEO_BUDGET_MS = 20000; // 反查基礎預算（有地名批次不放大）
 const GEO_MAX_BUDGET_MS = 45000; // 無地名大批次放大上限，reply token 60 秒內
 const GEO_PER_REQUEST_MS = 3000; // 有地名單筆反查逾時
 const GEO_CONCURRENCY = 4; // 平行反查數（快取命中不打 Nominatim）
+// 暴力攻X 快查：8 路平行、總等待上限 5 秒，查到補國旗地名、
+// 查不到直接出（不進備援／節流恢復輪次），要快狠準。
+const GEO_POLYGONX_BUDGET_MS = 5000;
+const GEO_POLYGONX_CONCURRENCY = 8;
 // Nominatim 公開服務上限 1 request/秒：首查平行快速不節流，
 // 只有首查失敗的無地名座標進恢復輪次時，Nominatim 重試才用
 // 這個啟動間隔（2027-01-02 32 筆前 20 成功、後 12 快速失敗例，
@@ -410,14 +414,12 @@ function formatSignature(signature) {
 // 座標驗證：有座標一律反查核對（結構配對也不跳過），
 // 同國遠地座標（如原文 Nice、座標在 Gers）不可硬配。
 // assignCoordsVerified 平行反查＋必要時正查原文地點算距離，
-// 基礎預算 20 秒；無地名（暴力攻／相片）大批次依待查座標波次
+// 基礎預算 20 秒；無地名（相片等）大批次依待查座標波次
 // 放大、上限 45 秒，且全部首查完才集中重試，避免後段沒國旗。
 // 有地名單筆 3 秒、平行 4，reply token 60 秒內回得完；
 // 查不到/逾時沒證據就照舊配，不擋回覆。
 function needsGeocode(spawns, coords) {
-  // 整批暴力攻X 不用國旗地名：不反查、不預載 geo 快取，直接配座標
-  if (spawns && spawns.length && spawns.every((s) => s.polygonX))
-    return false;
+  // 暴力攻X 也快查補國旗（快取先行、5 秒上限、不等恢復）
   return Boolean(coords && coords.length);
 }
 
@@ -644,6 +646,10 @@ async function parseSpawnText(raw, now, signature, opts) {
         geoRetryDelayMs: opts.geoRetryDelayMs,
         reversePacingMs: opts.reversePacingMs != null
           ? opts.reversePacingMs : GEO_REVERSE_PACING_MS,
+        polygonXBudgetMs: opts.polygonXBudgetMs != null
+          ? opts.polygonXBudgetMs : GEO_POLYGONX_BUDGET_MS,
+        polygonXConcurrency: opts.polygonXConcurrency
+          || GEO_POLYGONX_CONCURRENCY,
         reverseGeocode: cachedReverseGeocode,
         reverseGeocodeFallback: cachedReverseGeocodeFallback,
         forwardGeocode: cachedForwardGeocode,
