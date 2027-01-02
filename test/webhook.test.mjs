@@ -8781,6 +8781,63 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
     _test.resetBot2TokenCache();
     console.log("bot2 short-lived token issuance/cache/fallback ✓");
   }
+  // Despawns X 分鐘後 (HH:MM)：括號消失鐘點重算剩餘、扣貼上延遲
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    // live 模式：原文 23/20/14 分鐘、鐘點 18:03/18:00/17:54，
+    // 延遲 10 分鐘才貼（Kabul 當地 17:50）→ 13/10/4，兩隻都扣
+    const delayNow = Date.UTC(2027, 0, 2, 13, 20, 0);
+    const delayRaw = [[23, "18:03"], [20, "18:00"], [14, "17:54"]]
+      .map(([m, c]) =>
+        "Clefairy :femalesign: :IV~3: 100% (15/15/15) :level: 31 :power: 1007\n" +
+        "Despawns " + m + " 分鐘後 (" + c + ")\n🇦🇫 Kabul, Afghanistan")
+      .join("\n");
+    const delayParsed = parser.parseAll(delayRaw, delayNow);
+    assert.strictEqual(delayParsed.spawns.length, 3, "delay spawns parsed");
+    delayParsed.spawns.forEach((sp) => { sp.coord = { lat: 34.53, lon: 69.17 }; });
+    const greekMins = delayParsed.spawns.map((sp) =>
+      parser.formatSpawn(sp, "sig", "el", delayNow)
+        .split("\n").find((l) => l.includes("⏰")));
+    assert.deepStrictEqual(greekMins, [
+      "⏰ Εξαφανίζεται σε 13 λεπτά ⏰",
+      "⏰ Εξαφανίζεται σε 10 λεπτά ⏰",
+      "⏰ Εξαφανίζεται σε 4 λεπτά ⏰"], "bot2 Greek delay deducted");
+    const devaMins = delayParsed.spawns.map((sp) =>
+      parser.formatSpawn(sp, "sig", undefined, delayNow)
+        .split("\n").find((l) => l.includes("⏰")));
+    assert.deepStrictEqual(devaMins, [
+      "⏰ 13 मिनट में गायब होगा ⏰",
+      "⏰ 10 मिनट में गायब होगा ⏰",
+      "⏰ 4 मिनट में गायब होगा ⏰"], "bot1 Devanagari delay deducted");
+    // 沒配到座標：用原文國家時區一樣扣
+    const noCoord = parser.parseAll(delayRaw, delayNow);
+    assert.ok(parser.formatSpawn(noCoord.spawns[0], "sig", "el", delayNow)
+      .includes("Εξαφανίζεται σε 13 λεπτά"), "no-coord country tz delay");
+    // 鐘點對不起來（09:03）：保留原文 23，不亂扣
+    const badClock = parser.parseAll(delayRaw.replace("18:03", "09:03"), delayNow);
+    badClock.spawns[0].coord = { lat: 34.53, lon: 69.17 };
+    assert.ok(parser.formatSpawn(badClock.spawns[0], "sig", "el", delayNow)
+      .includes("Εξαφανίζεται σε 23 λεπτά"), "inconsistent clock keeps stated");
+    // 已過期：Kabul 18:10、鐘點 18:03 → 0，不出負數
+    const expiredNow = Date.UTC(2027, 0, 2, 13, 40, 0);
+    const expired = parser.parseAll(delayRaw, expiredNow);
+    expired.spawns[0].coord = { lat: 34.53, lon: 69.17 };
+    assert.ok(parser.formatSpawn(expired.spawns[0], "sig", "el", expiredNow)
+      .includes("Εξαφανίζεται σε 0 λεπτά"), "expired clamps to 0");
+    // 跨午夜：Kabul 23:57、鐘點 00:10、原文 23 → 13（明天那次）
+    const midnightNow = Date.UTC(2027, 0, 2, 19, 27, 0);
+    const midnight = parser.parseAll(delayRaw.replace("18:03", "00:10"), midnightNow);
+    midnight.spawns[0].coord = { lat: 34.53, lon: 69.17 };
+    assert.ok(parser.formatSpawn(midnight.spawns[0], "sig", "el", midnightNow)
+      .includes("Εξαφανίζεται σε 13 λεπτά"), "midnight crossing occurrence");
+    // 沒括號鐘點：照原文分鐘，不受影響
+    const plain = parser.parseAll(delayRaw.replace(" (18:03)", ""), delayNow);
+    plain.spawns[0].coord = { lat: 34.53, lon: 69.17 };
+    assert.ok(parser.formatSpawn(plain.spawns[0], "sig", "el", delayNow)
+      .includes("Εξαφανίζεται σε 23 λεπτά"), "no clock keeps stated");
+    console.log("despawn clock delay deduction ✓");
+  }
   console.log("\nALL TESTS PASSED");
 })().catch((e) => {
   console.error(e);
