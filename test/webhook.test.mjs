@@ -37,6 +37,8 @@ let replyShouldFail = false;
 let redisGetPendingShouldFail = false;
 const geminiCalls = [];
 const lineContentAuth = [];
+const lineTokenCalls = [];
+let lineTokenShouldFail = false;
 const geminiBodies = []; // 每次 Gemini 請求 body（驗 thinkingLevel 等）
 let geminiStatusQueue = []; // 指定接下來幾次 Gemini 回應狀態（503 重試測試）
 let geminiGate = null; // Promise：卡住 Gemini 回應，模擬相片 webhook 慢
@@ -329,8 +331,20 @@ const SEARCH = [
 
 global.fetch = async (url, opts) => {
   const u = String(url);
+  if (u === "https://api.line.me/oauth2/v3/token") {
+    lineTokenCalls.push(opts);
+    if (lineTokenShouldFail) {
+      return { ok: false, status: 401,
+        text: async () => "invalid client" };
+    }
+    return { ok: true, status: 200, json: async () => ({
+      access_token: "issued-token-2", expires_in: 2592000,
+      token_type: "Bearer",
+    }) };
+  }
   if (u.startsWith("https://api.line.me/v2/bot/message/reply")) {
-    assert.ok(["Bearer test-token", "Bearer test-token-2"]
+    assert.ok(["Bearer test-token", "Bearer test-token-2",
+      "Bearer issued-token-2"]
       .includes(opts.headers.Authorization), "reply auth bot token");
     if (replyShouldFail) {
       return { ok: false, status: 400, text: async () => "Invalid reply token" };
@@ -340,7 +354,8 @@ global.fetch = async (url, opts) => {
     return { ok: true, status: 200, text: async () => "{}" };
   }
   if (u.startsWith("https://api.line.me/v2/bot/message/push")) {
-    assert.ok(["Bearer test-token", "Bearer test-token-2"]
+    assert.ok(["Bearer test-token", "Bearer test-token-2",
+      "Bearer issued-token-2"]
       .includes(opts.headers.Authorization), "push auth bot token");
     pushes.push({ ...JSON.parse(opts.body),
       _auth: opts.headers.Authorization });
@@ -8437,6 +8452,70 @@ async function postEventAs(text, replyToken, userId, bot) {
     assert.strictEqual(replies.length, repliesBefore,
       "invalid signature no reply");
     console.log("two identical bots auto separate delivery ✓");
+  }
+  // 第二隻 env token 401 例：設 LINE_CHANNEL_ID_2 後自動換短期
+  // token，reply/push/相片下載都用換發 token，快取＋single-flight
+  // 只打一次 endpoint；換發失敗 fallback env token。第一隻不變。
+  {
+    process.env.LINE_CHANNEL_ID_2 = "2013525252";
+    _test.resetBot2TokenCache();
+    lineTokenCalls.length = 0;
+    pushes.length = 0;
+    const ev2 = {
+      replyToken: "token-bot2-issued", timestamp: Date.now(),
+      source: { type: "user", userId: "Uissued" },
+      message: { type: "text", id: "issued", text: "spawn" },
+    };
+    const texts7 = Array.from({ length: 7 }, (_, i) => "spawn" + i);
+    const repliesBefore = replies.length;
+    // 同時兩筆送訊共用同一次換發（single-flight）
+    await Promise.all([
+      _test.sendSpawnMessages(ev2, texts7, [], null, { channelId: 2 }),
+      _test.downloadLineImage({ id: "issued-img" }, { channelId: 2 }),
+    ]);
+    assert.strictEqual(lineTokenCalls.length, 1,
+      "bot2 token single-flight one issuance");
+    const form = new URLSearchParams(lineTokenCalls[0].body);
+    assert.strictEqual(form.get("grant_type"), "client_credentials");
+    assert.strictEqual(form.get("client_id"), "2013525252");
+    assert.strictEqual(form.get("client_secret"), "test-secret-2");
+    assert.strictEqual(lineTokenCalls[0].headers["Content-Type"],
+      "application/x-www-form-urlencoded");
+    assert.strictEqual(replies[repliesBefore]._auth,
+      "Bearer issued-token-2", "bot2 reply uses issued token");
+    assert.strictEqual(pushes.length, 1, "bot2 issued overflow push");
+    assert.strictEqual(pushes[0]._auth, "Bearer issued-token-2",
+      "bot2 push uses issued token");
+    assert.strictEqual(lineContentAuth[lineContentAuth.length - 1],
+      "Bearer issued-token-2", "bot2 photo download uses issued token");
+    // 快取：再送一筆不重新換發
+    await _test.sendSpawnMessages(
+      { ...ev2, replyToken: "token-bot2-issued-2" },
+      texts7.slice(0, 1), [], null, { channelId: 2 });
+    assert.strictEqual(lineTokenCalls.length, 1,
+      "bot2 issued token cached until expiry buffer");
+    assert.strictEqual(replies[replies.length - 1]._auth,
+      "Bearer issued-token-2", "cached issued token reused");
+    // 第一隻仍用 env token、不打 token endpoint
+    await _test.sendSpawnMessages(
+      { ...ev2, replyToken: "token-bot1-env" },
+      texts7.slice(0, 1), [], null, {});
+    assert.strictEqual(replies[replies.length - 1]._auth,
+      "Bearer test-token", "bot1 unchanged env token");
+    assert.strictEqual(lineTokenCalls.length, 1,
+      "bot1 does not issue token");
+    // 換發失敗 → fallback env token，訊息照送
+    _test.resetBot2TokenCache();
+    lineTokenShouldFail = true;
+    await _test.sendSpawnMessages(
+      { ...ev2, replyToken: "token-bot2-fallback" },
+      texts7.slice(0, 1), [], null, { channelId: 2 });
+    assert.strictEqual(replies[replies.length - 1]._auth,
+      "Bearer test-token-2", "issuance failure falls back env token");
+    lineTokenShouldFail = false;
+    delete process.env.LINE_CHANNEL_ID_2;
+    _test.resetBot2TokenCache();
+    console.log("bot2 short-lived token issuance/cache/fallback ✓");
   }
   console.log("\nALL TESTS PASSED");
 })().catch((e) => {
