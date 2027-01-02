@@ -415,6 +415,9 @@ function formatSignature(signature) {
 // 有地名單筆 3 秒、平行 4，reply token 60 秒內回得完；
 // 查不到/逾時沒證據就照舊配，不擋回覆。
 function needsGeocode(spawns, coords) {
+  // 整批暴力攻X 不用國旗地名：不反查、不預載 geo 快取，直接配座標
+  if (spawns && spawns.length && spawns.every((s) => s.polygonX))
+    return false;
   return Boolean(coords && coords.length);
 }
 
