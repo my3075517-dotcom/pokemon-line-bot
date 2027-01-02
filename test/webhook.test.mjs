@@ -656,6 +656,106 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
     console.log("raw body HMAC bot1/bot2 + invalid rejected ✓");
   }
 
+  // Vercel Node 真實形狀：req.body 是 lazy getter（一碰就預解析、
+  // 原始 bytes 遺失），stream 還在 → 必須先讀 stream、不碰 getter
+  // （2027-01-02 path=parsed-object candidates=72 matched=none 例）
+  {
+    const obj = {
+      destination: "Ubot2",
+      events: [{
+        type: "message", replyToken: "token-vercel-stream",
+        timestamp: Date.now(),
+        source: { type: "user", userId: "Uvercel" },
+        message: { type: "text", id: "v1", text: "說明 🇹🇷 Düzce" },
+      }],
+    };
+    const raw = JSON.stringify(obj).replace(/[\ud800-\udfff]/g, (ch) =>
+      "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0"));
+    const sig = crypto.createHmac("sha256", "test-secret-2")
+      .update(raw).digest("base64");
+    let bodyTouched = false;
+    const req = {
+      method: "POST",
+      headers: { "x-line-signature": sig,
+                 "Content-Type": "application/json" },
+      get body() { bodyTouched = true; return JSON.parse(raw); },
+      [Symbol.asyncIterator]: async function* () {
+        yield Buffer.from(raw);
+      },
+    };
+    const before = replies.length;
+    const res2 = await callHandler(req);
+    assert.strictEqual(res2.statusCode, 200, "vercel stream accepted");
+    assert.strictEqual(bodyTouched, false,
+      "req.body getter untouched, raw stream read first");
+    assert.strictEqual(replies.length, before + 1, "vercel stream replied");
+    assert.strictEqual(replies[replies.length - 1]._auth,
+      "Bearer test-token-2", "vercel stream bot2 token");
+    console.log("vercel req.body getter bypassed, stream raw HMAC ✓");
+  }
+
+  // 已解析 object fallback：LINE 式跳脫（只 astral 國旗 \uXXXX＋
+  // html-gson <>&='＋\/ 斜線）簽名的 Treecko 三隻原文，候選須命中
+  // bot2 secret、希臘文輸出（2027-01-02 Düzce/Ílion matched=none 例）
+  {
+    const text =
+      "### Treecko <:malesign:1516318602201141329> <:sunny:1516326870264844358>\n" +
+      "<:IV:1516296225471729727> 100% (15/15/15) · <:level:1516295705927487548> 33 · <:power:1516295294944280777> 947\n" +
+      "<:moveset:1516296788250988604> Bullet Seed / Aerial Ace\n" +
+      "Despawns <t:1798895039:R> (<t:1798895039:t>)\n" +
+      "🇹🇷 Düzce, Turkey\n" +
+      "### Treecko <:malesign:1516318602201141329> <:sunny:1516326870264844358>\n" +
+      "<:IV:1516296225471729727> 100% (15/15/15) · <:level:1516295705927487548> 30 · <:power:1516295294944280777> 902\n" +
+      "<:moveset:1516296788250988604> Bullet Seed / Energy Ball\n" +
+      "Despawns <t:1798894280:R> (<t:1798894280:t>) ⚠️\n" +
+      "🇸🇦 Riyadh, Ar Riyad, Saudi Arabia\n" +
+      "### Treecko <:malesign:1516318602201141329> <:sunny:1516326870264844358>\n" +
+      "<:IV:1516296225471729727> 100% (15/15/15) · <:level:1516295705927487548> 35 · <:power:1516295294944280777> 977\n" +
+      "<:moveset:1516296788250988604> Pound / Energy Ball\n" +
+      "Despawns <t:1798894254:R> (<t:1798894254:t>) ⚠️\n" +
+      "🇬🇷 Ílion, Attiki, Greece\n" +
+      "-# use </setup:1529535212516540512> to update filter\n" +
+      "38.47787,27.0812";
+    const obj = {
+      destination: "Ubot2",
+      events: [{
+        type: "message", replyToken: "token-treecko-esc",
+        timestamp: 1798893917000,
+        source: { type: "user", userId: "Utreeckoesc" },
+        message: { type: "text", id: "t1", text },
+      }],
+    };
+    const escRaw = JSON.stringify(obj)
+      .replace(/[\ud800-\udfff]/g, (ch) =>
+        "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0"))
+      .replace(/</g, "\\u003c").replace(/>/g, "\\u003e")
+      .replace(/&/g, "\\u0026").replace(/=/g, "\\u003d")
+      .replace(/'/g, "\\u0027")
+      .replace(/\//g, "\\/");
+    assert.notStrictEqual(escRaw, JSON.stringify(obj),
+      "escaped differs from stringify");
+    const sig = crypto.createHmac("sha256", "test-secret-2")
+      .update(escRaw).digest("base64");
+    const before = replies.length;
+    await postParsed(obj, sig);
+    assert.strictEqual(replies.length, before + 1,
+      "treecko escaped-sig replied once");
+    const reply = replies[replies.length - 1];
+    assert.strictEqual(reply._auth, "Bearer test-token-2",
+      "treecko escaped-sig identified bot2");
+    const texts = reply.messages.map((m) => m.text);
+    assert.strictEqual(texts.length, 4, "warning + 3 spawns");
+    assert.ok(texts[0].includes("38.47787,27.08120"),
+      "warning lists unmatched coord: " + texts[0]);
+    for (const t of texts.slice(1)) {
+      assert.ok(t.includes("✨ #0252 木守宮 Τρίκο ♂ ☀️ 🌿"),
+        "greek spawn: " + t);
+      assert.ok(t.includes("Από："), "greek signature prefix");
+      assert.ok(t.includes("座標未提供"), "unpaired");
+    }
+    console.log("treecko LINE-escaped sig bot2 Greek ✓");
+  }
+
   // Node 預解析 body：LINE 原始 JSON 把 emoji/中文 \u 跳脫，
   // 序列化候選（unicode 跳脫）驗證對上 → 200
   {
