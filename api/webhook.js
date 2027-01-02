@@ -736,7 +736,7 @@ async function parseSpawnText(raw, now, signature, opts) {
   // 讀不到寶可夢名稱的段落（sp 為 null）不算報怪，避免閒聊也回一筆假解析
   const spawns = parsed.spawns.filter((s) => s.sp);
   const coords = parsed.coords;
-  if (!spawns.length) return { texts: [], mismatched: [], borderRescueNote: null };
+  if (!spawns.length) return { texts: [], mismatched: [] };
 
   let mismatched;
   if (typeof fetch !== "undefined" && needsGeocode(spawns, coords)) {
@@ -776,16 +776,9 @@ async function parseSpawnText(raw, now, signature, opts) {
       formatSignature(resolvedSignature || DEFAULT_SIGNATURE, script),
       script, Date.now())
   );
-  // Pokedex100 單隻邊境救回（地名段對不上、10 公里內給配）：
-  // 額外一則提醒飛過去查看確認，避免直接當同一隻怪分享出去
-  const borderRescueNote = spawns.some((s) => s.pokedexBorderRescued)
-    ? BORDER_RESCUE_NOTE : null;
-  return { texts, mismatched, borderRescueNote };
+  // Pokedex100 單隻邊境救回（20 公里內）直接配，不另送提醒
+  return { texts, mismatched };
 }
-
-const BORDER_RESCUE_NOTE =
-  "⚠️ 提醒：這隻是 Pokedex100 單隻邊境配對——地名跟座標對不起來，" +
-  "但在交界 10 公里內先給配。飛過去前請先查看確認是不是同一隻怪。";
 
 function mismatchNote(mismatched) {
   if (!mismatched || !mismatched.length) return null;
@@ -906,13 +899,13 @@ async function resolveChannelToken(channel) {
   }
 }
 
-function buildSpawnEntries(texts, mismatched, prefixNote, extraNote) {
+function buildSpawnEntries(texts, mismatched, prefixNote) {
   const note = mismatchNote(mismatched);
   return (prefixNote ? [prefixNote] : [])
-    .concat(note ? [note] : [], extraNote ? [extraNote] : [], texts);
+    .concat(note ? [note] : [], texts);
 }
 
-function buildMessageBatches(texts, mismatched, prefixNote, extraNote) {
+function buildMessageBatches(texts, mismatched, prefixNote) {
   // 說明只在使用者精確打「說明」/help 時送（2027-01-02 使用者定案：
   // 說明平常不要亂跳出來）。認不出的文字／座標／相片解析不到怪
   // 一律靜默，不拿使用說明當 fallback；只有既有 prefixNote
@@ -920,7 +913,7 @@ function buildMessageBatches(texts, mismatched, prefixNote, extraNote) {
   if (!texts.length) {
     return prefixNote ? [[{ type: "text", text: prefixNote }]] : [];
   }
-  const entries = buildSpawnEntries(texts, mismatched, prefixNote, extraNote);
+  const entries = buildSpawnEntries(texts, mismatched, prefixNote);
   const batches = [];
   for (let i = 0; i < entries.length; i += MAX_MESSAGES_PER_REPLY) {
     batches.push(entries.slice(i, i + MAX_MESSAGES_PER_REPLY)
@@ -976,9 +969,9 @@ async function replyOrPush(event, messages, opts) {
   }
 }
 
-async function sendSpawnMessages(event, texts, mismatched, prefixNote, opts, extraNote) {
+async function sendSpawnMessages(event, texts, mismatched, prefixNote, opts) {
   const userId = event.source && event.source.userId;
-  const batches = buildMessageBatches(texts, mismatched, prefixNote, extraNote);
+  const batches = buildMessageBatches(texts, mismatched, prefixNote);
   if (!batches.length) return; // 無解析結果：靜默，不跳說明
   if (!texts.length || batches.length === 1) {
     await replyOrPush(event, batches[0], opts);
@@ -5241,7 +5234,7 @@ async function processPhotoAsOwner(event, opts, recognized, signaturePromise) {
     return { incompatibleExtras };
   }
   const signature = await signaturePromise;
-  const { texts, mismatched, borderRescueNote } = await parseSpawnText(
+  const { texts, mismatched } = await parseSpawnText(
     coord ? report + "\n" + coord : report,
     event.timestamp || Date.now(), signature || DEFAULT_SIGNATURE, opts);
   if (!texts.length) {
@@ -5252,8 +5245,7 @@ async function processPhotoAsOwner(event, opts, recognized, signaturePromise) {
   const note = coord
     ? (usedVision ? null : PHOTO_OCR_NOTE_WITH_COORD)
     : (usedVision ? PHOTO_VISION_NOTE : PHOTO_OCR_NOTE);
-  await sendSpawnMessages(event, texts, mismatched, note, opts,
-                          borderRescueNote);
+  await sendSpawnMessages(event, texts, mismatched, note, opts);
   if (userId) {
     // 保留合併後欄位 2 分鐘：晚到的第二張／座標還能補齊
     await setPendingPhotoFields(userId, {
@@ -5559,13 +5551,12 @@ async function handleCoordOnlyEvent(event, opts, coord) {
           }
           const signature = await getSavedSignature(userId,
             { allowMemoryCache: true });
-          const { texts, mismatched, borderRescueNote } =
+          const { texts, mismatched } =
             await parseSpawnText(
               reportToUse + "\n" + coord,
               event.timestamp || Date.now(),
               signature || DEFAULT_SIGNATURE, opts);
-          await sendSpawnMessages(event, texts, mismatched, null, opts,
-                                  borderRescueNote);
+          await sendSpawnMessages(event, texts, mismatched, null, opts);
           await clearWaitingCoord(userId, coord);
           await markPhotoCoordConsumed(userId, coord,
               pendingFields0 && pendingFields0.fields);
@@ -5834,7 +5825,7 @@ async function handleEvent(event, opts) {
   }
 
   try {
-    const { texts, mismatched, borderRescueNote } = earlyParsePromise
+    const { texts, mismatched } = earlyParsePromise
       ? await earlyParsePromise
       : await parseSpawnText(
           raw,
@@ -5842,11 +5833,9 @@ async function handleEvent(event, opts) {
           statePromise.then((st) => st.signature || DEFAULT_SIGNATURE),
           opts
         );
-    await sendSpawnMessages(
-      event, texts, mismatched, prefixNote, opts, borderRescueNote);
+    await sendSpawnMessages(event, texts, mismatched, prefixNote, opts);
     if (texts.length) {
-      logParse(userId, rawText,
-        borderRescueNote ? [borderRescueNote].concat(texts) : texts);
+      logParse(userId, rawText, texts);
     }
     if (clearPendingAfterSend) await clearPending(userId);
   } catch (e) {
@@ -6032,7 +6021,6 @@ export const _test = {
   parseSpawnText,
   buildReplyMessages,
   buildMessageBatches,
-  BORDER_RESCUE_NOTE,
   needsGeocode,
   geocodeCoords,
   sendSpawnMessages,
