@@ -43,8 +43,8 @@ const GEO_PER_REQUEST_MS = 3000; // 有地名單筆反查逾時
 const GEO_CONCURRENCY = 4; // 平行反查數（快取命中不打 Nominatim）
 // 暴力攻X 快查：8 路平行、總等待上限 5 秒，查到補國旗地名、
 // 查不到直接出（不進備援／節流恢復輪次），要快狠準。
-const GEO_POLYGONX_BUDGET_MS = 5000;
-const GEO_POLYGONX_CONCURRENCY = 8;
+const GEO_POLYGONX_BUDGET_MS = 7000;
+const GEO_POLYGONX_CONCURRENCY = 4;
 // Nominatim 公開服務上限 1 request/秒：首查平行快速不節流，
 // 只有首查失敗的無地名座標進恢復輪次時，Nominatim 重試才用
 // 這個啟動間隔（2027-01-02 32 筆前 20 成功、後 12 快速失敗例，
