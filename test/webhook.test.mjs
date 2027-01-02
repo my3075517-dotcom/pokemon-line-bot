@@ -3274,8 +3274,8 @@ async function postEvent(text, replyToken, userId) {
   }
 
   // 暴力攻X 快查國旗（2027-01-02 使用者定案）：33 筆
-  // RainbowPogo999 Encounter Ping! 8 路平行首查、總等待上限
-  // 5 秒，查到補國旗地名、查不到只剩 UTC／Local time，
+  // RainbowPogo999 Encounter Ping! 4 路平行首查、總等待上限
+  // 7 秒，查到補國旗地名、查不到只剩 UTC／Local time，
   // 不進備援／節流恢復輪次；成功進快取、失敗不進快取。
   // 混合批次有地名怪照舊嚴格配對；相片等其他無地名格式
   // 照舊進恢復輪次，暴力攻失敗不拖住它。
@@ -3302,13 +3302,15 @@ async function postEvent(text, replyToken, userId) {
     assert.strictEqual(parsed33.coords.length, 33, "33 polygonX coords");
     assert.ok(parsed33.spawns.every((sp) => sp.polygonX),
       "33 polygonX detected");
-    let reverseCalls = 0, recoveryCalls = 0;
+    let reverseCalls = 0, recoveryCalls = 0, inFlight = 0, maxInFlight = 0;
     const t33 = Date.now();
     const mismatched33 = await parser.assignCoordsVerified(
       parsed33.spawns, parsed33.coords, {
         reverseGeocode: async () => {
           const n = ++reverseCalls;
+          maxInFlight = Math.max(maxInFlight, ++inFlight);
           await new Promise((r) => setTimeout(r, 20));
+          inFlight--;
           return n <= 20 ? nzGeo : null; // 前 20 成功、後 13 快速失敗
         },
         reverseGeocodeFallback: async () => { recoveryCalls++; return nzGeo; },
@@ -3316,6 +3318,8 @@ async function postEvent(text, replyToken, userId) {
       });
     assert.strictEqual(reverseCalls, 33,
       "33 polygonX first attempts only, no retries");
+    assert.strictEqual(maxInFlight, 4,
+      "33 polygonX concurrency 4");
     assert.strictEqual(recoveryCalls, 0,
       "33 polygonX zero fallback/forward recovery calls");
     assert.strictEqual(mismatched33.length, 0, "33 polygonX none mismatched");
