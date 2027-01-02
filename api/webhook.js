@@ -3,7 +3,10 @@
 //   LINE_CHANNEL_SECRET        第一隻 Messaging API channel secret（驗證簽名）
 //   LINE_CHANNEL_ACCESS_TOKEN  第一隻 channel access token（回覆訊息）
 //   LINE_CHANNEL_SECRET_2      第二隻 channel secret（驗證簽名）
-//   LINE_CHANNEL_ACCESS_TOKEN_2 第二隻 channel access token
+//   LINE_CHANNEL_ID_2          第二隻 Messaging API channel ID
+//     （與 secret 自動換短期 access token；2027-01-02 env token
+//     401 例。未設定或換發失敗時 fallback 下方 env token）
+//   LINE_CHANNEL_ACCESS_TOKEN_2 第二隻 channel access token（fallback）
 //     （超過 5 則的後續批次自動 push；兩隻規定／解析完全相同）
 //   LINE_DESTINATION / LINE_DESTINATION_2（選填）
 //     各機器人 destination（bot userId），簽名候選全不中時辨認來源
@@ -738,6 +741,7 @@ function lineChannels() {
     },
     {
       id: 2,
+      clientId: process.env.LINE_CHANNEL_ID_2,
       secret: process.env.LINE_CHANNEL_SECRET_2,
       token: process.env.LINE_CHANNEL_ACCESS_TOKEN_2,
       tokenEnv: "LINE_CHANNEL_ACCESS_TOKEN_2",
@@ -751,9 +755,81 @@ function channelById(id) {
 function originChannel(opts) {
   return channelById(opts && opts.channelId);
 }
+function channelCanSend(channel) {
+  return !!(channel && (channel.token ||
+    (channel.id === 2 && channel.clientId && channel.secret)));
+}
 function overflowChannel(opts) {
   const second = channelById(2);
-  return second.token ? second : originChannel(opts);
+  return channelCanSend(second) ? second : originChannel(opts);
+}
+
+// 第二隻 env access token 曾 401（複製到的不是有效 token），但
+// channel secret 驗簽正常。設定 LINE_CHANNEL_ID_2 後，改用
+// client_credentials 自動換短期 token（reply/push/相片下載共用），
+// 快取到到期前緩衝、同時只換發一次（single-flight）；換發失敗
+// 才 fallback env token。第一隻維持 env token，不受影響。
+const LINE_TOKEN_URL = "https://api.line.me/oauth2/v3/token";
+const BOT2_TOKEN_EXPIRY_BUFFER_MS = 60000;
+let bot2IssuedToken = null; // {key, token, expiresAt}
+let bot2TokenPromise = null; // {key, promise}
+function resetBot2TokenCache() {
+  bot2IssuedToken = null;
+  bot2TokenPromise = null;
+}
+async function resolveChannelToken(channel) {
+  const ch = channel || channelById(1);
+  if (ch.id !== 2 || !ch.clientId || !ch.secret) return ch.token;
+  const key = ch.clientId + ":" +
+    crypto.createHash("sha256").update(String(ch.secret)).digest("hex");
+  if (bot2IssuedToken && bot2IssuedToken.key === key &&
+      bot2IssuedToken.expiresAt > Date.now()) {
+    return bot2IssuedToken.token;
+  }
+  if (!bot2TokenPromise || bot2TokenPromise.key !== key) {
+    const promise = (async () => {
+      const res = await fetchWithTimeout(LINE_TOKEN_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          grant_type: "client_credentials",
+          client_id: String(ch.clientId),
+          client_secret: String(ch.secret),
+        }).toString(),
+      }, 10000);
+      if (!res.ok) {
+        const detail = await res.text().catch(() => "");
+        throw new Error("LINE token " + res.status + ": " + detail);
+      }
+      const data = await res.json();
+      if (!data || !data.access_token) {
+        throw new Error("LINE token response missing access_token");
+      }
+      const expiresInMs = Math.max(0,
+        (Number(data.expires_in) || 0) * 1000);
+      const bufferMs = Math.min(BOT2_TOKEN_EXPIRY_BUFFER_MS,
+        Math.floor(expiresInMs / 2));
+      bot2IssuedToken = {
+        key,
+        token: data.access_token,
+        expiresAt: Date.now() + expiresInMs - bufferMs,
+      };
+      return data.access_token;
+    })();
+    bot2TokenPromise = { key, promise };
+    promise.catch(() => {}).finally(() => {
+      if (bot2TokenPromise && bot2TokenPromise.promise === promise) {
+        bot2TokenPromise = null;
+      }
+    });
+  }
+  try {
+    return await bot2TokenPromise.promise;
+  } catch (e) {
+    console.error("[webhook] bot2 token issuance failed," +
+      " falling back to env token:", e && e.message);
+    return ch.token;
+  }
 }
 
 function buildSpawnEntries(texts, mismatched, prefixNote, extraNote) {
@@ -784,12 +860,13 @@ function buildReplyMessages(texts, mismatched) {
 
 async function lineApi(url, body, channel) {
   const ch = channel || channelById(1);
-  if (!ch.token) throw new Error(ch.tokenEnv + " not set");
+  const token = await resolveChannelToken(ch);
+  if (!token) throw new Error(ch.tokenEnv + " not set");
   const res = await fetchWithTimeout(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: "Bearer " + ch.token,
+      Authorization: "Bearer " + token,
     },
     body: JSON.stringify(body),
   }, 10000);
@@ -833,8 +910,8 @@ async function sendSpawnMessages(event, texts, mismatched, prefixNote, opts, ext
   }
   const origin = originChannel(opts);
   const overflow = overflowChannel(opts);
-  if (!channelById(2).token) {
-    console.error("[webhook] LINE_CHANNEL_ACCESS_TOKEN_2 not set," +
+  if (!channelCanSend(channelById(2))) {
+    console.error("[webhook] bot2 token not configured," +
       " overflow push via origin bot " + origin.id);
   }
   try {
@@ -901,7 +978,7 @@ const PHOTO_FAIL =
 
 async function downloadLineImage(message, opts) {
   const channel = originChannel(opts);
-  const token = channel.token;
+  const token = await resolveChannelToken(channel);
   if (!token) throw new Error(channel.tokenEnv + " not set");
   const provider = message.contentProvider || {};
   const url = provider.type === "external" && provider.originalContentUrl
@@ -5880,6 +5957,8 @@ export const _test = {
   needsGeocode,
   geocodeCoords,
   sendSpawnMessages,
+  resolveChannelToken,
+  resetBot2TokenCache,
   buildSpawnEntries,
   lineChannels,
   geoMemoryCache,
