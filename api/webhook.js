@@ -37,8 +37,9 @@ const LINE_REPLY_URL = "https://api.line.me/v2/bot/message/reply";
 const LINE_PUSH_URL = "https://api.line.me/v2/bot/message/push";
 // 反查時間預算：reply token 約 60 秒失效，
 // 貼很多隻時逐筆反查會拖爆 → 平行反查＋快取＋總預算，逾時就先回覆
-const GEO_BUDGET_MS = 20000; // 反查總預算，超過就用已拿到的結果回覆
-const GEO_PER_REQUEST_MS = 3000; // 單筆反查逾時
+const GEO_BUDGET_MS = 20000; // 反查基礎預算（有地名批次不放大）
+const GEO_MAX_BUDGET_MS = 45000; // 無地名大批次放大上限，reply token 60 秒內
+const GEO_PER_REQUEST_MS = 3000; // 有地名單筆反查逾時
 const GEO_CONCURRENCY = 4; // 平行反查數（快取命中不打 Nominatim）
 const GEO_CACHE_TTL_SECONDS = 30 * 24 * 3600;
 const geoMemoryCache = new Map(); // warm lambda 內快取，key=lat,lon(5dp)
@@ -401,7 +402,9 @@ function formatSignature(signature) {
 // 座標驗證：有座標一律反查核對（結構配對也不跳過），
 // 同國遠地座標（如原文 Nice、座標在 Gers）不可硬配。
 // assignCoordsVerified 平行反查＋必要時正查原文地點算距離，
-// 總預算 20 秒、單筆 3 秒、平行 4，reply token 60 秒內回得完；
+// 基礎預算 20 秒；無地名（暴力攻／相片）大批次依待查座標波次
+// 放大、上限 45 秒，且全部首查完才集中重試，避免後段沒國旗。
+// 有地名單筆 3 秒、平行 4，reply token 60 秒內回得完；
 // 查不到/逾時沒證據就照舊配，不擋回覆。
 function needsGeocode(spawns, coords) {
   return Boolean(coords && coords.length);
@@ -591,6 +594,8 @@ async function parseSpawnText(raw, now, signature, opts) {
       await prefetchGeoCache(coords);
       mismatched = await parser.assignCoordsVerified(spawns, coords, {
         budgetMs: opts.budgetMs != null ? opts.budgetMs : GEO_BUDGET_MS,
+        maxBudgetMs:
+          opts.maxBudgetMs != null ? opts.maxBudgetMs : GEO_MAX_BUDGET_MS,
         perRequestMs:
           opts.perRequestMs != null ? opts.perRequestMs : GEO_PER_REQUEST_MS,
         concurrency: opts.concurrency || GEO_CONCURRENCY,
