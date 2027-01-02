@@ -713,7 +713,7 @@ async function postEvent(text, replyToken, userId) {
     "Richardson place line: " + text);
   assert.ok(text.endsWith("32.93311,-96.74969"));
 
-  // 3) 暴力攻格式（無剩餘時間、性別代碼 01=♂、反查補地名）
+  // 3) 暴力攻格式（無剩餘時間、性別代碼 01=♂、不用國旗地名不反查）
   reply = await postEvent(
     "Pokemon: Flamigo (973:3285:0:1)\nIV: 15/15/15\nLevel: 31\nCP: 2402\nSize: XXL\n\n" +
     "Location: 48.804369,2.116533\nTimestamp: 17:29:37\nNo cooldown",
@@ -728,7 +728,9 @@ async function postEvent(text, replyToken, userId) {
   assert.ok(text.includes("𝑪𝑷 2402   𝑳𝑽 31"));
   assert.ok(text.includes("XXL"));
   assert.ok(!text.includes("⏰"), "no remaining time");
-  assert.ok(text.includes("🇫🇷 Notre-Dame, Versailles  𝑼𝑻𝑪+1"), "geo place+utc");
+  assert.ok(!text.includes("🇫🇷") && !text.includes("Versailles") &&
+            text.includes("𝑼𝑻𝑪+1") && text.includes("𝑳𝒐𝒄𝒂𝒍 𝒕𝒊𝒎𝒆:"),
+    "polygonX no flag/place, UTC+local only: " + text);
   assert.ok(text.endsWith("48.80437,2.11653"));
 
   // 3b) 一次貼兩隻（座標集中在最後）→ 兩則訊息、座標依地理配對
@@ -3271,6 +3273,108 @@ async function postEvent(text, replyToken, userId) {
     console.log("Encounter Ping header strip ✓");
   }
 
+  // 暴力攻X 不用國旗（2027-01-02 使用者定案）：33 筆
+  // RainbowPogo999 Encounter Ping! 整批零反查、零備援、零正查，
+  // 輸出只有 UTC／Local time／座標；混合批次有地名怪照舊反查
+  // 嚴格配對、暴力攻那隻仍無國旗；其他無地名格式照舊補國旗。
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    const text33 = Array.from({ length: 33 }, (_, i) =>
+      "RainbowPogo999\nEncounter Ping!\n" +
+      "Pokemon: Treecko (252:1349:0:1)\nIV: 100% (15/15/15)\n" +
+      "Level: " + (1 + (i % 35)) + "\nCP: " + (100 + i) +
+      "\nLocation: " + (-35.646849 + i * 0.001).toFixed(6) + "," +
+      (174.313065 + i * 0.001).toFixed(6) +
+      "\nTimestamp: 09:31:00\nNo cooldown").join("\n");
+    const parsed33 = parser.parseAll(text33);
+    assert.strictEqual(parsed33.spawns.length, 33, "33 polygonX spawns");
+    assert.strictEqual(parsed33.coords.length, 33, "33 polygonX coords");
+    assert.ok(parsed33.spawns.every((sp) => sp.polygonX),
+      "33 polygonX detected");
+    let geoCalls = 0;
+    const t33 = Date.now();
+    const mismatched33 = await parser.assignCoordsVerified(
+      parsed33.spawns, parsed33.coords, {
+        reverseGeocode: async () => { geoCalls++; return null; },
+        reverseGeocodeFallback: async () => { geoCalls++; return null; },
+        forwardGeocode: async () => { geoCalls++; return null; },
+      });
+    assert.strictEqual(geoCalls, 0,
+      "33 polygonX zero reverse/fallback/forward calls");
+    assert.strictEqual(mismatched33.length, 0, "33 polygonX none mismatched");
+    assert.ok(Date.now() - t33 < 1000,
+      "33 polygonX fast, took " + (Date.now() - t33) + "ms");
+    parsed33.spawns.forEach((sp) => parser.reconcileSpawnGeo(sp));
+    const outputs33 = parsed33.spawns.map((sp) =>
+      parser.formatSpawn(sp, "sig"));
+    outputs33.forEach((out, i) => {
+      assert.ok(!/[\u{1F1E6}-\u{1F1FF}]{2}/u.test(out) &&
+                out.includes("𝑼𝑻𝑪+13") &&
+                out.includes("𝑳𝒐𝒄𝒂𝒍 𝒕𝒊𝒎𝒆:"),
+        "polygonX " + i + " no flag, UTC/local kept: " + out);
+    });
+    assert.ok(outputs33[0].endsWith("-35.64685,174.31307"),
+      "polygonX coord kept: " + outputs33[0]);
+
+    // 混合結構批次：有地名怪照舊反查配對，暴力攻不查、無國旗
+    const mixedPx = parser.parseAll(
+      "RainbowPogo999\nEncounter Ping!\n" +
+      "Pokemon: Treecko (252:1349:0:1)\nIV: 100% (15/15/15)\n" +
+      "Level: 31\nCP: 812\nLocation: -35.646849,174.313065\n" +
+      "Timestamp: 09:31:00\nNo cooldown\n" +
+      "### Lucario <:malesign:1>\n" +
+      "<:IV:3> 100% (15/15/15) · <:level:4> 35 · <:power:5> 2400\n" +
+      "🇺🇸 San Marcos, California, United States\n33.52000,-117.16610");
+    const mixedReverse = [];
+    await parser.assignCoordsVerified(mixedPx.spawns, mixedPx.coords, {
+      reverseGeocode: async (co) => {
+        mixedReverse.push(parser.formatCoord(co));
+        return { countryCode: "US", country: "United States",
+                 city: "San Marcos", state: "California", stateCode: "CA",
+                 names: [{ name: "San Marcos", kind: "city", weight: 7000 },
+                         { name: "California", kind: "state", weight: 5000 }],
+                 displayName: "San Marcos, California, United States" };
+      },
+      reverseGeocodeFallback: async () => null,
+      forwardGeocode: async () => null,
+    });
+    assert.deepStrictEqual(mixedReverse, ["33.52000,-117.16610"],
+      "mixed batch only named coord reverse-geocoded");
+    mixedPx.spawns.forEach((sp) => parser.reconcileSpawnGeo(sp));
+    assert.ok(!parser.formatSpawn(mixedPx.spawns[0], "sig").includes("🇳🇿"),
+      "mixed polygonX still no flag");
+    assert.ok(parser.formatSpawn(mixedPx.spawns[1], "sig")
+      .includes("🇺🇸 San Marcos"), "mixed named flag/place retained");
+
+    // 其他無地名格式（非暴力攻）照舊反查補國旗地名
+    const other = parser.parseAll(
+      "Treecko IV100 (A15/D15/S15)\nLevel: 31\nCP: 812\n" +
+      "Location: -35.64000,174.31000");
+    assert.ok(!other.spawns[0].polygonX, "plain no-place not polygonX");
+    let otherCalls = 0;
+    await parser.assignCoordsVerified(other.spawns, other.coords, {
+      reverseGeocode: async () => {
+        otherCalls++;
+        return { countryCode: "NZ", country: "New Zealand",
+                 city: "Whangarei",
+                 hierarchy: [{ name: "Kauri", rank: 1, kind: "locality" },
+                             { name: "Whangarei", rank: 3, kind: "city" }],
+                 names: [{ name: "Kauri", kind: "sub", weight: 30000 },
+                         { name: "Whangarei", kind: "city", weight: 20000 }],
+                 displayName: "Kauri, Whangarei, New Zealand" };
+      },
+      reverseGeocodeFallback: async () => null,
+      forwardGeocode: async () => null,
+    });
+    assert.strictEqual(otherCalls, 1, "other no-place still reverse-geocodes");
+    parser.reconcileSpawnGeo(other.spawns[0]);
+    assert.ok(parser.formatSpawn(other.spawns[0], "sig")
+      .includes("🇳🇿 Kauri, Whangarei"),
+      "other no-place flag/place supplemented");
+    console.log("PolygonX no-flag zero-reverse 33 + mixed/other kept ✓");
+  }
+
   // PokeHub 頻道：Get VIP／🅟🅞🅚🅔🅗🅤🅑／Click on __Reveal__ for
   // Coordinates 是尾巴殘留，__Reveal__ 不可搶在國旗地點行前當城市；
   // 名稱行尾 (XXL) 是體型另出一行，不是小火馬（XXL）形態
@@ -4585,7 +4689,7 @@ async function postEvent(text, replyToken, userId) {
       ...missingCoords,
     ];
     const text28 = coords28.map((coord, i) =>
-      "Pokemon: Treecko (252:0:0:1)\nIV: 15/15/15\nLevel: " +
+      "Treecko IV100 (A15/D15/S15)\nLevel: " +
       (1 + i) + "\nCP: " + (100 + i) + "\nLocation: " + coord +
       "\nTimestamp: 09:00:00\nNo cooldown").join("\n\n");
     const parsed = parser.parseAll(text28);
@@ -4717,16 +4821,16 @@ async function postEvent(text, replyToken, userId) {
     // 混合結構批次：無地名首查優先，但有地名座標也必須在
     // 無地名重試之前完成第一次反查。
     const mixed = parser.parseAll([
-      "Pokemon: Treecko (252:0:0:1)\nIV: 15/15/15\nLevel: 1\n" +
+      "Treecko IV100 (A15/D15/S15)\nLevel: 1\n" +
         "CP: 14\nLocation: 1.90000,-157.30000",
       "### Lucario <:malesign:1>\n" +
         "<:IV:3> 100% (15/15/15) · <:level:4> 35 · <:power:5> 2400\n" +
-        "🇺🇸 San Marcos, California, United States\n33.50000,-117.16610",
-      "Pokemon: Treecko (252:0:0:1)\nIV: 15/15/15\nLevel: 2\n" +
+        "🇺🇸 San Marcos, California, United States\n33.54000,-117.16610",
+      "Treecko IV100 (A15/D15/S15)\nLevel: 2\n" +
         "CP: 30\nLocation: 1.91000,-157.31000",
       "### Lucario <:malesign:1>\n" +
         "<:IV:3> 100% (15/15/15) · <:level:4> 35 · <:power:5> 2401\n" +
-        "🇺🇸 San Marcos, California, United States\n33.51000,-117.16610",
+        "🇺🇸 San Marcos, California, United States\n33.55000,-117.16610",
     ].join("\n\n"));
     const mixedStarts = [];
     const mixedAttempts = new Map();
@@ -4837,7 +4941,7 @@ async function postEvent(text, replyToken, userId) {
         (174.3 + i * 0.001).toFixed(5)),
     ];
     const text32 = coords32.map((coord, i) =>
-      "Pokemon: Treecko (252:0:0:1)\nIV: 15/15/15\nLevel: " +
+      "Treecko IV100 (A15/D15/S15)\nLevel: " +
       (1 + (i % 35)) + "\nCP: " + (100 + i) +
       "\nLocation: " + coord).join("\n\n");
     const parsed32 = parser.parseAll(text32);
@@ -4885,7 +4989,7 @@ async function postEvent(text, replyToken, userId) {
     // 至少跨 620ms；復原 12 筆啟動間隔須 >=15ms。
     const paced = parser.parseAll(coords32.map((coord, i) => {
       const [lat, lon] = coord.split(",").map(Number);
-      return "Pokemon: Treecko (252:0:0:1)\nIV: 15/15/15\nLevel: " +
+      return "Treecko IV100 (A15/D15/S15)\nLevel: " +
         (1 + (i % 35)) + "\nCP: " + (200 + i) + "\nLocation: " +
         (lat + 0.2).toFixed(5) + "," + (lon + 0.2).toFixed(5);
     }).join("\n\n"));
@@ -4934,14 +5038,14 @@ async function postEvent(text, replyToken, userId) {
 
     // 兩邊全失敗：不捏造國旗地名，失敗不進快取、恢復後補回
     const downText = coords32.slice(0, 4).map((coord, i) =>
-      "Pokemon: Treecko (252:0:0:1)\nIV: 15/15/15\nLevel: " +
+      "Treecko IV100 (A15/D15/S15)\nLevel: " +
       (20 + i) + "\nCP: " + (500 + i) +
       "\nLocation: " + coord).join("\n\n");
     // 用新座標避開上面已快取的成功 geo
     const downCoords = ["-35.70000,174.40000", "-35.71000,174.41000",
       "-35.72000,174.42000", "-35.73000,174.43000"];
     const down = parser.parseAll(downCoords.map((coord, i) =>
-      "Pokemon: Treecko (252:0:0:1)\nIV: 15/15/15\nLevel: " +
+      "Treecko IV100 (A15/D15/S15)\nLevel: " +
       (20 + i) + "\nCP: " + (500 + i) +
       "\nLocation: " + coord).join("\n\n"));
     await parser.assignCoordsVerified(down.spawns, down.coords, {
