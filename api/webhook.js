@@ -913,11 +913,12 @@ function buildSpawnEntries(texts, mismatched, prefixNote, extraNote) {
 }
 
 function buildMessageBatches(texts, mismatched, prefixNote, extraNote) {
+  // 說明只在使用者精確打「說明」/help 時送（2027-01-02 使用者定案：
+  // 說明平常不要亂跳出來）。認不出的文字／座標／相片解析不到怪
+  // 一律靜默，不拿使用說明當 fallback；只有既有 prefixNote
+  // （如署名登記取消提醒）照送。
   if (!texts.length) {
-    const msgs = prefixNote
-      ? [{ type: "text", text: prefixNote }, { type: "text", text: USAGE }]
-      : [{ type: "text", text: USAGE }];
-    return [msgs];
+    return prefixNote ? [[{ type: "text", text: prefixNote }]] : [];
   }
   const entries = buildSpawnEntries(texts, mismatched, prefixNote, extraNote);
   const batches = [];
@@ -978,6 +979,7 @@ async function replyOrPush(event, messages, opts) {
 async function sendSpawnMessages(event, texts, mismatched, prefixNote, opts, extraNote) {
   const userId = event.source && event.source.userId;
   const batches = buildMessageBatches(texts, mismatched, prefixNote, extraNote);
+  if (!batches.length) return; // 無解析結果：靜默，不跳說明
   if (!texts.length || batches.length === 1) {
     await replyOrPush(event, batches[0], opts);
     return;
@@ -5499,7 +5501,7 @@ async function handleImageEvent(event, opts) {
 // - 相片處理中（claim 存在）：登記座標等待相片合併，自己不輸出
 // - 相片已出無座標版（pending report）：取走 pending 合併輸出完整版
 // - 座標先到、相片還沒 claim：先登記等待，相片隨後合併；
-//   等不到相片 claim 才回 false 走一般流程（使用說明），
+//   等不到相片 claim 才回 false 走一般流程（解析不到怪就靜默），
 //   登記的座標保留一陣子，慢到的相片仍可合併
 // 回傳 true=已處理（已輸出或已登記等待），false=交回一般流程
 async function handleCoordOnlyEvent(event, opts, coord) {
@@ -5615,10 +5617,8 @@ async function handleCoordOnlyEvent(event, opts, coord) {
 async function handleEvent(event, opts) {
   opts = opts || {};
   if (!event || !event.replyToken) return;
-  if (event.type === "follow") {
-    await replyOrPush(event, textReply(USAGE), opts);
-    return;
-  }
+  // follow（加好友）不自動跳說明；說明只認精確「說明」/help 指令
+  if (event.type === "follow") return;
   if (event.type !== "message" || !event.message) return;
   if (event.message.type === "image") {
     await handleImageEvent(event, opts);
@@ -5850,13 +5850,15 @@ async function handleEvent(event, opts) {
     }
     if (clearPendingAfterSend) await clearPending(userId);
   } catch (e) {
+    // 解析／送出失敗只寫 log，不拿說明當錯誤回覆亂跳
     console.error("parse/send failed:", e);
-    await replyOrPush(
-      event,
-      prefixNote
-        ? [{ type: "text", text: prefixNote }, { type: "text", text: USAGE }]
-        : textReply(USAGE), opts
-    );
+    if (prefixNote) {
+      try {
+        await replyOrPush(event, textReply(prefixNote), opts);
+      } catch (e2) {
+        console.error("prefix note send failed:", e2 && e2.message);
+      }
+    }
   }
 }
 
