@@ -774,7 +774,7 @@ async function parseSpawnText(raw, now, signature, opts) {
   const texts = parser.orderSpawnsByCoord(spawns).map((s) =>
     parser.formatSpawn(s,
       formatSignature(resolvedSignature || DEFAULT_SIGNATURE, script),
-      script)
+      script, Date.now())
   );
   // Pokedex100 單隻邊境救回（地名段對不上、10 公里內給配）：
   // 額外一則提醒飛過去查看確認，避免直接當同一隻怪分享出去
