@@ -767,13 +767,14 @@ async function postEvent(text, replyToken, userId) {
   assert.ok(reply.messages[0].text.includes("把報怪文字貼給我"));
   console.log("usage reply ✓");
 
-  // 5) 超過 5 筆 → 分批（reply 5 + push 補送），全部送出
+  // 5) 超過 5 筆 → 繼續領取分批（4＋提示、最後 3），全部送出
   const many = Array.from({ length: 7 }, (_, i) => "spawn" + i);
   const batches = _test.buildMessageBatches(many, []);
   assert.strictEqual(batches.length, 2);
   assert.strictEqual(batches[0].length, 5);
-  assert.strictEqual(batches[1].length, 2);
-  console.log(">5 spawns batches ✓");
+  assert.strictEqual(batches[0][4].text, "還有 3 隻，傳「繼續」領下一批");
+  assert.strictEqual(batches[1].length, 3);
+  console.log(">5 spawns continuation batches ✓");
 
   // 6) 署名引導登記：打「署名」→ 下一則存為署名（保留開頭空格）
   const spawnText =
@@ -873,7 +874,8 @@ async function postEvent(text, replyToken, userId) {
   process.env.UPSTASH_REDIS_REST_TOKEN = "test-redis-token";
   console.log("storage missing graceful ✓");
 
-  // 7) 一次貼 10 隻（每隻自己區塊帶座標）→ 平行反查驗證、reply 5 + push 5
+  // 7) 一次貼 10 隻（每隻自己區塊帶座標）→ 平行反查驗證、
+  //    reply 4 隻＋提示，打「繼續」領下一批（不 push 吃月額度）
   const epoch2 = Math.floor(Date.now() / 1000) + 20 * 60;
   const oneSpawn = (i) =>
     "### Lucario <:malesign:1516318602201141329>\n" +
@@ -889,19 +891,32 @@ async function postEvent(text, replyToken, userId) {
   let t0 = Date.now();
   reply = await postEvent(tenSpawns, "token-many-1", "Umany");
   let elapsed = Date.now() - t0;
-  assert.strictEqual(reply.messages.length, 5, "reply first 5");
-  assert.strictEqual(pushes.length, 1, "one push batch");
-  assert.strictEqual(pushes[0].to, "Umany");
-  assert.strictEqual(pushes[0].messages.length, 5, "push remaining 5");
+  assert.strictEqual(reply.messages.length, 5, "reply 4 spawns + notice");
+  assert.strictEqual(pushes.length, 0, "overflow never pushes");
+  assert.strictEqual(reply.messages[4].text,
+    "還有 6 隻，傳「繼續」領下一批", "continuation notice separate");
   assert.ok(reply.messages[0].text.includes("𝑪𝑷 2400"));
-  assert.ok(pushes[0].messages[4].text.includes("𝑪𝑷 2409"), "10th spawn delivered");
+  const firstBatch = reply.messages.slice(0, 4);
+  reply = await postEvent("繼續", "token-many-1b", "Umany");
+  assert.strictEqual(reply.messages.length, 5, "continue 4 spawns + notice");
+  assert.strictEqual(reply.messages[4].text,
+    "還有 2 隻，傳「繼續」領下一批");
+  const secondBatch = reply.messages.slice(0, 4);
+  reply = await postEvent("continue", "token-many-1c", "Umany");
+  assert.strictEqual(reply.messages.length, 2, "final batch no notice");
+  assert.ok(reply.messages[1].text.includes("𝑪𝑷 2409"), "10th spawn delivered");
+  assert.strictEqual(pushes.length, 0, "continuation never pushes");
+  const delivered10 = firstBatch.concat(secondBatch, reply.messages);
   assert.strictEqual(nominatimCalls, 10,
     "structural pairing now reverse-verifies each coord");
   assert.ok(elapsed < 10000, "parallel verify reply, took " + elapsed + "ms");
-  assert.ok(reply.messages.concat(pushes[0].messages)
+  assert.ok(delivered10
     .every((m) => !m.text.includes("座標未提供") && m.text.includes("San Marcos")),
     "10 structural all paired after verification");
-  console.log("10 spawns structural, reply+push, " + elapsed + "ms ✓");
+  reply = await postEvent("繼續", "token-many-1d", "Umany");
+  assert.strictEqual(reply.messages[0].text, "沒有待領的怪訊。",
+    "queue drained message");
+  console.log("10 spawns structural, continuation batches, " + elapsed + "ms ✓");
 
   // 8) 座標集中在最後（要反查配對）+ 反查很慢 → 平行+預算，不拖爆
   const concentrated =
@@ -918,7 +933,14 @@ async function postEvent(text, replyToken, userId) {
   t0 = Date.now();
   reply = await postEvent(concentrated, "token-many-2", "Umany");
   elapsed = Date.now() - t0;
-  assert.strictEqual(reply.messages.length + pushes[0].messages.length, 10);
+  assert.strictEqual(reply.messages.length, 5, "concentrated first 4 + notice");
+  assert.strictEqual(pushes.length, 0, "concentrated overflow never pushes");
+  let concentratedDelivered = reply.messages.slice(0, 4).length;
+  reply = await postEvent("繼續", "token-many-2b", "Umany");
+  concentratedDelivered += reply.messages.slice(0, 4).length;
+  reply = await postEvent("繼續", "token-many-2c", "Umany");
+  concentratedDelivered += reply.messages.length;
+  assert.strictEqual(concentratedDelivered, 10, "concentrated all via continue");
   assert.ok(elapsed < 8000, "parallel geocode, took " + elapsed + "ms");
   console.log("10 spawns concentrated coords parallel geocode, " + elapsed + "ms ✓");
   nominatimDelayMs = 0;
@@ -2168,19 +2190,22 @@ async function postEvent(text, replyToken, userId) {
   assert.strictEqual(pushes.length, 0, "spoof never pushes");
   console.log("spoof reply failure -> signature not saved ✓");
 
-  // 17) reply-only 多隻怪：reply 前 5 則成功後，push 補送其餘 5 則，
-  //     超過 5 隻也全部送出、不再註明未顯示
+  // 17) reply-only 多隻怪：reply 4 隻＋提示成功後才存佇列，
+  //     打「繼續」領完，不 push
   pushes.length = 0;
   reply = await postUnmatched(tenSpawns, "token-ro-many", "Ureplyonly");
-  assert.strictEqual(reply.messages.length, 5, "reply-only first 5");
-  assert.ok(!reply.messages[4].text.includes("未顯示"),
-    "reply-only no undisplayed note when push succeeds");
-  assert.strictEqual(pushes.length, 1, "reply-only one push batch after reply");
-  assert.strictEqual(pushes[0].to, "Ureplyonly");
-  assert.strictEqual(pushes[0].messages.length, 5, "reply-only push remaining 5");
-  assert.ok(pushes[0].messages[4].text.includes("𝑪𝑷 2409"),
+  assert.strictEqual(reply.messages.length, 5, "reply-only 4 spawns + notice");
+  assert.strictEqual(reply.messages[4].text,
+    "還有 6 隻，傳「繼續」領下一批");
+  assert.strictEqual(pushes.length, 0, "reply-only overflow never pushes");
+  reply = await postUnmatched("繼續", "token-ro-many-2", "Ureplyonly");
+  assert.strictEqual(reply.messages.length, 5, "reply-only continue batch");
+  reply = await postUnmatched("繼續", "token-ro-many-3", "Ureplyonly");
+  assert.strictEqual(reply.messages.length, 2, "reply-only final batch");
+  assert.ok(reply.messages[1].text.includes("𝑪𝑷 2409"),
     "reply-only 10th spawn delivered");
-  console.log("reply-only multi-spawn reply+push all ✓");
+  assert.strictEqual(pushes.length, 0, "reply-only continuation never pushes");
+  console.log("reply-only multi-spawn continuation all ✓");
 
   // 18) 偽造多隻怪：候選不中＋reply 失敗 → 絕不 push 補送
   replyShouldFail = true;
@@ -2188,6 +2213,9 @@ async function postEvent(text, replyToken, userId) {
   await postUnmatched(tenSpawns, "token-ro-spoof-many", "Uspoofmany");
   replyShouldFail = false;
   assert.strictEqual(pushes.length, 0, "spoof multi never pushes");
+  reply = await postEvent("繼續", "token-ro-spoof-many-2", "Uspoofmany");
+  assert.strictEqual(reply.messages[0].text, "沒有待領的怪訊。",
+    "spoof reply failure stores no queue");
   console.log("spoof multi-spawn reply failure -> no push ✓");
 
   // 19) 招式前加屬性圖示：火/水、中文混合、未知招式不加
@@ -3118,7 +3146,7 @@ async function postEvent(text, replyToken, userId) {
         "normal pokedex100 no border note");
     }
     // 提醒訊息受每批 5 則上限，且先提醒再轉怪：
-    // 提醒＋5 筆解析 → 第一批提醒＋前 4 筆，第二批 push 第 5 筆
+    // 提醒＋5 筆解析 → 第一批提醒＋前 3 筆＋提示，第二批最後 2 筆
     {
       const five = Array.from({ length: 5 }, (_, i) => "spawn" + i);
       const batches = _test.buildMessageBatches(
@@ -3129,8 +3157,10 @@ async function postEvent(text, replyToken, userId) {
         "reminder first in first batch");
       assert.strictEqual(batches[0][1].text, "spawn0",
         "spawn after reminder");
-      assert.strictEqual(batches[1].length, 1, "last spawn in second batch");
-      assert.strictEqual(batches[1][0].text, "spawn4");
+      assert.strictEqual(batches[0][4].text,
+        "還有 2 隻，傳「繼續」領下一批", "notice counts spawns only");
+      assert.strictEqual(batches[1].length, 2, "last spawns in second batch");
+      assert.strictEqual(batches[1][1].text, "spawn4");
     }
     console.log("Pokedex100 single border 10km rescue + extra reminder, multi/other/>10km strict ✓");
   }
@@ -8218,6 +8248,46 @@ async function postEvent(text, replyToken, userId) {
     assert.strictEqual(many[1][many[1].length - 1].text, "p2",
       "paired spawn remains newest/bottom");
     console.log("mismatch warning top regression ✓");
+  }
+  // 17 隻精確分批（2027-01-02 push 月額度用完例）：
+  // 4＋提示、4＋提示、4＋提示、5，全程不 push；新怪訊取代舊佇列
+  {
+    const ev = (token) => ({
+      replyToken: token, timestamp: Date.now(),
+      source: { type: "user", userId: "Uqueue17" },
+      message: { type: "text", id: token, text: "繼續" },
+    });
+    const texts17 = Array.from({ length: 17 }, (_, i) => "spawn" + i);
+    pushes.length = 0;
+    const startReplies = replies.length;
+    await _test.sendSpawnMessages(ev("token-q17-1"), texts17, [], null, {});
+    await _test.handleContinue(ev("token-q17-2"), {});
+    await _test.handleContinue(ev("token-q17-3"), {});
+    await _test.handleContinue(ev("token-q17-4"), {});
+    const batches17 = replies.slice(startReplies).map((r) => r.messages);
+    assert.deepStrictEqual(batches17.map((b) => b.length), [5, 5, 5, 5],
+      "17 outputs batch sizes");
+    assert.deepStrictEqual(
+      batches17.slice(0, 3).map((b) => b[4].text),
+      ["還有 13 隻，傳「繼續」領下一批",
+       "還有 9 隻，傳「繼續」領下一批",
+       "還有 5 隻，傳「繼續」領下一批"],
+      "17 outputs notices");
+    assert.deepStrictEqual(
+      batches17.flatMap((b) => b.map((m) => m.text))
+        .filter((t) => t.startsWith("spawn")),
+      texts17, "17 outputs order preserved, notices not in spawn text");
+    assert.strictEqual(pushes.length, 0, "17 outputs never push");
+    assert.ok(!redisStore.has("queue:Uqueue17"), "queue cleared after final");
+    // 新怪訊取代舊佇列
+    await _test.sendSpawnMessages(ev("token-q17-5"), texts17, [], null, {});
+    await _test.sendSpawnMessages(
+      ev("token-q17-6"), ["fresh0", "fresh1"], [], null, {});
+    await _test.handleContinue(ev("token-q17-7"), {});
+    assert.strictEqual(replies[replies.length - 1].messages[0].text,
+      "沒有待領的怪訊。", "new spawn input replaces pending queue");
+    assert.strictEqual(pushes.length, 0, "queue replacement never pushes");
+    console.log("17 outputs continuation batches, no push ✓");
   }
   console.log("\nALL TESTS PASSED");
 })().catch((e) => {
