@@ -14,6 +14,7 @@ process.env.PHOTO_COORD_WAIT_MS = "15000";
 process.env.PHOTO_COORD_POLL_MS = "50";
 process.env.PHOTO_COORD_SETTLE_MS = "300";
 process.env.GEMINI_RETRY_DELAY_MS = "0";
+process.env.GEO_REVERSE_PACING_MS = "0"; // 節流另以 mock 間隔測
 
 // mock Upstash Redis REST（記憶體版）
 const redisStore = new Map();
@@ -4330,6 +4331,30 @@ async function postEvent(text, replyToken, userId) {
     console.log("Official place-name changes 2026 (ZA/Odisha/Keralam/Naoero) + ambiguous bare guards ✓");
   }
 
+  // 44) 官方地名異動維護（2027-01-02 查核）：法國 Décret
+  //     n° 2026-1147 六市鎮 2027-01-01 起改名。Cerdon 裸名與
+  //     Ain 省同名歧義、只收 Loiret 限定；Prémierfait->
+  //     Premierfait 去重音同形。Badarpur 只是市政委員會改名、
+  //     城鎮未改，不可配 Siddheswar Dham。
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    assert.ok(!parser.placeSegAlias["cerdon"], "cerdon bare alias absent");
+    assert.ok(!parser.placeSegAlias["badarpur"], "badarpur town alias absent");
+    for (const [a, b] of [
+      ["Audierne", "Audierne-Esquibien"], ["Gwaien", "Audierne-Esquibien"],
+      ["Gwaien", "Audierne"], ["Cerdon Loiret", "Cerdon-du-Loiret"],
+      ["Fillé", "Fillé-sur-Sarthe"], ["Lamagistère", "La Magistère"],
+      ["Ouistreham", "Ouistreham-Riva-Bella"],
+      ["Prémierfait", "Premierfait"],
+    ]) assert.ok(parser.placeSegMatch(a, b), a + " ~ " + b);
+    for (const [a, b] of [
+      ["Badarpur", "Siddheswar Dham"],
+      ["Badarpur", "Siddheshwardham"],
+    ]) assert.ok(!parser.placeSegMatch(a, b), a + " !~ " + b);
+    console.log("Official place-name changes FR 2027-01-01 (decret 2026-1147) + Cerdon/Badarpur guards ✓");
+  }
+
   // 下雪天氣加成符號 ⛄️（冰屬性圖示仍 ❄️）、雨天 ☔️（水屬性仍 💧）
   {
     const { createRequire } = await import("node:module");
@@ -4606,7 +4631,7 @@ async function postEvent(text, replyToken, userId) {
     const mismatched = await parser.assignCoordsVerified(
       parsed.spawns, parsed.coords, {
         budgetMs: 20000, maxBudgetMs: 45000, perRequestMs: 3000,
-        concurrency: 4, geoRetryDelayMs: 0,
+        concurrency: 4, geoRetryDelayMs: 0, reversePacingMs: 0,
         reverseGeocode: slowReverse,
         forwardGeocode: async () => { forwardCalls++; return null; },
       });
@@ -4644,7 +4669,7 @@ async function postEvent(text, replyToken, userId) {
     const startsBeforeRecover = starts.length;
     await parser.assignCoordsVerified(parsed.spawns, parsed.coords, {
       budgetMs: 20000, maxBudgetMs: 45000, perRequestMs: 3000,
-      concurrency: 4, geoRetryDelayMs: 0,
+      concurrency: 4, geoRetryDelayMs: 0, reversePacingMs: 0,
       reverseGeocode: slowReverse,
       forwardGeocode: async () => null,
     });
@@ -4668,7 +4693,7 @@ async function postEvent(text, replyToken, userId) {
     const namedMismatched = await parser.assignCoordsVerified(
       named.spawns, named.coords, {
         budgetMs: 20000, maxBudgetMs: 45000, perRequestMs: 3000,
-        concurrency: 4, geoRetryDelayMs: 0,
+        concurrency: 4, geoRetryDelayMs: 0, reversePacingMs: 0,
         reverseGeocode: async (co) => {
           namedStarts.push(parser.formatCoord(co));
           await new Promise((resolve) => setTimeout(resolve, 100));
@@ -4707,7 +4732,7 @@ async function postEvent(text, replyToken, userId) {
     const mixedAttempts = new Map();
     await parser.assignCoordsVerified(mixed.spawns, mixed.coords, {
       budgetMs: 20000, maxBudgetMs: 45000, perRequestMs: 3000,
-      concurrency: 2, geoRetryDelayMs: 0,
+      concurrency: 2, geoRetryDelayMs: 0, reversePacingMs: 0,
       reverseGeocode: async (co) => {
         const key = parser.formatCoord(co);
         mixedStarts.push(key);
@@ -4733,6 +4758,225 @@ async function postEvent(text, replyToken, userId) {
     assert.strictEqual(mixedStarts.length, 6,
       "mixed batch only two essential retries");
     console.log("28 no-place slow reverse first-attempts before retries ✓");
+  }
+
+  // Nominatim 限流快速失敗（2027-01-02 09:21 32 筆後 12 筆例）：
+  // 首查全 429 時改打備援供應商，32 筆國旗地名全補回；
+  // BDC 映射不可把 Kiritimati 寫成首都 Tarawa；備援也全失敗
+  // 時不捏造、失敗不進快取。另測 Nominatim 啟動節流間隔。
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    const bdcNz = {
+      countryName: "New Zealand", countryCode: "NZ",
+      principalSubdivision: "Northland",
+      principalSubdivisionCode: "NZ-NTL",
+      city: "Whangarei", locality: "Kauri",
+      localityInfo: {
+        administrative: [
+          { order: 6, adminLevel: 2, name: "New Zealand" },
+          { order: 8, adminLevel: 4, name: "Northland" },
+          { order: 10, adminLevel: 6, name: "Whangarei" },
+        ],
+        informative: [
+          { order: 11, name: "Kauri",
+            description: "human settlement in New Zealand" },
+        ],
+      },
+    };
+    const bdcKi = {
+      countryName: "Kiribati", countryCode: "KI",
+      principalSubdivision: "Line Islands",
+      principalSubdivisionCode: "KI-L",
+      city: "Tarawa", locality: "Tarawa",
+      localityInfo: {
+        administrative: [
+          { order: 4, adminLevel: 2, name: "Tarawa",
+            description: "capital of Kiribati" },
+          { order: 5, adminLevel: 2, name: "Kiribati" },
+          { order: 6, adminLevel: 4, name: "Line Islands" },
+          { order: 8, adminLevel: 8, name: "Kiritimati" },
+        ],
+        informative: [],
+      },
+    };
+    const bdcSg = {
+      countryName: "Singapore", countryCode: "SG",
+      principalSubdivision: "South West",
+      principalSubdivisionCode: "SG-05",
+      city: "Singapore", locality: "Tuas",
+      localityInfo: {
+        administrative: [
+          { order: 5, adminLevel: 2, name: "Singapore" },
+          { order: 10, adminLevel: 5, name: "West Region" },
+          { order: 13, adminLevel: 6, name: "Tuas" },
+          { order: 15, adminLevel: 7, name: "Tuas View Extension" },
+        ],
+        informative: [],
+      },
+    };
+    const kiGeo = parser.geoFromBigDataCloud(bdcKi);
+    assert.strictEqual(kiGeo.countryCode, "KI", "BDC KI country");
+    assert.strictEqual(kiGeo.city, "Kiritimati",
+      "BDC Kiribati city not Tarawa: " + kiGeo.city);
+    assert.ok(!kiGeo.displayName.includes("Tarawa"),
+      "BDC Kiribati display no Tarawa: " + kiGeo.displayName);
+    assert.ok(kiGeo.hierarchy.some((h) => h.name === "Kiritimati"),
+      "BDC Kiribati hierarchy Kiritimati");
+    const sgGeo = parser.geoFromBigDataCloud(bdcSg);
+    assert.strictEqual(sgGeo.city, "Singapore", "BDC SG city");
+    assert.strictEqual(sgGeo.hierarchy[0].name, "Tuas",
+      "BDC SG locality Tuas");
+
+    const coords32 = [
+      "-35.646849,174.313065", "-35.645989,174.311992",
+      "-35.48917,173.26453", "1.835340,-157.335390",
+      "1.279940,103.639580",
+      ...Array.from({ length: 27 }, (_, i) =>
+        (-35.6 + i * 0.001).toFixed(5) + "," +
+        (174.3 + i * 0.001).toFixed(5)),
+    ];
+    const text32 = coords32.map((coord, i) =>
+      "Pokemon: Treecko (252:0:0:1)\nIV: 15/15/15\nLevel: " +
+      (1 + (i % 35)) + "\nCP: " + (100 + i) +
+      "\nLocation: " + coord).join("\n\n");
+    const parsed32 = parser.parseAll(text32);
+    assert.strictEqual(parsed32.spawns.length, 32, "32 Treecko spawns");
+    let primaryCalls = 0, fallbackCalls = 0;
+    const mismatched32 = await parser.assignCoordsVerified(
+      parsed32.spawns, parsed32.coords, {
+        budgetMs: 20000, maxBudgetMs: 45000, perRequestMs: 3000,
+        concurrency: 4, geoRetryDelayMs: 0, reversePacingMs: 0,
+        reverseGeocode: async () => { primaryCalls++; return null; },
+        reverseGeocodeFallback: async (co) => {
+          fallbackCalls++;
+          if (co.lat > 1 && co.lon < 0)
+            return parser.geoFromBigDataCloud(bdcKi);
+          if (co.lat > 1 && co.lon > 100)
+            return parser.geoFromBigDataCloud(bdcSg);
+          return parser.geoFromBigDataCloud(bdcNz);
+        },
+        forwardGeocode: async () => null,
+      });
+    assert.strictEqual(mismatched32.length, 0, "32 fallback none mismatched");
+    assert.strictEqual(primaryCalls, 32,
+      "32 primary 429 attempts, got " + primaryCalls);
+    assert.strictEqual(fallbackCalls, 32,
+      "32 fallback attempts, got " + fallbackCalls);
+    parsed32.spawns.forEach((sp) => parser.reconcileSpawnGeo(sp));
+    const outputs32 = parsed32.spawns.map((sp) =>
+      parser.formatSpawn(sp, "sig"));
+    outputs32.forEach((out, i) => {
+      assert.ok(/🇳🇿|🇰🇮|🇸🇬/.test(out),
+        "32 fallback flag " + i + ": " + out);
+    });
+    assert.ok(outputs32[0].includes("🇳🇿 Kauri, Whangarei"),
+      "fallback NZ place: " + outputs32[0]);
+    assert.ok(outputs32[3].includes("🇰🇮 Kiritimati") &&
+              !outputs32[3].includes("Tarawa"),
+      "fallback KI place not Tarawa: " + outputs32[3]);
+    assert.ok(outputs32[4].includes("🇸🇬 Tuas, Singapore"),
+      "fallback SG place: " + outputs32[4]);
+
+    // 首查不節流、只節流失敗復原：32 筆前 20 平行快速成功、
+    // 後 12 快速失敗（2027-01-02 09:21 實測形狀），無備援 key
+    // 時失敗的 12 筆才以節流間隔重試 Nominatim。測試把節流
+    // 縮放成 20ms（正式 1100ms）：首查若被節流，32 筆啟動
+    // 至少跨 620ms；復原 12 筆啟動間隔須 >=15ms。
+    const paced = parser.parseAll(coords32.map((coord, i) => {
+      const [lat, lon] = coord.split(",").map(Number);
+      return "Pokemon: Treecko (252:0:0:1)\nIV: 15/15/15\nLevel: " +
+        (1 + (i % 35)) + "\nCP: " + (200 + i) + "\nLocation: " +
+        (lat + 0.2).toFixed(5) + "," + (lon + 0.2).toFixed(5);
+    }).join("\n\n"));
+    const reverseStarts = [];
+    let reverseCalls = 0, lastRecoveryStart = 0;
+    const pacedT0 = Date.now();
+    await parser.assignCoordsVerified(paced.spawns, paced.coords, {
+      budgetMs: 20000, maxBudgetMs: 45000, perRequestMs: 3000,
+      concurrency: 4, geoRetryDelayMs: 0, reversePacingMs: 20,
+      reverseGeocode: async () => {
+        const now = Date.now();
+        reverseStarts.push(now);
+        reverseCalls++;
+        if (reverseCalls <= 20)
+          return parser.geoFromBigDataCloud(bdcNz);
+        if (reverseCalls <= 32) return null; // 後 12 首查快速失敗
+        const tooFast = now - lastRecoveryStart < 15;
+        lastRecoveryStart = now;
+        if (tooFast) return null; // 復原啟動太近仍被限流
+        return parser.geoFromBigDataCloud(bdcNz);
+      },
+      reverseGeocodeFallback: async () => null,
+      forwardGeocode: async () => null,
+    });
+    const pacedElapsed = Date.now() - pacedT0;
+    assert.strictEqual(reverseCalls, 44,
+      "32 first attempts + 12 recovery retries, got " + reverseCalls);
+    assert.ok(reverseStarts[31] - reverseStarts[0] < 100,
+      "first attempts unpaced span " +
+      (reverseStarts[31] - reverseStarts[0]) + "ms");
+    for (let i = 33; i < reverseStarts.length; i++) {
+      assert.ok(reverseStarts[i] - reverseStarts[i - 1] >= 15,
+        "recovery paced start interval " + i + ": " +
+        (reverseStarts[i] - reverseStarts[i - 1]) + "ms");
+    }
+    assert.ok(pacedElapsed < 1000,
+      "scaled simulation elapsed " + pacedElapsed + "ms");
+    // 正式節流 1100ms 只套失敗 12 筆：啟動跨度約 12.1 秒，
+    // 加首查快速完成，遠低於整批節流的約 34 秒。
+    assert.ok(11 * 1100 < 34000 / 2,
+      "recovery-only pacing materially under full-batch pacing");
+    paced.spawns.forEach((sp) => parser.reconcileSpawnGeo(sp));
+    assert.ok(paced.spawns.every((sp) =>
+      parser.formatSpawn(sp, "sig").includes("🇳🇿")),
+      "fast first + paced recovery batch all flags");
+
+    // 兩邊全失敗：不捏造國旗地名，失敗不進快取、恢復後補回
+    const downText = coords32.slice(0, 4).map((coord, i) =>
+      "Pokemon: Treecko (252:0:0:1)\nIV: 15/15/15\nLevel: " +
+      (20 + i) + "\nCP: " + (500 + i) +
+      "\nLocation: " + coord).join("\n\n");
+    // 用新座標避開上面已快取的成功 geo
+    const downCoords = ["-35.70000,174.40000", "-35.71000,174.41000",
+      "-35.72000,174.42000", "-35.73000,174.43000"];
+    const down = parser.parseAll(downCoords.map((coord, i) =>
+      "Pokemon: Treecko (252:0:0:1)\nIV: 15/15/15\nLevel: " +
+      (20 + i) + "\nCP: " + (500 + i) +
+      "\nLocation: " + coord).join("\n\n"));
+    await parser.assignCoordsVerified(down.spawns, down.coords, {
+      budgetMs: 20000, maxBudgetMs: 45000, perRequestMs: 3000,
+      concurrency: 4, geoRetryDelayMs: 0, reversePacingMs: 0,
+      reverseGeocode: async () => null,
+      reverseGeocodeFallback: async () => null,
+      forwardGeocode: async () => null,
+    });
+    down.spawns.forEach((sp) => parser.reconcileSpawnGeo(sp));
+    down.spawns.forEach((sp, i) => {
+      const out = parser.formatSpawn(sp, "sig");
+      assert.ok(!out.includes("🇳🇿") && !out.includes("Kauri") &&
+                out.includes("𝑼𝑻𝑪+13") &&
+                out.endsWith(downCoords[i].replace(/(\.\d{2})000/g, "$1000")),
+        "all providers down invents nothing: " + out);
+    });
+    let downFallbackCalls = 0;
+    await parser.assignCoordsVerified(down.spawns, down.coords, {
+      budgetMs: 20000, maxBudgetMs: 45000, perRequestMs: 3000,
+      concurrency: 4, geoRetryDelayMs: 0, reversePacingMs: 0,
+      reverseGeocode: async () => null,
+      reverseGeocodeFallback: async () => {
+        downFallbackCalls++;
+        return parser.geoFromBigDataCloud(bdcNz);
+      },
+      forwardGeocode: async () => null,
+    });
+    assert.strictEqual(downFallbackCalls, 4,
+      "failed geo not cached, fallback re-fetched");
+    down.spawns.forEach((sp) => parser.reconcileSpawnGeo(sp));
+    assert.ok(down.spawns.every((sp) =>
+      parser.formatSpawn(sp, "sig").includes("🇳🇿 Kauri")),
+      "recovered fallback flags");
+    console.log("32 no-place fast-first+recovery-pacing+fallback+no-invent ✓");
   }
 
   // 相片視覺辨識（Gemini 現行模型＋404 fallback）＋座標同批：
