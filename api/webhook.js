@@ -27,7 +27,8 @@ const USAGE =
   "・打「署名」登記自己的署名（下一則訊息就是署名，可多行）\n" +
   "・打「我的署名」查看目前署名\n" +
   "・打「清除署名」改回預設署名\n" +
-  "・打「說明」看這個說明";
+  "・打「說明」看這個說明\n" +
+  "・一次貼超過 4 隻時，打「繼續」領下一批";
 const STORAGE_UNAVAILABLE =
   "署名登記暫時無法使用，先用預設署名解析。\n預設署名：\n" +
   formatSignature(DEFAULT_SIGNATURE);
@@ -689,8 +690,46 @@ function mismatchNote(mismatched) {
   );
 }
 
-// 每批最多 5 則（LINE reply/push 上限）：第一批用 reply，之後用 push 補送，
-// 貼再多隻都全部送出，不再只回前 5 隻
+// LINE reply 一次最多 5 則，push 有月額度（2027-01-02 17 隻例：
+// reply 5 隻後 push 全被 429 monthly limit 擋下，後 12 隻消失）。
+// 改走「繼續」領取：還有剩餘時每批回 4 則＋1 則提示，剩餘存
+// Redis（10 分鐘）等使用者打「繼續」，全程只用 reply、不吃 push 額度。
+// 提示獨立一則，不污染可複製的怪訊文字；提醒（沒配到座標／邊境）
+// 仍排最前面，順序不變。
+const QUEUE_TTL_SECONDS = 600;
+const queueKey = (userId) => "queue:" + userId;
+const queueMemory = new Map(); // userId -> {entries, expiry} Redis 備援
+
+function buildSpawnEntries(texts, mismatched, prefixNote, extraNote) {
+  const note = mismatchNote(mismatched);
+  return (prefixNote ? [{ text: prefixNote, spawn: false }] : [])
+    .concat(note ? [{ text: note, spawn: false }] : [],
+      extraNote ? [{ text: extraNote, spawn: false }] : [],
+      texts.map((text) => ({ text, spawn: true })));
+}
+
+function continuationNotice(remainingEntries) {
+  const n = remainingEntries.filter((e) => e.spawn).length;
+  return "還有 " + n + " 隻，傳「繼續」領下一批";
+}
+
+// 一批訊息＋剩餘佇列：剩餘不為空時 4 則＋提示，否則最多 5 則全出
+function takeContinuationBatch(entries) {
+  if (entries.length <= MAX_MESSAGES_PER_REPLY) {
+    return {
+      messages: entries.map((e) => ({ type: "text", text: e.text })),
+      remaining: [],
+    };
+  }
+  const head = entries.slice(0, MAX_MESSAGES_PER_REPLY - 1);
+  const remaining = entries.slice(MAX_MESSAGES_PER_REPLY - 1);
+  return {
+    messages: head.map((e) => ({ type: "text", text: e.text }))
+      .concat([{ type: "text", text: continuationNotice(remaining) }]),
+    remaining,
+  };
+}
+
 function buildMessageBatches(texts, mismatched, prefixNote, extraNote) {
   if (!texts.length) {
     const msgs = prefixNote
@@ -698,18 +737,12 @@ function buildMessageBatches(texts, mismatched, prefixNote, extraNote) {
       : [{ type: "text", text: USAGE }];
     return [msgs];
   }
-  // 沒配到的座標提醒放最上面、解析結果之前，不放在最新一則；
-  // extraNote（邊境救回提醒）同樣先提醒再轉怪。
-  // 一樣受每批 5 則上限，超過就分批 push，不跟解析文擠同一則
-  const note = mismatchNote(mismatched);
-  const all = (prefixNote ? [prefixNote] : [])
-    .concat(note ? [note] : [],
-      extraNote ? [extraNote] : [], texts);
   const batches = [];
-  for (let i = 0; i < all.length; i += MAX_MESSAGES_PER_REPLY) {
-    batches.push(
-      all.slice(i, i + MAX_MESSAGES_PER_REPLY).map((text) => ({ type: "text", text }))
-    );
+  let entries = buildSpawnEntries(texts, mismatched, prefixNote, extraNote);
+  while (entries.length) {
+    const batch = takeContinuationBatch(entries);
+    batches.push(batch.messages);
+    entries = batch.remaining;
   }
   return batches;
 }
@@ -746,8 +779,8 @@ async function pushToLine(userId, messages) {
 // reply token 失效（處理太久）就改 push，確保一定有回覆，不再靜默沒回。
 // replyOnly（簽名候選全不中、靠 reply token 證明真實性）時，單批訊息
 // 不以 push 代替 reply：偽造 payload 沒有有效 reply token，reply 會失敗，
-// 也就送不出任何訊息。多批報怪則在第一批 reply 成功後才 push 其餘批次
-// （見 sendSpawnMessages），同樣以 reply 成功證明事件真實性。
+// 也就送不出任何訊息。多批報怪走「繼續」佇列（見 sendSpawnMessages），
+// 佇列在 reply 成功後才寫，偽造 payload 同樣改不了狀態。
 async function replyOrPush(event, messages, opts) {
   try {
     await replyToLine(event.replyToken, messages);
@@ -759,54 +792,100 @@ async function replyOrPush(event, messages, opts) {
   }
 }
 
-async function sendSpawnMessages(event, texts, mismatched, prefixNote, opts, extraNote) {
-  const batches = buildMessageBatches(texts, mismatched, prefixNote, extraNote);
-  const userId = event.source && event.source.userId;
-  if (!userId && batches.length > 1) {
-    // 拿不到 userId 就無法 push 補送，至少回前 5 則並註明
-    const first = batches[0];
-    const rest = texts.length + (mismatched && mismatched.length ? 1 : 0) +
-      (prefixNote ? 1 : 0) + (extraNote ? 1 : 0) - MAX_MESSAGES_PER_REPLY;
-    first[first.length - 1].text +=
-      "\n\n還有 " + rest + " 筆未顯示，請分批貼上。";
-    await replyOrPush(event, first, opts);
-    return;
-  }
-  if (opts && opts.replyOnly) {
-    // 簽名候選全不中：先用 reply 送第一批，reply 成功證明 reply token
-    // 有效（事件真實），才 push 其餘批次，超過 5 隻也全部送出。
-    // reply 失敗（偽造／token 無效）直接拋出，絕不 push。
-    await replyToLine(event.replyToken, batches[0]);
-    for (let i = 1; i < batches.length; i++) {
-      try {
-        await pushToLine(userId, batches[i]);
-      } catch (e) {
-        // reply token 已用掉、無法再回覆註明，只能記錄未送出筆數
-        const undisplayed = batches.slice(i)
-          .reduce((sum, batch) => sum + batch.length, 0);
-        console.error(
-          "reply-only push batch " + i + " failed, " +
-          undisplayed + " message(s) undisplayed:", e
-        );
-        break;
-      }
+async function setSpawnQueue(userId, entries) {
+  if (!userId) return;
+  if (!entries.length) {
+    queueMemory.delete(userId);
+    if (redisConfig()) {
+      try { await redisCmd(["DEL", queueKey(userId)]); } catch (e) {}
     }
     return;
   }
-  let startBatch = 0;
-  try {
-    await replyOrPush(event, batches[0], opts);
-    startBatch = 1;
-  } catch (e) {
-    console.error("reply failed (token expired?), pushing all:", e);
-  }
-  for (let i = startBatch; i < batches.length; i++) {
+  queueMemory.set(userId, {
+    entries, expiry: Date.now() + QUEUE_TTL_SECONDS * 1000,
+  });
+  if (redisConfig()) {
     try {
-      await pushToLine(userId, batches[i]);
+      await redisCmd(["SET", queueKey(userId), JSON.stringify(entries),
+        "EX", String(QUEUE_TTL_SECONDS)]);
     } catch (e) {
-      console.error("push batch " + i + " failed:", e);
+      console.error("[queue] redis set failed, memory fallback:",
+        maskUserId(userId), e && e.message);
     }
   }
+}
+
+async function getSpawnQueue(userId) {
+  if (!userId) return [];
+  const mem = queueMemory.get(userId);
+  const memEntries = mem && mem.expiry > Date.now() ? mem.entries : null;
+  if (mem && !memEntries) queueMemory.delete(userId);
+  if (redisConfig()) {
+    try {
+      const value = await redisCmd(["GET", queueKey(userId)]);
+      if (value) {
+        const entries = JSON.parse(value);
+        if (Array.isArray(entries) && entries.length) {
+          queueMemory.set(userId, {
+            entries, expiry: Date.now() + QUEUE_TTL_SECONDS * 1000,
+          });
+          return entries;
+        }
+      }
+      // Redis 查無但記憶體有：Redis 寫入曾失敗時靠記憶體續領
+      return memEntries || [];
+    } catch (e) {
+      console.error("[queue] redis get failed, memory fallback:",
+        maskUserId(userId), e && e.message);
+    }
+  }
+  return memEntries || [];
+}
+
+async function sendSpawnMessages(event, texts, mismatched, prefixNote, opts, extraNote) {
+  const userId = event.source && event.source.userId;
+  if (!texts.length) {
+    await replyOrPush(event,
+      buildMessageBatches(texts, mismatched, prefixNote, extraNote)[0], opts);
+    return;
+  }
+  const entries = buildSpawnEntries(texts, mismatched, prefixNote, extraNote);
+  const batch = takeContinuationBatch(entries);
+  if (!batch.remaining.length) {
+    await replyOrPush(event, batch.messages, opts);
+    // 新怪訊取代舊佇列：這批全出完了，舊的待領作廢
+    if (userId) await setSpawnQueue(userId, []);
+    return;
+  }
+  if (!userId) {
+    // 拿不到 userId 無法存佇列：回前 4 則＋提示分批貼上
+    const messages = batch.messages.slice();
+    messages[messages.length - 1] = {
+      type: "text",
+      text: "還有 " +
+        batch.remaining.filter((e) => e.spawn).length +
+        " 隻未顯示，請分批貼上。",
+    };
+    await replyOrPush(event, messages, opts);
+    return;
+  }
+  // 有剩餘：只用 reply（不 push 吃額度），reply 成功才存佇列，
+  // replyOnly 偽造 payload 的 reply 會失敗、佇列不會被寫入或取代。
+  await replyToLine(event.replyToken, batch.messages);
+  await setSpawnQueue(userId, batch.remaining);
+}
+
+// 「繼續」領下一批：reply 成功才更新佇列，失敗佇列不動、可再打一次
+async function handleContinue(event, opts) {
+  const userId = event.source && event.source.userId;
+  const entries = await getSpawnQueue(userId);
+  if (!entries.length) {
+    await replyOrPush(event, textReply("沒有待領的怪訊。"), opts);
+    return;
+  }
+  const batch = takeContinuationBatch(entries);
+  await replyToLine(event.replyToken, batch.messages);
+  await setSpawnQueue(userId, batch.remaining);
 }
 
 function textReply(text) {
@@ -5499,6 +5578,10 @@ async function handleEvent(event, opts) {
     await replyOrPush(event, textReply(USAGE), opts);
     return;
   }
+  if (raw === "繼續" || raw.toLowerCase() === "continue") {
+    await handleContinue(event, opts);
+    return;
+  }
 
   // 相片＋座標：只貼一組座標 → 相片處理中就登記等待合併（只出一筆），
   // 相片已出無座標版就補完整版，座標先到就等相片 claim 後合併
@@ -5807,6 +5890,12 @@ export const _test = {
   needsGeocode,
   geocodeCoords,
   sendSpawnMessages,
+  handleContinue,
+  takeContinuationBatch,
+  buildSpawnEntries,
+  getSpawnQueue,
+  setSpawnQueue,
+  queueMemory,
   geoMemoryCache,
   forwardMemoryCache,
   cachedReverseGeocode,
