@@ -622,8 +622,8 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
           type: "message", replyToken: "token-raw-" + bot,
           timestamp: Date.now(),
           source: { type: "user", userId: "Uraw" + bot },
-          message: { type: "text", id: "raw" + bot,
-                     text: "說明 🦀 <IV> / 🇦🇪" },
+          message: { type: "text", id: "raw🦀<IV>/🇦🇪" + bot,
+                     text: "說明" },
         }],
       };
       const raw = JSON.stringify(obj, null, 3)
@@ -666,7 +666,7 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
         type: "message", replyToken: "token-vercel-stream",
         timestamp: Date.now(),
         source: { type: "user", userId: "Uvercel" },
-        message: { type: "text", id: "v1", text: "說明 🇹🇷 Düzce" },
+        message: { type: "text", id: "v1🇹🇷Düzce", text: "說明" },
       }],
     };
     const raw = JSON.stringify(obj).replace(/[\ud800-\udfff]/g, (ch) =>
@@ -959,11 +959,51 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
   assert.ok(reply.messages[1].text.endsWith("49.35278,6.72337"));
   console.log("multi-spawn separate messages + geo pairing ✓");
 
-  // 4) 不是報怪 → 使用說明
-  reply = await postEvent("你好", "token-4");
-  assert.strictEqual(reply.messages.length, 1);
-  assert.ok(reply.messages[0].text.includes("把報怪文字貼給我"));
-  console.log("usage reply ✓");
+  // 4) 不是報怪 → 靜默，說明不亂跳（2027-01-02 使用者定案：
+  // 說明只認精確「說明」/help；閒聊、近似指令、兩隻機器人都靜默）
+  for (const [text, bot] of [["你好", 1], ["你好", 2],
+      ["說明一下", 1], ["說明！", 2], ["help me", 1], ["說明 🦀", 2]]) {
+    const beforeR = replies.length, beforeP = pushes.length;
+    await postEventAs(text, "token-4-" + bot + "-" + text, "Uchat" + bot, bot);
+    assert.strictEqual(replies.length, beforeR,
+      "unrecognized silent bot" + bot + ": " + text);
+    assert.strictEqual(pushes.length, beforeP,
+      "unrecognized no push bot" + bot + ": " + text);
+  }
+  assert.deepStrictEqual(_test.buildMessageBatches([], []), [],
+    "empty parse -> no batches, no usage");
+  assert.deepStrictEqual(
+    _test.buildMessageBatches([], [], "提醒"),
+    [[{ type: "text", text: "提醒" }]],
+    "empty parse keeps prefix note only, no usage");
+  // follow（加好友）兩隻都不自動跳說明
+  for (const bot of [1, 2]) {
+    const obj = {
+      destination: bot === 2 ? "Ubot2" : "Ubot1",
+      events: [{
+        type: "follow", replyToken: "token-follow-" + bot,
+        timestamp: Date.now(),
+        source: { type: "user", userId: "Ufollow" + bot },
+      }],
+    };
+    const sig = crypto.createHmac(
+      "sha256", bot === 2 ? "test-secret-2" : "test-secret")
+      .update(JSON.stringify(obj)).digest("base64");
+    const beforeR = replies.length, beforeP = pushes.length;
+    await postParsed(obj, sig);
+    assert.strictEqual(replies.length, beforeR, "follow silent bot" + bot);
+    assert.strictEqual(pushes.length, beforeP, "follow no push bot" + bot);
+  }
+  // 孤座標（等不到相片）靜默，不跳說明
+  {
+    process.env.PHOTO_COORD_ORPHAN_WAIT_MS = "50";
+    const beforeR = replies.length, beforeP = pushes.length;
+    await postEvent("25.03300,121.56500", "token-orphan-coord", "Uorphan");
+    process.env.PHOTO_COORD_ORPHAN_WAIT_MS = "3000";
+    assert.strictEqual(replies.length, beforeR, "orphan coord silent");
+    assert.strictEqual(pushes.length, beforeP, "orphan coord no push");
+  }
+  console.log("unrecognized text silent, no usage ✓");
 
   // 5) 超過 5 筆 → 每批 5 則自動分批（5＋2），一隻一則不塞版
   const many = Array.from({ length: 7 }, (_, i) => "spawn" + i);
@@ -1043,17 +1083,24 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
   console.log("cancel registration ✓");
 
   // 不做第一種：「設定署名」開頭不登記
-  reply = await postEvent("設定署名\n🌟不該存🌟", "token-sig-10", "Unope");
+  {
+    const beforeR = replies.length;
+    await postEvent("設定署名\n🌟不該存🌟", "token-sig-10", "Unope");
+    assert.strictEqual(replies.length, beforeR, "設定署名 silent, no usage");
+  }
   assert.ok(!redisStore.has("sig:Unope"), "設定署名 not saved");
-  assert.ok(reply.messages[0].text.includes("把報怪文字貼給我"), "usage");
   console.log("設定署名指令不支援 ✓");
 
-  // 說明 / help
+  // 說明 / help：精確指令才出，兩隻都一樣
   reply = await postEvent("說明", "token-help-1", "Utest");
   assert.ok(reply.messages[0].text.includes("署名指令"));
   reply = await postEvent("help", "token-help-2", "Utest");
   assert.ok(reply.messages[0].text.includes("署名指令"));
-  console.log("說明/help ✓");
+  reply = await postEventAs("說明", "token-help-3", "Utest2", 2);
+  assert.ok(reply.messages[0].text.includes("署名指令"), "bot2 說明");
+  reply = await postEventAs("HELP", "token-help-4", "Utest2", 2);
+  assert.ok(reply.messages[0].text.includes("署名指令"), "bot2 HELP");
+  console.log("說明/help exact only ✓");
 
   // 儲存未設定：登記不可用、解析用預設署名
   delete process.env.UPSTASH_REDIS_REST_URL;
