@@ -4,6 +4,10 @@ import crypto from "node:crypto";
 
 process.env.LINE_CHANNEL_SECRET = "test-secret";
 process.env.LINE_CHANNEL_ACCESS_TOKEN = "test-token";
+process.env.LINE_CHANNEL_SECRET_2 = "test-secret-2";
+process.env.LINE_CHANNEL_ACCESS_TOKEN_2 = "test-token-2";
+process.env.LINE_DESTINATION = "Ubot1";
+process.env.LINE_DESTINATION_2 = "Ubot2";
 process.env.UPSTASH_REDIS_REST_URL = "https://redis.test";
 process.env.UPSTASH_REDIS_REST_TOKEN = "test-redis-token";
 // 相片＋座標合併等待時間縮短，測試不拖
@@ -32,6 +36,7 @@ let searchFail = false;
 let replyShouldFail = false;
 let redisGetPendingShouldFail = false;
 const geminiCalls = [];
+const lineContentAuth = [];
 const geminiBodies = []; // 每次 Gemini 請求 body（驗 thinkingLevel 等）
 let geminiStatusQueue = []; // 指定接下來幾次 Gemini 回應狀態（503 重試測試）
 let geminiGate = null; // Promise：卡住 Gemini 回應，模擬相片 webhook 慢
@@ -325,16 +330,20 @@ const SEARCH = [
 global.fetch = async (url, opts) => {
   const u = String(url);
   if (u.startsWith("https://api.line.me/v2/bot/message/reply")) {
-    assert.strictEqual(opts.headers.Authorization, "Bearer test-token");
+    assert.ok(["Bearer test-token", "Bearer test-token-2"]
+      .includes(opts.headers.Authorization), "reply auth bot token");
     if (replyShouldFail) {
       return { ok: false, status: 400, text: async () => "Invalid reply token" };
     }
-    replies.push(JSON.parse(opts.body));
+    replies.push({ ...JSON.parse(opts.body),
+      _auth: opts.headers.Authorization });
     return { ok: true, status: 200, text: async () => "{}" };
   }
   if (u.startsWith("https://api.line.me/v2/bot/message/push")) {
-    pushes.push(JSON.parse(opts.body));
-    assert.strictEqual(opts.headers.Authorization, "Bearer test-token");
+    assert.ok(["Bearer test-token", "Bearer test-token-2"]
+      .includes(opts.headers.Authorization), "push auth bot token");
+    pushes.push({ ...JSON.parse(opts.body),
+      _auth: opts.headers.Authorization });
     return { ok: true, status: 200, text: async () => "{}" };
   }
   if (u.startsWith("https://redis.test")) {
@@ -386,6 +395,7 @@ global.fetch = async (url, opts) => {
   }
   if (u.startsWith("https://api-data.line.me/v2/bot/message/")) {
     assert.ok(u.endsWith("/content"), "LINE content url: " + u);
+    lineContentAuth.push(opts.headers.Authorization);
     return {
       ok: true, status: 200,
       headers: { get: () => "image/jpeg" },
@@ -540,6 +550,22 @@ async function postEvent(text, replyToken, userId) {
     }],
   };
   const sig = crypto.createHmac("sha256", "test-secret")
+    .update(JSON.stringify(obj)).digest("base64");
+  await postParsed(obj, sig);
+  return replies[replies.length - 1];
+}
+// 貼給指定機器人：destination 與簽名 secret 都用該隻
+async function postEventAs(text, replyToken, userId, bot) {
+  const obj = {
+    destination: bot === 2 ? "Ubot2" : "Ubot1",
+    events: [{
+      type: "message", replyToken, timestamp: Date.now(),
+      source: { type: "user", userId: userId || "Utest" },
+      message: { type: "text", id: "1", text },
+    }],
+  };
+  const sig = crypto.createHmac(
+    "sha256", bot === 2 ? "test-secret-2" : "test-secret")
     .update(JSON.stringify(obj)).digest("base64");
   await postParsed(obj, sig);
   return replies[replies.length - 1];
@@ -767,14 +793,13 @@ async function postEvent(text, replyToken, userId) {
   assert.ok(reply.messages[0].text.includes("把報怪文字貼給我"));
   console.log("usage reply ✓");
 
-  // 5) 超過 5 筆 → 繼續領取分批（4＋提示、最後 3），全部送出
+  // 5) 超過 5 筆 → 每批 5 則自動分批（5＋2），一隻一則不塞版
   const many = Array.from({ length: 7 }, (_, i) => "spawn" + i);
   const batches = _test.buildMessageBatches(many, []);
-  assert.strictEqual(batches.length, 2);
-  assert.strictEqual(batches[0].length, 5);
-  assert.strictEqual(batches[0][4].text, "還有 3 隻，傳「繼續」領下一批");
-  assert.strictEqual(batches[1].length, 3);
-  console.log(">5 spawns continuation batches ✓");
+  assert.deepStrictEqual(batches.map((b) => b.length), [5, 2]);
+  assert.strictEqual(batches[0][4].text, "spawn4");
+  assert.strictEqual(batches[1][1].text, "spawn6");
+  console.log(">5 spawns auto batches of 5 ✓");
 
   // 6) 署名引導登記：打「署名」→ 下一則存為署名（保留開頭空格）
   const spawnText =
@@ -875,7 +900,7 @@ async function postEvent(text, replyToken, userId) {
   console.log("storage missing graceful ✓");
 
   // 7) 一次貼 10 隻（每隻自己區塊帶座標）→ 平行反查驗證、
-  //    reply 4 隻＋提示，打「繼續」領下一批（不 push 吃月額度）
+  //    第一隻 reply 5 隻、第二隻 push 5 隻，自動送完
   const epoch2 = Math.floor(Date.now() / 1000) + 20 * 60;
   const oneSpawn = (i) =>
     "### Lucario <:malesign:1516318602201141329>\n" +
@@ -891,32 +916,24 @@ async function postEvent(text, replyToken, userId) {
   let t0 = Date.now();
   reply = await postEvent(tenSpawns, "token-many-1", "Umany");
   let elapsed = Date.now() - t0;
-  assert.strictEqual(reply.messages.length, 5, "reply 4 spawns + notice");
-  assert.strictEqual(pushes.length, 0, "overflow never pushes");
-  assert.strictEqual(reply.messages[4].text,
-    "還有 6 隻，傳「繼續」領下一批", "continuation notice separate");
+  assert.strictEqual(reply.messages.length, 5, "bot1 reply first 5");
+  assert.strictEqual(reply._auth, "Bearer test-token", "reply via bot1");
+  assert.strictEqual(pushes.length, 1, "overflow push one batch");
+  assert.strictEqual(pushes[0]._auth, "Bearer test-token-2",
+    "overflow push via bot2");
+  assert.strictEqual(pushes[0].to, "Umany");
+  assert.strictEqual(pushes[0].messages.length, 5, "push last 5");
   assert.ok(reply.messages[0].text.includes("𝑪𝑷 2400"));
-  const firstBatch = reply.messages.slice(0, 4);
-  reply = await postEvent("繼續", "token-many-1b", "Umany");
-  assert.strictEqual(reply.messages.length, 5, "continue 4 spawns + notice");
-  assert.strictEqual(reply.messages[4].text,
-    "還有 2 隻，傳「繼續」領下一批");
-  const secondBatch = reply.messages.slice(0, 4);
-  reply = await postEvent("continue", "token-many-1c", "Umany");
-  assert.strictEqual(reply.messages.length, 2, "final batch no notice");
-  assert.ok(reply.messages[1].text.includes("𝑪𝑷 2409"), "10th spawn delivered");
-  assert.strictEqual(pushes.length, 0, "continuation never pushes");
-  const delivered10 = firstBatch.concat(secondBatch, reply.messages);
+  assert.ok(pushes[0].messages[4].text.includes("𝑪𝑷 2409"),
+    "10th spawn delivered");
+  const delivered10 = reply.messages.concat(pushes[0].messages);
   assert.strictEqual(nominatimCalls, 10,
     "structural pairing now reverse-verifies each coord");
   assert.ok(elapsed < 10000, "parallel verify reply, took " + elapsed + "ms");
   assert.ok(delivered10
     .every((m) => !m.text.includes("座標未提供") && m.text.includes("San Marcos")),
     "10 structural all paired after verification");
-  reply = await postEvent("繼續", "token-many-1d", "Umany");
-  assert.strictEqual(reply.messages[0].text, "沒有待領的怪訊。",
-    "queue drained message");
-  console.log("10 spawns structural, continuation batches, " + elapsed + "ms ✓");
+  console.log("10 spawns structural, bot1 reply + bot2 push, " + elapsed + "ms ✓");
 
   // 8) 座標集中在最後（要反查配對）+ 反查很慢 → 平行+預算，不拖爆
   const concentrated =
@@ -933,14 +950,12 @@ async function postEvent(text, replyToken, userId) {
   t0 = Date.now();
   reply = await postEvent(concentrated, "token-many-2", "Umany");
   elapsed = Date.now() - t0;
-  assert.strictEqual(reply.messages.length, 5, "concentrated first 4 + notice");
-  assert.strictEqual(pushes.length, 0, "concentrated overflow never pushes");
-  let concentratedDelivered = reply.messages.slice(0, 4).length;
-  reply = await postEvent("繼續", "token-many-2b", "Umany");
-  concentratedDelivered += reply.messages.slice(0, 4).length;
-  reply = await postEvent("繼續", "token-many-2c", "Umany");
-  concentratedDelivered += reply.messages.length;
-  assert.strictEqual(concentratedDelivered, 10, "concentrated all via continue");
+  assert.strictEqual(reply.messages.length, 5, "concentrated reply first 5");
+  assert.strictEqual(pushes.length, 1, "concentrated overflow push");
+  assert.strictEqual(pushes[0]._auth, "Bearer test-token-2");
+  const concentratedDelivered =
+    reply.messages.length + pushes[0].messages.length;
+  assert.strictEqual(concentratedDelivered, 10, "concentrated all auto");
   assert.ok(elapsed < 8000, "parallel geocode, took " + elapsed + "ms");
   console.log("10 spawns concentrated coords parallel geocode, " + elapsed + "ms ✓");
   nominatimDelayMs = 0;
@@ -2190,22 +2205,16 @@ async function postEvent(text, replyToken, userId) {
   assert.strictEqual(pushes.length, 0, "spoof never pushes");
   console.log("spoof reply failure -> signature not saved ✓");
 
-  // 17) reply-only 多隻怪：reply 4 隻＋提示成功後才存佇列，
-  //     打「繼續」領完，不 push
+  // 17) reply-only 多隻怪：第一批 reply 成功（真實性證明）後，
+  //     後續由第二隻 push 自動送完
   pushes.length = 0;
   reply = await postUnmatched(tenSpawns, "token-ro-many", "Ureplyonly");
-  assert.strictEqual(reply.messages.length, 5, "reply-only 4 spawns + notice");
-  assert.strictEqual(reply.messages[4].text,
-    "還有 6 隻，傳「繼續」領下一批");
-  assert.strictEqual(pushes.length, 0, "reply-only overflow never pushes");
-  reply = await postUnmatched("繼續", "token-ro-many-2", "Ureplyonly");
-  assert.strictEqual(reply.messages.length, 5, "reply-only continue batch");
-  reply = await postUnmatched("繼續", "token-ro-many-3", "Ureplyonly");
-  assert.strictEqual(reply.messages.length, 2, "reply-only final batch");
-  assert.ok(reply.messages[1].text.includes("𝑪𝑷 2409"),
+  assert.strictEqual(reply.messages.length, 5, "reply-only first 5");
+  assert.strictEqual(pushes.length, 1, "reply-only overflow push after reply");
+  assert.strictEqual(pushes[0]._auth, "Bearer test-token-2");
+  assert.ok(pushes[0].messages[4].text.includes("𝑪𝑷 2409"),
     "reply-only 10th spawn delivered");
-  assert.strictEqual(pushes.length, 0, "reply-only continuation never pushes");
-  console.log("reply-only multi-spawn continuation all ✓");
+  console.log("reply-only multi-spawn auto overflow all ✓");
 
   // 18) 偽造多隻怪：候選不中＋reply 失敗 → 絕不 push 補送
   replyShouldFail = true;
@@ -2213,9 +2222,6 @@ async function postEvent(text, replyToken, userId) {
   await postUnmatched(tenSpawns, "token-ro-spoof-many", "Uspoofmany");
   replyShouldFail = false;
   assert.strictEqual(pushes.length, 0, "spoof multi never pushes");
-  reply = await postEvent("繼續", "token-ro-spoof-many-2", "Uspoofmany");
-  assert.strictEqual(reply.messages[0].text, "沒有待領的怪訊。",
-    "spoof reply failure stores no queue");
   console.log("spoof multi-spawn reply failure -> no push ✓");
 
   // 19) 招式前加屬性圖示：火/水、中文混合、未知招式不加
@@ -3146,21 +3152,19 @@ async function postEvent(text, replyToken, userId) {
         "normal pokedex100 no border note");
     }
     // 提醒訊息受每批 5 則上限，且先提醒再轉怪：
-    // 提醒＋5 筆解析 → 第一批提醒＋前 3 筆＋提示，第二批最後 2 筆
+    // 提醒＋5 筆解析 → 第一批提醒＋前 4 筆，第二批最後 1 筆
     {
       const five = Array.from({ length: 5 }, (_, i) => "spawn" + i);
       const batches = _test.buildMessageBatches(
         five, [], null, _test.BORDER_RESCUE_NOTE);
-      assert.strictEqual(batches.length, 2, "reminder + spawns overflow batches");
-      assert.strictEqual(batches[0].length, 5, "first batch capped at 5");
+      assert.deepStrictEqual(batches.map((b) => b.length), [5, 1],
+        "reminder + spawns overflow batches");
       assert.strictEqual(batches[0][0].text, _test.BORDER_RESCUE_NOTE,
         "reminder first in first batch");
       assert.strictEqual(batches[0][1].text, "spawn0",
         "spawn after reminder");
-      assert.strictEqual(batches[0][4].text,
-        "還有 2 隻，傳「繼續」領下一批", "notice counts spawns only");
-      assert.strictEqual(batches[1].length, 2, "last spawns in second batch");
-      assert.strictEqual(batches[1][1].text, "spawn4");
+      assert.strictEqual(batches[0][4].text, "spawn3");
+      assert.strictEqual(batches[1][0].text, "spawn4");
     }
     console.log("Pokedex100 single border 10km rescue + extra reminder, multi/other/>10km strict ✓");
   }
@@ -4864,6 +4868,11 @@ async function postEvent(text, replyToken, userId) {
       "photo OCR CP476 derives LV26 exact: " + report);
 
     const img = await _test.downloadLineImage({ id: "12345" });
+    assert.strictEqual(lineContentAuth[lineContentAuth.length - 1],
+      "Bearer test-token", "photo download via origin bot1 token");
+    await _test.downloadLineImage({ id: "12345" }, { channelId: 2 });
+    assert.strictEqual(lineContentAuth[lineContentAuth.length - 1],
+      "Bearer test-token-2", "photo download via origin bot2 token");
     assert.strictEqual(img.mime, "image/jpeg", "LINE image download mime");
     assert.ok(img.buf.length > 0, "LINE image download bytes");
 
@@ -8249,45 +8258,76 @@ async function postEvent(text, replyToken, userId) {
       "paired spawn remains newest/bottom");
     console.log("mismatch warning top regression ✓");
   }
-  // 17 隻精確分批（2027-01-02 push 月額度用完例）：
-  // 4＋提示、4＋提示、4＋提示、5，全程不 push；新怪訊取代舊佇列
+  // 雙機器人自動送完（2027-01-02 第一隻 push 月額度用完例）：
+  // 17 隻貼第一隻 → reply 5＋第二隻 push 5/5/2，一隻一則；
+  // 貼第二隻 → 第二隻 reply 5＋push 後續；<=5 不 push；
+  // 兩隻簽名各自驗證、錯誤簽名拒絕
   {
-    const ev = (token) => ({
+    const ev = (token, userId) => ({
       replyToken: token, timestamp: Date.now(),
-      source: { type: "user", userId: "Uqueue17" },
-      message: { type: "text", id: token, text: "繼續" },
+      source: { type: "user", userId: userId || "Ubot17" },
+      message: { type: "text", id: token, text: "spawn" },
     });
     const texts17 = Array.from({ length: 17 }, (_, i) => "spawn" + i);
     pushes.length = 0;
     const startReplies = replies.length;
-    await _test.sendSpawnMessages(ev("token-q17-1"), texts17, [], null, {});
-    await _test.handleContinue(ev("token-q17-2"), {});
-    await _test.handleContinue(ev("token-q17-3"), {});
-    await _test.handleContinue(ev("token-q17-4"), {});
-    const batches17 = replies.slice(startReplies).map((r) => r.messages);
-    assert.deepStrictEqual(batches17.map((b) => b.length), [5, 5, 5, 5],
-      "17 outputs batch sizes");
+    await _test.sendSpawnMessages(ev("token-bot17-1"), texts17, [], null, {});
+    const reply17 = replies[startReplies];
+    assert.strictEqual(reply17.messages.length, 5, "17 reply first 5");
+    assert.strictEqual(reply17._auth, "Bearer test-token",
+      "17 reply via bot1");
+    assert.deepStrictEqual(pushes.map((x) => x.messages.length), [5, 5, 2],
+      "17 overflow push batches 5/5/2");
+    assert.ok(pushes.every((x) => x._auth === "Bearer test-token-2" &&
+      x.to === "Ubot17"), "17 overflow push via bot2 to same user");
     assert.deepStrictEqual(
-      batches17.slice(0, 3).map((b) => b[4].text),
-      ["還有 13 隻，傳「繼續」領下一批",
-       "還有 9 隻，傳「繼續」領下一批",
-       "還有 5 隻，傳「繼續」領下一批"],
-      "17 outputs notices");
-    assert.deepStrictEqual(
-      batches17.flatMap((b) => b.map((m) => m.text))
-        .filter((t) => t.startsWith("spawn")),
-      texts17, "17 outputs order preserved, notices not in spawn text");
-    assert.strictEqual(pushes.length, 0, "17 outputs never push");
-    assert.ok(!redisStore.has("queue:Uqueue17"), "queue cleared after final");
-    // 新怪訊取代舊佇列
-    await _test.sendSpawnMessages(ev("token-q17-5"), texts17, [], null, {});
+      reply17.messages.concat(pushes.flatMap((x) => x.messages))
+        .map((m) => m.text),
+      texts17, "17 order preserved, one spawn per message");
+    // <=5 不 push
+    pushes.length = 0;
     await _test.sendSpawnMessages(
-      ev("token-q17-6"), ["fresh0", "fresh1"], [], null, {});
-    await _test.handleContinue(ev("token-q17-7"), {});
-    assert.strictEqual(replies[replies.length - 1].messages[0].text,
-      "沒有待領的怪訊。", "new spawn input replaces pending queue");
-    assert.strictEqual(pushes.length, 0, "queue replacement never pushes");
-    console.log("17 outputs continuation batches, no push ✓");
+      ev("token-bot5-1"), texts17.slice(0, 5), [], null, {});
+    assert.strictEqual(pushes.length, 0, "<=5 no push");
+    // 第二隻 token 未設定 → 後續改來源機器人 push（log 警告）
+    delete process.env.LINE_CHANNEL_ACCESS_TOKEN_2;
+    pushes.length = 0;
+    await _test.sendSpawnMessages(
+      ev("token-bot17-2"), texts17.slice(0, 7), [], null, {});
+    assert.strictEqual(pushes.length, 1, "no bot2 token overflow still pushes");
+    assert.strictEqual(pushes[0]._auth, "Bearer test-token",
+      "no bot2 token fallback origin push");
+    process.env.LINE_CHANNEL_ACCESS_TOKEN_2 = "test-token-2";
+    // 貼第二隻（簽名 secret_2＋destination Ubot2）7 隻：
+    // 第二隻 reply 5＋第二隻 push 2，解析規定相同
+    pushes.length = 0;
+    const sevenSpawns = Array.from({ length: 7 }, (_, i) => oneSpawn(20 + i))
+      .join("\n\n");
+    const replyBot2 = await postEventAs(
+      sevenSpawns, "token-bot2-7", "Ubot2user", 2);
+    assert.strictEqual(replyBot2.messages.length, 5, "bot2 reply first 5");
+    assert.strictEqual(replyBot2._auth, "Bearer test-token-2",
+      "bot2 paste reply via bot2");
+    assert.strictEqual(pushes.length, 1, "bot2 overflow one push batch");
+    assert.strictEqual(pushes[0]._auth, "Bearer test-token-2",
+      "bot2 paste overflow push via bot2");
+    assert.strictEqual(pushes[0].messages.length, 2);
+    assert.ok(pushes[0].messages[1].text.includes("𝑪𝑷 2426"),
+      "bot2 7th spawn delivered");
+    // 第一隻簽名（destination Ubot1）照常驗證、用第一隻 token 回
+    const replyBot1 = await postEventAs("說明", "token-bot1-help", "Ubot1user", 1);
+    assert.strictEqual(replyBot1._auth, "Bearer test-token",
+      "bot1 signature reply via bot1");
+    assert.ok(replyBot1.messages[0].text.includes("署名指令"));
+    assert.ok(!replyBot1.messages[0].text.includes("繼續"),
+      "usage no continue instruction");
+    // 錯誤簽名（無 destination）→ 401 不回覆
+    const repliesBefore = replies.length;
+    const badRes = await callHandler(postRequest({ events: [] }, "bad-2"));
+    assert.strictEqual(badRes.statusCode, 401, "invalid signature rejected");
+    assert.strictEqual(replies.length, repliesBefore,
+      "invalid signature no reply");
+    console.log("two identical bots auto separate delivery ✓");
   }
   console.log("\nALL TESTS PASSED");
 })().catch((e) => {
