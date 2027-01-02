@@ -13,13 +13,17 @@
 //     未設定時署名登記不可用，解析一律用預設署名。
 // Vercel Node runtime（Edge 出口 IP 被 LINE API 擋，reply 會 400
 // Invalid proxied address，故不用 Edge）。
-// Node functions 會預解析 req.body 成 object，原始 bytes 遺失，
-// emoji/中文訊息重新序列化後 HMAC 可能對不上 → 先用多種序列化候選驗證；
-// 候選全不中但 payload 有 destination 時，仍處理但先用 reply 回覆
-// （reply token 本身即真實性證明）；reply 失敗絕不 push，
-// 狀態變更與超過 5 則的後續 push 都等 reply 成功才做。
+// 關閉 Vercel body parser，直接讀 LINE 原始 request bytes 驗 HMAC，
+// 再由原始 bytes parse JSON。emoji/中文/跳脫/空白任一不同都不能
+// 重新序列化猜測（2027-01-02 candidates=72 全不中、reply-only 後
+// Invalid reply token 無回應例）。舊的序列化候選只留作已解析
+// object 的相容 fallback；候選全不中但 payload 有 destination 時
+// 仍只用 reply 證明真實性，reply 失敗絕不 push。
 import crypto from "node:crypto";
 import parser from "../lib/parser.cjs";
+
+// Vercel：不要預解析 body，handler 自己讀原始 bytes 驗 LINE 簽名
+export const config = { api: { bodyParser: false } };
 
 const SIGNATURE_WORD = "फ़्रॉम";
 const SIGNATURE_PREFIX = SIGNATURE_WORD + "："; // 全形冒號
@@ -144,6 +148,25 @@ async function readBodyCandidates(req) {
   const parse = (text) => {
     try { return JSON.parse(text); } catch (e) { return null; }
   };
+  // 原始 bytes 優先：rawBody / Buffer / string，或 bodyParser 關閉後的 stream。
+  // stream 必須在看 req.body object 前讀，否則重新序列化會改 bytes。
+  if (Buffer.isBuffer(req.rawBody) || typeof req.rawBody === "string") {
+    const raw = Buffer.isBuffer(req.rawBody)
+      ? req.rawBody : Buffer.from(req.rawBody);
+    return { payload: parse(raw.toString("utf8")), path: "raw",
+             bytes: raw.length, candidates: [{ name: "raw", body: raw }] };
+  }
+  if (req.body === undefined &&
+      req[Symbol.asyncIterator] &&
+      typeof req[Symbol.asyncIterator] === "function") {
+    const chunks = [];
+    for await (const chunk of req) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    const raw = Buffer.concat(chunks);
+    return { payload: parse(raw.toString("utf8")), path: "stream",
+             bytes: raw.length, candidates: [{ name: "raw", body: raw }] };
+  }
   if (Buffer.isBuffer(req.body)) {
     const text = req.body.toString("utf8");
     return { payload: parse(text), path: "buffer", bytes: req.body.length,
