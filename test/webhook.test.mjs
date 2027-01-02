@@ -1900,6 +1900,182 @@ async function postEvent(text, replyToken, userId) {
     "multi London keeps own coord: " + londonSpawn);
   console.log("Mesprit Water Eaton + London multi no cross-pair ✓");
 
+  // 小地名貼框緣（2027-01-02 Treecko 四隻例）：Matsubushi 實際在
+  // Saitama、鄰 Chiba，原文寫 Matsubushi, Chiba；座標
+  // 35.97003,139.81958 在 Matsubushi 北界（bbox 緯度上限
+  // 35.968933）外約 0.0011°、反查鄰市 Kasukabe, Saitama，
+  // Matsubushi／Chiba 一段都對不上。另一組座標在韓國釜山。
+  // 期望：只有 Matsubushi 配到日本座標，其餘三隻未配、釜山座標
+  // 列提醒，警告在最上、配到的在最後。
+  GEO["35.15302,129.12798"] = {
+    display_name: "Busan, South Korea",
+    address: { city: "Busan", state: "Busan",
+      country: "South Korea", country_code: "kr" },
+  };
+  GEO["35.97003,139.81958"] = {
+    display_name: "Kasukabe, Saitama, Japan",
+    address: { city: "Kasukabe", state: "Saitama",
+      country: "Japan", country_code: "jp" },
+  };
+  SEARCH.push(["Shimogamo", [{
+    lat: "34.7", lon: "133.9",
+    display_name: "Shimogamo, Okayama, Japan",
+    boundingbox: ["34.6", "34.8", "133.8", "134.0"],
+    name: "Shimogamo", addresstype: "suburb",
+    address: { suburb: "Shimogamo", state: "Okayama",
+      country: "Japan", country_code: "jp" },
+  }]]);
+  SEARCH.push(["Suga-inadazutsumi", [{
+    lat: "35.7", lon: "139.7",
+    display_name: "Suga-inadazutsumi, Tokyo, Japan",
+    boundingbox: ["35.6", "35.8", "139.6", "139.8"],
+    name: "Suga-inadazutsumi", addresstype: "suburb",
+    address: { suburb: "Suga-inadazutsumi", state: "Tokyo",
+      country: "Japan", country_code: "jp" },
+  }]]);
+  SEARCH.push(["Ōsaki", [{
+    lat: "38.57", lon: "140.95",
+    display_name: "Ōsaki, Miyagi, Japan",
+    boundingbox: ["38.4", "38.7", "140.8", "141.1"],
+    name: "Ōsaki", addresstype: "city",
+    address: { city: "Ōsaki", state: "Miyagi",
+      country: "Japan", country_code: "jp" },
+  }]]);
+  SEARCH.push(["Matsubushi", [{
+    lat: "35.93641", lon: "139.82555",
+    display_name: "Matsubushi, Kitakatsushika District, Saitama, Japan",
+    boundingbox: ["35.906132", "35.968933", "139.802505", "139.849396"],
+    name: "Matsubushi", addresstype: "town",
+    address: { town: "Matsubushi", county: "Kitakatsushika District",
+      state: "Saitama", country: "Japan", country_code: "jp" },
+  }]]);
+  const treeckoMatsubushi =
+    "### Treecko <:malesign:1516318602201141329>\n" +
+    "<:IV:1516296225471729727> 100% (15/15/15) · <:level:1516295705927487548> 2 · <:power:1516295294944280777> 46 · 📏 XXS\n" +
+    "<:moveset:1516296788250988604> Pound / Grass Knot\n" +
+    "Despawns <t:1798868714:R> (<t:1798868714:t>) ⚠️\n" +
+    "🇯🇵 Shimogamo, Okayama, Japan\n" +
+    "### Treecko <:malesign:1516318602201141329> <:sunny:1516326870264844358>\n" +
+    "<:IV:1516296225471729727> 100% (15/15/15) · <:level:1516295705927487548> 32 · <:power:1516295294944280777> 932 · 📏 XXL\n" +
+    "<:moveset:1516296788250988604> Bullet Seed / Energy Ball\n" +
+    "Despawns <t:1798868147:R> (<t:1798868147:t>)\n" +
+    "🇯🇵 Suga-inadazutsumi, Tokyo, Japan\n" +
+    "-# use </setup:1529535212516540512> to update filter\n" +
+    "35.15302,129.12798\n\n" +
+    "### Treecko <:malesign:1516318602201141329> <:sunny:1516326870264844358>\n" +
+    "<:IV:1516296225471729727> 100% (15/15/15) · <:level:1516295705927487548> 25 · <:power:1516295294944280777> 752 · 📏 XXS\n" +
+    "<:moveset:1516296788250988604> Pound / Aerial Ace\n" +
+    "Despawns <t:1798868892:R> (<t:1798868892:t>)\n" +
+    "🇯🇵 Matsubushi, Chiba, Japan\n" +
+    "### Treecko <:malesign:1516318602201141329>\n" +
+    "<:IV:1516296225471729727> 100% (15/15/15) · <:level:1516295705927487548> 13 · <:power:1516295294944280777> 391 · 📏 XXS\n" +
+    "<:moveset:1516296788250988604> Pound / Aerial Ace\n" +
+    "Despawns <t:1798868011:R> (<t:1798868011:t>)\n" +
+    "🇯🇵 Ōsaki, Miyagi, Japan\n" +
+    "-# use </setup:1529535212516540512> to update filter\n" +
+    "35.97003,139.81958";
+  reply = await postEvent(treeckoMatsubushi,
+    "token-treecko-matsubushi", "Umatsubushi");
+  text = reply.messages.map((m) => m.text).join("\n");
+  console.log("--- Treecko Matsubushi, Chiba ---\n" + text);
+  assert.strictEqual(reply.messages.length, 5,
+    "warning + 4 spawns: " + text);
+  assert.ok(reply.messages[0].text.includes("35.15302,129.12798") &&
+    reply.messages[0].text.includes("對不起來"),
+    "Busan coord warned first: " + text);
+  assert.ok(!reply.messages[0].text.includes("35.97003,139.81958"),
+    "paired coord not warned: " + text);
+  const matsubushiSpawn = reply.messages[reply.messages.length - 1].text;
+  assert.ok(matsubushiSpawn.includes("🇯🇵 Matsubushi, Chiba  𝑼𝑻𝑪+9"),
+    "Matsubushi place+utc last: " + text);
+  assert.ok(matsubushiSpawn.endsWith("35.97003,139.81958"),
+    "Matsubushi coord paired: " + text);
+  for (const place of ["Shimogamo, Okayama",
+       "Suga-inadazutsumi, Tokyo", "Ōsaki, Miyagi"]) {
+    const spawn = reply.messages.map((m) => m.text)
+      .find((t) => t.includes(place)) || "";
+    assert.ok(spawn.includes("座標未提供"),
+      place + " stays unpaired: " + text);
+  }
+  console.log("Treecko Matsubushi/Chiba edge paired, Busan rejected ✓");
+  // 嚴格反例：日本座標再往北移、貼不著 Matsubushi 框緣
+  // （框外約 0.016°）→ 四隻全不配，兩組座標都列提醒。
+  GEO["35.98503,139.81958"] = GEO["35.97003,139.81958"];
+  reply = await postEvent(
+    treeckoMatsubushi.replace("35.97003,139.81958",
+      "35.98503,139.81958"),
+    "token-treecko-matsubushi-far", "Umatsubushi2");
+  text = reply.messages.map((m) => m.text).join("\n");
+  const matsubushiFarSpawn = reply.messages.map((m) => m.text)
+    .find((t) => t.includes("Matsubushi, Chiba")) || "";
+  assert.ok(matsubushiFarSpawn.includes("座標未提供"),
+    "far Kasukabe coord not force-paired: " + text);
+  assert.ok(reply.messages[0].text.includes("35.98503,139.81958"),
+    "far coord warned: " + text);
+  console.log("Treecko Matsubushi far coord strict reject ✓");
+  // 組合正查只回父段 Chiba 時，改查小地名 Matsubushi 本身照配；
+  // 反查上層段改成 Tokyo（與正查 Saitama 對不上）照拒。
+  {
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    const geoOf = (city, state) => ({
+      countryCode: "JP", country: "Japan", city, state,
+      displayName: city + ", " + state + ", Japan",
+      hierarchy: [{ name: city, rank: 3, kind: "city" },
+        { name: state, rank: 6, kind: "state" }],
+      names: [{ name: city, kind: "city", weight: 20000 },
+        { name: state, kind: "state", weight: 5000 }],
+    });
+    const townPoint = {
+      lat: 35.93641, lon: 139.82555,
+      bbox: [35.906132, 35.968933, 139.802505, 139.849396],
+      displayName: "Matsubushi, Kitakatsushika District, Saitama, Japan",
+      addresstype: "town", countryCode: "JP",
+    };
+    const runCase = async (reverseState) => {
+      // 反查記憶體快取以座標為鍵：反例換一組仍貼框緣的座標，
+      // 免得吃到上一案 Kasukabe, Saitama 的快取 geo
+      const input = reverseState === "Saitama" ? treeckoMatsubushi
+        : treeckoMatsubushi.replace("35.97003,139.81958",
+            "35.97013,139.81958");
+      const parsed = parser.parseAll(input,
+        Date.UTC(2027, 0, 2, 4, 34, 57));
+      const mismatched = await parser.assignCoordsVerified(
+        parsed.spawns, parsed.coords, {
+          reverseGeocode: async (co) => co.lon < 130
+            ? { countryCode: "KR", country: "South Korea",
+                city: "Busan", state: "Busan",
+                displayName: "Busan, South Korea",
+                hierarchy: [{ name: "Busan", rank: 3, kind: "city" }],
+                names: [{ name: "Busan", kind: "city", weight: 20000 }] }
+            : geoOf("Kasukabe", reverseState),
+          forwardGeocode: async (q) => {
+            if (q === "Matsubushi") return townPoint;
+            if (q === "Matsubushi, Chiba") return {
+              lat: 35.6, lon: 140.1,
+              bbox: [35.45, 35.75, 140.0, 140.3],
+              displayName: "Chiba, Chiba, Japan",
+              addresstype: "city", countryCode: "JP",
+            };
+            return null;
+          },
+        });
+      return { parsed, mismatched };
+    };
+    const okCase = await runCase("Saitama");
+    assert.ok(okCase.parsed.spawns[2].coord &&
+      parser.formatCoord(okCase.parsed.spawns[2].coord) ===
+        "35.97003,139.81958",
+      "locality-only forward fallback pairs Matsubushi");
+    assert.deepStrictEqual(
+      okCase.mismatched.map((c) => parser.formatCoord(c)),
+      ["35.15302,129.12798"], "only Busan mismatched");
+    const badCase = await runCase("Tokyo");
+    assert.ok(!badCase.parsed.spawns[2].coord,
+      "upper segment mismatch stays unpaired");
+    console.log("Matsubushi locality fallback + upper-segment guard ✓");
+  }
+
   // LVL 格式多筆：逐筆分開、等級/CP/地名/座標不串
   reply = await postEvent(
     "<a:206:1015931686896287785> **Dunsparce** <:Normal:700344260280451123> 💯 " +
