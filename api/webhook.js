@@ -16,12 +16,16 @@
 //     未設定時署名登記不可用，解析一律用預設署名。
 // Vercel Node runtime（Edge 出口 IP 被 LINE API 擋，reply 會 400
 // Invalid proxied address，故不用 Edge）。
-// 關閉 Vercel body parser，直接讀 LINE 原始 request bytes 驗 HMAC，
-// 再由原始 bytes parse JSON。emoji/中文/跳脫/空白任一不同都不能
-// 重新序列化猜測（2027-01-02 candidates=72 全不中、reply-only 後
-// Invalid reply token 無回應例）。舊的序列化候選只留作已解析
-// object 的相容 fallback；候選全不中但 payload 有 destination 時
-// 仍只用 reply 證明真實性，reply 失敗絕不 push。
+// 直接讀 LINE 原始 request stream bytes 驗 HMAC，再由原始 bytes
+// parse JSON。不可先碰 req.body：Vercel Node 的 req.body 是 lazy
+// getter，一碰就預解析成 object、原始 bytes 遺失（2027-01-02
+// path=parsed-object candidates=72 matched=none、reply-only 後
+// Invalid reply token 無回應例；export const config bodyParser
+// 是 Next.js 慣例，standalone Vercel function 不保證生效，留作
+// 無害宣告）。stream 讀不到時才用擴充序列化候選（unicode 跳脫
+// 範圍／html／slash／控制字元／分隔符組合）fallback；候選全不中
+// 但 payload 有 destination 時仍只用 reply 證明真實性，reply
+// 失敗絕不 push。
 import crypto from "node:crypto";
 import parser from "../lib/parser.cjs";
 
@@ -115,41 +119,84 @@ function verifySignature(rawBody, signature, secret) {
 // 任一不同，重新序列化 bytes 就不同 → 組合式產生候選逐一驗 HMAC，
 // 任一相符即為真（仍須知道 channel secret 才能偽造）。
 function jsonCandidates(obj) {
-  const base = JSON.stringify(obj);
-  const unicodeEsc = (str, upper) => str.replace(/[\u0080-\uffff]/g, (ch) => {
-    const hex = ch.charCodeAt(0).toString(16).padStart(4, "0");
-    return "\\u" + (upper ? hex.toUpperCase() : hex);
-  });
+  // 正確分隔符序列化（不可用 regex 改已序列化字串，會誤改 text 內容
+  // 裡的 `":` / `,"`）：compact / Python 風格 ', ' + ': ' 等組合
+  const stringifySep = (value, colon, comma) => {
+    if (value === null || typeof value !== "object")
+      return JSON.stringify(value);
+    if (Array.isArray(value))
+      return "[" + value.map((v) => stringifySep(v, colon, comma))
+        .join(comma) + "]";
+    return "{" + Object.keys(value).map((k) =>
+      JSON.stringify(k) + colon + stringifySep(value[k], colon, comma))
+      .join(comma) + "}";
+  };
+  const esc = (ch, upper) => "\\u" + (upper
+    ? ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")
+    : ch.charCodeAt(0).toString(16).padStart(4, "0"));
+  // unicode 跳脫範圍：全部非 ASCII／只 BMP／只 astral（surrogate 對，
+  // 國旗 emoji）／只 >U+00FF（ü、Í 等 Latin-1 保留原文）／只非拉丁
+  // （>U+024F）。LINE 伺服器序列化器未知，逐一組合驗 HMAC。
+  const uniModes = [
+    ["", null],
+    ["unicode", /[\u0080-\uffff]/g],
+    ["unicode-upper", /[\u0080-\uffff]/g],
+    ["unicode-bmp", /[\u0080-\ud7ff\ue000-\uffff]/g],
+    ["unicode-bmp-upper", /[\u0080-\ud7ff\ue000-\uffff]/g],
+    ["unicode-astral", /[\ud800-\udfff]/g],
+    ["unicode-astral-upper", /[\ud800-\udfff]/g],
+    ["unicode-nonlatin1", /[\u0100-\uffff]/g],
+    ["unicode-nonlatin1-upper", /[\u0100-\uffff]/g],
+    ["unicode-nonlatin", /[\u0250-\uffff]/g],
+    ["unicode-nonlatin-upper", /[\u0250-\uffff]/g],
+  ];
   const htmlEsc = (str, upper, gson) => {
     const map = { "<": "003c", ">": "003e", "&": "0026" };
     if (gson) { map["="] = "003d"; map["'"] = "0027"; }
     return str.replace(gson ? /[<>&=']/g : /[<>&]/g, (ch) =>
       "\\u" + (upper ? map[ch].toUpperCase() : map[ch]));
   };
+  // 控制字元跳脫變體：\n \r \t 改 \u000a 形式（大小寫）
+  const ctrlEsc = (str, upper) => str
+    .replace(/\\n/g, upper ? "\\u000A" : "\\u000a")
+    .replace(/\\r/g, upper ? "\\u000D" : "\\u000d")
+    .replace(/\\t/g, upper ? "\\u0009" : "\\u0009");
   const seen = new Set();
   const out = [];
   const push = (name, body) => {
     if (!seen.has(body)) { seen.add(body); out.push({ name, body }); }
   };
-  for (const uni of [null, false, true]) {
-    for (const html of [null, [false, false], [true, false],
-                        [false, true], [true, true]]) {
-      for (const slash of [false, true]) {
-        for (const spaced of [false, true]) {
-          for (const newline of [false, true]) {
-            let body = base;
-            if (uni !== null) body = unicodeEsc(body, uni);
-            if (html) body = htmlEsc(body, html[0], html[1]);
-            if (slash) body = body.replace(/\//g, "\\/");
-            if (spaced) body = body.replace(/":/g, '": ').replace(/,"/g, ', "');
-            if (newline) body += "\n";
-            const name = [
-              uni === null ? "stringify" : "unicode" + (uni ? "-upper" : ""),
-              html ? "html" + (html[0] ? "-upper" : "") + (html[1] ? "-gson" : "") : "",
-              slash ? "slash" : "", spaced ? "spaced" : "",
-              newline ? "newline" : "",
-            ].filter(Boolean).join("+") || "stringify";
-            push(name, body);
+  const seps = [
+    ["", ":", ","],
+    ["spaced", ": ", ", "],
+    ["colon-spaced", ": ", ","],
+    ["comma-spaced", ":", ", "],
+  ];
+  for (const [sepName, colon, comma] of seps) {
+    const base = stringifySep(obj, colon, comma);
+    for (const [uniName, uniRe] of uniModes) {
+      for (const html of [null, [false, false], [true, false],
+                          [false, true], [true, true]]) {
+        for (const slash of [false, true]) {
+          for (const ctrl of [null, false, true]) {
+            for (const newline of [false, true]) {
+              let body = base;
+              if (uniRe) body = body.replace(uniRe,
+                (ch) => esc(ch, uniName.endsWith("-upper")));
+              if (html) body = htmlEsc(body, html[0], html[1]);
+              if (slash) body = body.replace(/\//g, "\\/");
+              if (ctrl !== null) body = ctrlEsc(body, ctrl);
+              if (newline) body += "\n";
+              const name = [
+                uniName || "stringify",
+                html ? "html" + (html[0] ? "-upper" : "") +
+                  (html[1] ? "-gson" : "") : "",
+                slash ? "slash" : "",
+                ctrl !== null ? "ctrl" + (ctrl ? "-upper" : "") : "",
+                sepName, newline ? "newline" : "",
+              ].filter(Boolean).join("+");
+              push(name, body);
+            }
           }
         }
       }
@@ -158,30 +205,41 @@ function jsonCandidates(obj) {
   return out;
 }
 
-// 讀 body 並產生驗證候選：Buffer/string/stream 有原始 bytes 直接驗；
-// 已解析 object 則用序列化候選。回傳 { payload, candidates, path, bytes }
+// 讀 body 並產生驗證候選：原始 stream 優先（不可先碰 req.body——
+// Vercel Node 的 req.body 是 lazy getter，一碰就預解析成 object、
+// 原始 bytes 遺失，2027-01-02 path=parsed-object candidates=72
+// matched=none 例；export const config bodyParser:false 是 Next.js
+// 慣例，standalone Vercel function 不保證生效）。stream 讀不到
+// （已被 runtime 消費）才 fallback req.body 序列化候選。
 async function readBodyCandidates(req) {
   const parse = (text) => {
     try { return JSON.parse(text); } catch (e) { return null; }
   };
-  // 原始 bytes 優先：rawBody / Buffer / string，或 bodyParser 關閉後的 stream。
-  // stream 必須在看 req.body object 前讀，否則重新序列化會改 bytes。
   if (Buffer.isBuffer(req.rawBody) || typeof req.rawBody === "string") {
     const raw = Buffer.isBuffer(req.rawBody)
       ? req.rawBody : Buffer.from(req.rawBody);
     return { payload: parse(raw.toString("utf8")), path: "raw",
              bytes: raw.length, candidates: [{ name: "raw", body: raw }] };
   }
-  if (req.body === undefined &&
-      req[Symbol.asyncIterator] &&
+  // body 為 own data property（測試 mock／已解析）才直接用；
+  // getter 或不存在 → 先讀 stream 原始 bytes，不觸發預解析
+  const bodyDesc = Object.getOwnPropertyDescriptor(req, "body");
+  const ownBody = bodyDesc && "value" in bodyDesc;
+  if (!ownBody && req[Symbol.asyncIterator] &&
       typeof req[Symbol.asyncIterator] === "function") {
-    const chunks = [];
-    for await (const chunk of req) {
-      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-    }
-    const raw = Buffer.concat(chunks);
-    return { payload: parse(raw.toString("utf8")), path: "stream",
-             bytes: raw.length, candidates: [{ name: "raw", body: raw }] };
+    try {
+      const chunks = [];
+      for await (const chunk of req) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+      const raw = Buffer.concat(chunks);
+      if (raw.length) {
+        return { payload: parse(raw.toString("utf8")), path: "stream",
+                 bytes: raw.length,
+                 candidates: [{ name: "raw", body: raw }] };
+      }
+      // stream 空（runtime 已消費）→ 落到 req.body 候選
+    } catch (e) { /* 落到 req.body 候選 */ }
   }
   if (Buffer.isBuffer(req.body)) {
     const text = req.body.toString("utf8");
@@ -198,13 +256,8 @@ async function readBodyCandidates(req) {
     return { payload: req.body, path: "parsed-object",
              bytes: Buffer.byteLength(candidates[0].body), candidates };
   }
-  const chunks = [];
-  for await (const chunk of req) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-  }
-  const raw = Buffer.concat(chunks);
-  return { payload: parse(raw.toString("utf8")), path: "stream",
-           bytes: raw.length, candidates: [{ name: "raw", body: raw }] };
+  return { payload: null, path: "empty", bytes: 0,
+           candidates: [{ name: "raw", body: "" }] };
 }
 
 // ---- 署名儲存（Upstash Redis REST）----
