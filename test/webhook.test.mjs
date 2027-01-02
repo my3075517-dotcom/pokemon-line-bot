@@ -713,7 +713,7 @@ async function postEvent(text, replyToken, userId) {
     "Richardson place line: " + text);
   assert.ok(text.endsWith("32.93311,-96.74969"));
 
-  // 3) 暴力攻格式（無剩餘時間、性別代碼 01=♂、不用國旗地名不反查）
+  // 3) 暴力攻格式（無剩餘時間、性別代碼 01=♂、快查補國旗地名）
   reply = await postEvent(
     "Pokemon: Flamigo (973:3285:0:1)\nIV: 15/15/15\nLevel: 31\nCP: 2402\nSize: XXL\n\n" +
     "Location: 48.804369,2.116533\nTimestamp: 17:29:37\nNo cooldown",
@@ -728,9 +728,9 @@ async function postEvent(text, replyToken, userId) {
   assert.ok(text.includes("𝑪𝑷 2402   𝑳𝑽 31"));
   assert.ok(text.includes("XXL"));
   assert.ok(!text.includes("⏰"), "no remaining time");
-  assert.ok(!text.includes("🇫🇷") && !text.includes("Versailles") &&
+  assert.ok(text.includes("🇫🇷") && text.includes("Versailles") &&
             text.includes("𝑼𝑻𝑪+1") && text.includes("𝑳𝒐𝒄𝒂𝒍 𝒕𝒊𝒎𝒆:"),
-    "polygonX no flag/place, UTC+local only: " + text);
+    "polygonX fast reverse supplements flag/place: " + text);
   assert.ok(text.endsWith("48.80437,2.11653"));
 
   // 3b) 一次貼兩隻（座標集中在最後）→ 兩則訊息、座標依地理配對
@@ -3273,55 +3273,106 @@ async function postEvent(text, replyToken, userId) {
     console.log("Encounter Ping header strip ✓");
   }
 
-  // 暴力攻X 不用國旗（2027-01-02 使用者定案）：33 筆
-  // RainbowPogo999 Encounter Ping! 整批零反查、零備援、零正查，
-  // 輸出只有 UTC／Local time／座標；混合批次有地名怪照舊反查
-  // 嚴格配對、暴力攻那隻仍無國旗；其他無地名格式照舊補國旗。
+  // 暴力攻X 快查國旗（2027-01-02 使用者定案）：33 筆
+  // RainbowPogo999 Encounter Ping! 8 路平行首查、總等待上限
+  // 5 秒，查到補國旗地名、查不到只剩 UTC／Local time，
+  // 不進備援／節流恢復輪次；成功進快取、失敗不進快取。
+  // 混合批次有地名怪照舊嚴格配對；相片等其他無地名格式
+  // 照舊進恢復輪次，暴力攻失敗不拖住它。
   {
     const { createRequire } = await import("node:module");
     const parser = createRequire(import.meta.url)("../lib/parser.cjs");
-    const text33 = Array.from({ length: 33 }, (_, i) =>
+    const nzGeo = { countryCode: "NZ", country: "New Zealand",
+      city: "Whangarei",
+      hierarchy: [{ name: "Kauri", rank: 1, kind: "locality" },
+                  { name: "Whangarei", rank: 3, kind: "city" }],
+      names: [{ name: "Kauri", kind: "sub", weight: 30000 },
+              { name: "Whangarei", kind: "city", weight: 20000 }],
+      displayName: "Kauri, Whangarei, New Zealand" };
+    const mk33 = (lat0, lon0) => Array.from({ length: 33 }, (_, i) =>
       "RainbowPogo999\nEncounter Ping!\n" +
       "Pokemon: Treecko (252:1349:0:1)\nIV: 100% (15/15/15)\n" +
       "Level: " + (1 + (i % 35)) + "\nCP: " + (100 + i) +
-      "\nLocation: " + (-35.646849 + i * 0.001).toFixed(6) + "," +
-      (174.313065 + i * 0.001).toFixed(6) +
+      "\nLocation: " + (lat0 + i * 0.001).toFixed(6) + "," +
+      (lon0 + i * 0.001).toFixed(6) +
       "\nTimestamp: 09:31:00\nNo cooldown").join("\n");
+    const text33 = mk33(-36.646849, 173.313065);
     const parsed33 = parser.parseAll(text33);
     assert.strictEqual(parsed33.spawns.length, 33, "33 polygonX spawns");
     assert.strictEqual(parsed33.coords.length, 33, "33 polygonX coords");
     assert.ok(parsed33.spawns.every((sp) => sp.polygonX),
       "33 polygonX detected");
-    let geoCalls = 0;
+    let reverseCalls = 0, recoveryCalls = 0;
     const t33 = Date.now();
     const mismatched33 = await parser.assignCoordsVerified(
       parsed33.spawns, parsed33.coords, {
-        reverseGeocode: async () => { geoCalls++; return null; },
-        reverseGeocodeFallback: async () => { geoCalls++; return null; },
-        forwardGeocode: async () => { geoCalls++; return null; },
+        reverseGeocode: async () => {
+          const n = ++reverseCalls;
+          await new Promise((r) => setTimeout(r, 20));
+          return n <= 20 ? nzGeo : null; // 前 20 成功、後 13 快速失敗
+        },
+        reverseGeocodeFallback: async () => { recoveryCalls++; return nzGeo; },
+        forwardGeocode: async () => { recoveryCalls++; return null; },
       });
-    assert.strictEqual(geoCalls, 0,
-      "33 polygonX zero reverse/fallback/forward calls");
+    assert.strictEqual(reverseCalls, 33,
+      "33 polygonX first attempts only, no retries");
+    assert.strictEqual(recoveryCalls, 0,
+      "33 polygonX zero fallback/forward recovery calls");
     assert.strictEqual(mismatched33.length, 0, "33 polygonX none mismatched");
     assert.ok(Date.now() - t33 < 1000,
-      "33 polygonX fast, took " + (Date.now() - t33) + "ms");
+      "33 polygonX fast-fail batch fast, took " + (Date.now() - t33) + "ms");
     parsed33.spawns.forEach((sp) => parser.reconcileSpawnGeo(sp));
     const outputs33 = parsed33.spawns.map((sp) =>
       parser.formatSpawn(sp, "sig"));
     outputs33.forEach((out, i) => {
-      assert.ok(!/[\u{1F1E6}-\u{1F1FF}]{2}/u.test(out) &&
-                out.includes("𝑼𝑻𝑪+13") &&
-                out.includes("𝑳𝒐𝒄𝒂𝒍 𝒕𝒊𝒎𝒆:"),
-        "polygonX " + i + " no flag, UTC/local kept: " + out);
+      if (i < 20) {
+        assert.ok(out.includes("🇳🇿 Kauri, Whangarei"),
+          "polygonX " + i + " flag/place supplemented: " + out);
+      } else {
+        assert.ok(!/[\u{1F1E6}-\u{1F1FF}]{2}/u.test(out) &&
+                  out.includes("𝑼𝑻𝑪+13") &&
+                  out.includes("𝑳𝒐𝒄𝒂𝒍 𝒕𝒊𝒎𝒆:"),
+          "polygonX " + i + " failed lookup, UTC/local only: " + out);
+      }
     });
-    assert.ok(outputs33[0].endsWith("-35.64685,174.31307"),
+    assert.ok(outputs33[0].endsWith("-36.64685,173.31307"),
       "polygonX coord kept: " + outputs33[0]);
 
-    // 混合結構批次：有地名怪照舊反查配對，暴力攻不查、無國旗
+    // 快取：同批再貼，成功 20 筆命中快取不重查，失敗 13 筆
+    // 不進快取、只再首查一次（仍不進恢復）
+    const again33 = parser.parseAll(text33);
+    let againCalls = 0;
+    await parser.assignCoordsVerified(again33.spawns, again33.coords, {
+      reverseGeocode: async () => { againCalls++; return null; },
+      reverseGeocodeFallback: async () => { recoveryCalls++; return nzGeo; },
+      forwardGeocode: async () => { recoveryCalls++; return null; },
+    });
+    assert.strictEqual(againCalls, 13,
+      "cached successes not requeried, failures first-attempt only");
+    assert.strictEqual(recoveryCalls, 0, "still zero recovery calls");
+    again33.spawns.forEach((sp) => parser.reconcileSpawnGeo(sp));
+    assert.ok(parser.formatSpawn(again33.spawns[0], "sig")
+      .includes("🇳🇿 Kauri, Whangarei"), "cached flag/place retained");
+
+    // 全成功：33 筆全有國旗
+    const ok33 = parser.parseAll(mk33(-36.500000, 173.200000));
+    let okCalls = 0;
+    await parser.assignCoordsVerified(ok33.spawns, ok33.coords, {
+      reverseGeocode: async () => { okCalls++; return nzGeo; },
+      reverseGeocodeFallback: async () => { recoveryCalls++; return null; },
+      forwardGeocode: async () => { recoveryCalls++; return null; },
+    });
+    assert.strictEqual(okCalls, 33, "all-success 33 first attempts");
+    ok33.spawns.forEach((sp) => parser.reconcileSpawnGeo(sp));
+    assert.ok(ok33.spawns.every((sp) =>
+      parser.formatSpawn(sp, "sig").includes("🇳🇿 Kauri, Whangarei")),
+      "all-success 33 all flag/place");
+
+    // 混合結構批次：暴力攻快查補國旗，有地名怪照舊反查嚴格配對
     const mixedPx = parser.parseAll(
       "RainbowPogo999\nEncounter Ping!\n" +
       "Pokemon: Treecko (252:1349:0:1)\nIV: 100% (15/15/15)\n" +
-      "Level: 31\nCP: 812\nLocation: -35.646849,174.313065\n" +
+      "Level: 31\nCP: 812\nLocation: -36.64000,173.31000\n" +
       "Timestamp: 09:31:00\nNo cooldown\n" +
       "### Lucario <:malesign:1>\n" +
       "<:IV:3> 100% (15/15/15) · <:level:4> 35 · <:power:5> 2400\n" +
@@ -3330,6 +3381,7 @@ async function postEvent(text, replyToken, userId) {
     await parser.assignCoordsVerified(mixedPx.spawns, mixedPx.coords, {
       reverseGeocode: async (co) => {
         mixedReverse.push(parser.formatCoord(co));
+        if (co.lat < 0) return nzGeo;
         return { countryCode: "US", country: "United States",
                  city: "San Marcos", state: "California", stateCode: "CA",
                  names: [{ name: "San Marcos", kind: "city", weight: 7000 },
@@ -3339,31 +3391,51 @@ async function postEvent(text, replyToken, userId) {
       reverseGeocodeFallback: async () => null,
       forwardGeocode: async () => null,
     });
-    assert.deepStrictEqual(mixedReverse, ["33.52000,-117.16610"],
-      "mixed batch only named coord reverse-geocoded");
+    assert.deepStrictEqual(mixedReverse.sort(),
+      ["-36.64000,173.31000", "33.52000,-117.16610"],
+      "mixed batch polygonX + named both reverse-geocoded");
     mixedPx.spawns.forEach((sp) => parser.reconcileSpawnGeo(sp));
-    assert.ok(!parser.formatSpawn(mixedPx.spawns[0], "sig").includes("🇳🇿"),
-      "mixed polygonX still no flag");
+    assert.ok(parser.formatSpawn(mixedPx.spawns[0], "sig")
+      .includes("🇳🇿 Kauri, Whangarei"), "mixed polygonX flag/place");
     assert.ok(parser.formatSpawn(mixedPx.spawns[1], "sig")
       .includes("🇺🇸 San Marcos"), "mixed named flag/place retained");
+
+    // 混合暴力攻（失敗）＋其他無地名（首查失敗→備援恢復）：
+    // 備援只打其他無地名那組，暴力攻不進恢復、不拖住它
+    const mixedRec = parser.parseAll(
+      "RainbowPogo999\nEncounter Ping!\n" +
+      "Pokemon: Treecko (252:1349:0:1)\nIV: 100% (15/15/15)\n" +
+      "Level: 31\nCP: 812\nLocation: -36.63000,173.30000\n" +
+      "Timestamp: 09:31:00\nNo cooldown\n" +
+      "Treecko IV100 (A15/D15/S15)\nLevel: 31\nCP: 812\n" +
+      "Location: -36.62000,173.29000");
+    const fallbackCoords = [];
+    await parser.assignCoordsVerified(mixedRec.spawns, mixedRec.coords, {
+      reverseGeocode: async () => null,
+      reverseGeocodeFallback: async (co) => {
+        fallbackCoords.push(parser.formatCoord(co));
+        return nzGeo;
+      },
+      forwardGeocode: async () => null,
+      geoRetryDelayMs: 0, reversePacingMs: 0,
+    });
+    assert.deepStrictEqual(fallbackCoords, ["-36.62000,173.29000"],
+      "recovery only for non-polygonX no-place coord");
+    mixedRec.spawns.forEach((sp) => parser.reconcileSpawnGeo(sp));
+    assert.ok(!parser.formatSpawn(mixedRec.spawns[0], "sig").includes("🇳🇿"),
+      "mixed polygonX failure no flag, no recovery");
+    assert.ok(parser.formatSpawn(mixedRec.spawns[1], "sig")
+      .includes("🇳🇿 Kauri, Whangarei"),
+      "other no-place recovered flag/place");
 
     // 其他無地名格式（非暴力攻）照舊反查補國旗地名
     const other = parser.parseAll(
       "Treecko IV100 (A15/D15/S15)\nLevel: 31\nCP: 812\n" +
-      "Location: -35.64000,174.31000");
+      "Location: -36.61000,173.28000");
     assert.ok(!other.spawns[0].polygonX, "plain no-place not polygonX");
     let otherCalls = 0;
     await parser.assignCoordsVerified(other.spawns, other.coords, {
-      reverseGeocode: async () => {
-        otherCalls++;
-        return { countryCode: "NZ", country: "New Zealand",
-                 city: "Whangarei",
-                 hierarchy: [{ name: "Kauri", rank: 1, kind: "locality" },
-                             { name: "Whangarei", rank: 3, kind: "city" }],
-                 names: [{ name: "Kauri", kind: "sub", weight: 30000 },
-                         { name: "Whangarei", kind: "city", weight: 20000 }],
-                 displayName: "Kauri, Whangarei, New Zealand" };
-      },
+      reverseGeocode: async () => { otherCalls++; return nzGeo; },
       reverseGeocodeFallback: async () => null,
       forwardGeocode: async () => null,
     });
@@ -3372,7 +3444,7 @@ async function postEvent(text, replyToken, userId) {
     assert.ok(parser.formatSpawn(other.spawns[0], "sig")
       .includes("🇳🇿 Kauri, Whangarei"),
       "other no-place flag/place supplemented");
-    console.log("PolygonX no-flag zero-reverse 33 + mixed/other kept ✓");
+    console.log("PolygonX fast-flag 33 partial/all/cache + mixed recovery ✓");
   }
 
   // PokeHub 頻道：Get VIP／🅟🅞🅚🅔🅗🅤🅑／Click on __Reveal__ for
