@@ -572,11 +572,12 @@ async function postEvent(text, replyToken, userId) {
   return replies[replies.length - 1];
 }
 // 貼給指定機器人：destination 與簽名 secret 都用該隻
-async function postEventAs(text, replyToken, userId, bot) {
+async function postEventAs(text, replyToken, userId, bot, timestamp) {
   const obj = {
     destination: bot === 2 ? "Ubot2" : "Ubot1",
     events: [{
-      type: "message", replyToken, timestamp: Date.now(),
+      type: "message", replyToken,
+      timestamp: timestamp != null ? timestamp : Date.now(),
       source: { type: "user", userId: userId || "Utest" },
       message: { type: "text", id: "1", text },
     }],
@@ -2236,6 +2237,169 @@ async function postEventAs(text, replyToken, userId, bot) {
   assert.ok(reply.messages[0].text.includes("24.45390,54.37730"),
     "far UAE coord warned first: " + text);
   console.log("Treecko Dubay far UAE coord strict reject ✓");
+
+  // ### Discord 自訂表情三隻（2027-01-02 使用者例，貼第二隻沒反應）：
+  // Düzce, Turkey／Riyadh, Ar Riyad, Saudi Arabia／Ílion, Attiki,
+  // Greece，尾座標 38.47787,27.0812 在 İzmir（土耳其），跟三隻
+  // 地名段全對不上（同國 Düzce 也不可硬配）→ 警告在最上列座標、
+  // 三隻全「座標未提供」照原文順序、剩餘分鐘照 epoch 算。
+  // 貼第二隻（bot2 簽名／token）也要有輸出，不可靜默沒回。
+  GEO["38.47787,27.08120"] = {
+    display_name: "Konak, İzmir, Aegean Region, Türkiye",
+    address: { suburb: "Konak", city: "İzmir", state: "İzmir",
+      region: "Aegean Region", country: "Türkiye", country_code: "tr" },
+  };
+  SEARCH.push(["Düzce", [{
+    lat: "40.8438", lon: "31.1565",
+    display_name: "Düzce, Düzce Province, Türkiye",
+    boundingbox: ["40.75", "40.95", "31.05", "31.30"],
+    name: "Düzce", addresstype: "city",
+    address: { city: "Düzce", state: "Düzce Province",
+      country: "Türkiye", country_code: "tr" },
+  }]]);
+  SEARCH.push(["Riyadh", [{
+    lat: "24.7136", lon: "46.6753",
+    display_name: "Riyadh, Riyadh Province, Saudi Arabia",
+    boundingbox: ["24.45", "24.95", "46.45", "46.95"],
+    name: "Riyadh", addresstype: "city",
+    address: { city: "Riyadh", state: "Riyadh Province",
+      country: "Saudi Arabia", country_code: "sa" },
+  }]]);
+  SEARCH.push(["Ílion", [{
+    lat: "38.0333", lon: "23.7000",
+    display_name: "Ílion, Attica, Greece",
+    boundingbox: ["38.00", "38.06", "23.67", "23.73"],
+    name: "Ílion", addresstype: "city",
+    address: { city: "Ílion", state: "Attica",
+      country: "Greece", country_code: "gr" },
+  }]]);
+  SEARCH.push(["Attiki", [{
+    lat: "38.05", lon: "23.85",
+    display_name: "Attica, Greece",
+    boundingbox: ["37.75", "38.35", "23.35", "24.05"],
+    name: "Attica", addresstype: "state",
+    address: { state: "Attica", country: "Greece", country_code: "gr" },
+  }]]);
+  const treeckoHash3 =
+    "### Treecko <:malesign:1516318602201141329> <:sunny:1516326870264844358>\n" +
+    "<:IV:1516296225471729727> 100% (15/15/15) · <:level:1516295705927487548> 33 · <:power:1516295294944280777> 947\n" +
+    "<:moveset:1516296788250988604> Bullet Seed / Aerial Ace\n" +
+    "Despawns <t:1798895039:R> (<t:1798895039:t>)\n" +
+    "🇹🇷 Düzce, Turkey\n" +
+    "### Treecko <:malesign:1516318602201141329> <:sunny:1516326870264844358>\n" +
+    "<:IV:1516296225471729727> 100% (15/15/15) · <:level:1516295705927487548> 30 · <:power:1516295294944280777> 902\n" +
+    "<:moveset:1516296788250988604> Bullet Seed / Energy Ball\n" +
+    "Despawns <t:1798894280:R> (<t:1798894280:t>) ⚠️\n" +
+    "🇸🇦 Riyadh, Ar Riyad, Saudi Arabia\n" +
+    "### Treecko <:malesign:1516318602201141329> <:sunny:1516326870264844358>\n" +
+    "<:IV:1516296225471729727> 100% (15/15/15) · <:level:1516295705927487548> 35 · <:power:1516295294944280777> 977\n" +
+    "<:moveset:1516296788250988604> Pound / Energy Ball\n" +
+    "Despawns <t:1798894254:R> (<t:1798894254:t>) ⚠️\n" +
+    "🇬🇷 Ílion, Attiki, Greece\n" +
+    "-# use </setup:1529535212516540512> to update filter\n" +
+    "38.47787,27.0812";
+  // 貼怪當下 2027-01-02 20:45:15 台灣時間：剩 18／6／5 分鐘
+  reply = await postEventAs(treeckoHash3,
+    "token-treecko-hash3-bot2", "Uhash3", 2, 1798893915000);
+  text = reply.messages.map((m) => m.text).join("\n");
+  console.log("--- Treecko ### x3 bot2 ---\n" + text);
+  assert.strictEqual(reply._auth, "Bearer test-token-2",
+    "bot2 reply token: " + text);
+  assert.strictEqual(reply.messages.length, 4,
+    "warning + 3 spawns: " + text);
+  assert.ok(reply.messages[0].text.includes("對不起來") &&
+    reply.messages[0].text.includes("38.47787,27.08120"),
+    "Izmir coord warned first: " + text);
+  const hash3Expect = [
+    ["𝑪𝑷 947   𝑳𝑽 33", "🌿種子機關槍 / 🪽燕返",
+     "⏰ Εξαφανίζεται σε 18 λεπτά ⏰", "🇹🇷 Düzce"],
+    ["𝑪𝑷 902   𝑳𝑽 30", "🌿種子機關槍 / 🌿能量球",
+     "⏰ Εξαφανίζεται σε 6 λεπτά ⏰", "🇸🇦 Riyadh"],
+    ["𝑪𝑷 977   𝑳𝑽 35🈵", "⚪拍擊 / 🌿能量球",
+     "⏰ Εξαφανίζεται σε 5 λεπτά ⏰", "🇬🇷 Ílion, Attiki"],
+  ];
+  hash3Expect.forEach((parts, i) => {
+    const spawn = reply.messages[i + 1].text;
+    assert.ok(spawn.includes("✨ #0252 木守宮 Τρίκο ♂ ☀️ 🌿"),
+      "hash3 bot2 Greek head " + i + ": " + spawn);
+    assert.ok(spawn.includes(
+      "Από：🌈彩虹巨星阿仁的經紀人🌈\n🐬鄭阿仁男神粉絲後援會🐬"),
+      "hash3 bot2 Greek signature prefix " + i + ": " + spawn);
+    assert.ok(!/[\u0900-\u097F]/.test(spawn),
+      "hash3 bot2 no Devanagari " + i + ": " + spawn);
+    for (const part of parts) {
+      assert.ok(spawn.includes(part),
+        "hash3 spawn " + i + " has " + part + ": " + spawn);
+    }
+    assert.ok(spawn.endsWith("座標未提供"),
+      "hash3 spawn " + i + " unpaired: " + spawn);
+    assert.ok(!spawn.includes("38.47787"),
+      "hash3 spawn " + i + " no force-paired coord: " + spawn);
+  });
+  console.log("Treecko ### x3 bot2 Greek warning + 3 unpaired ✓");
+  // 同一組貼第一隻：天城文完全不變（物種／剩餘／署名前綴）
+  reply = await postEventAs(treeckoHash3,
+    "token-treecko-hash3-bot1", "Uhash3", 1, 1798893915000);
+  text = reply.messages.map((m) => m.text).join("\n");
+  assert.strictEqual(reply._auth, "Bearer test-token", "bot1 token");
+  assert.strictEqual(reply.messages.length, 4, "bot1 warning + 3: " + text);
+  assert.ok(text.includes("✨ #0252 木守宮 ट्रीको ♂ ☀️ 🌿"),
+    "bot1 Devanagari head: " + text);
+  assert.ok(text.includes("⏰ 18 मिनट में गायब होगा ⏰"),
+    "bot1 Devanagari remaining: " + text);
+  assert.ok(text.includes("फ़्रॉम：🌈彩虹巨星阿仁的經紀人🌈"),
+    "bot1 Devanagari signature: " + text);
+  assert.ok(!text.includes("Τρίκο") && !text.includes("Από："),
+    "bot1 no Greek: " + text);
+  console.log("Treecko ### x3 bot1 Devanagari unchanged ✓");
+  // 第二隻 PvP／進化名希臘文＋自訂署名 Από：；第一隻同輸入天城文
+  {
+    const mudkipPvp =
+      ":flag_us: ***Mudkip*** IV62 (A0/D14/S14) **CP485** **L17** ♂ (DSP in 26m) - *Richardson, Dallas County*\n" +
+      "**Great League Rank 1**\n" +
+      "Evolution: **Swampert L19.0 CP1498**\n\n32.933107,-96.749693";
+    reply = await postEventAs(mudkipPvp,
+      "token-mudkip-pvp-bot2", "Upvp2", 2);
+    text = reply.messages[0].text;
+    assert.ok(text.includes("#0258 水躍魚 Μάντκιπ"),
+      "bot2 Greek species: " + text);
+    assert.ok(text.includes("GL#1 as 巨沼怪 Σουάμπερτ · 1498 @ L19"),
+      "bot2 Greek PvP evolution: " + text);
+    assert.ok(text.includes("⏰ Εξαφανίζεται σε 26 λεπτά ⏰"),
+      "bot2 Greek remaining: " + text);
+    assert.ok(text.includes("Από：🌈彩虹巨星阿仁的經紀人🌈"),
+      "bot2 Greek signature: " + text);
+    reply = await postEventAs(mudkipPvp,
+      "token-mudkip-pvp-bot1", "Upvp1", 1);
+    text = reply.messages[0].text;
+    assert.ok(text.includes("GL#1 as 巨沼怪 स्वैम्पर्ट · 1498 @ L19"),
+      "bot1 PvP Devanagari unchanged: " + text);
+    assert.ok(text.includes("फ़्रॉम：🌈彩虹巨星阿仁的經紀人🌈"),
+      "bot1 signature unchanged: " + text);
+    // 自訂署名：第二隻登記成功與解析都用 Από：，不疊 फ़्रॉम：
+    await postEventAs("署名", "token-sig-el-prompt", "Usigel", 2);
+    reply = await postEventAs("🦀彩虹艾美術🦀",
+      "token-sig-el-save", "Usigel", 2);
+    assert.ok(reply.messages[0].text.includes(
+      "署名登記成功\nΑπό：🦀彩虹艾美術🦀"),
+      "bot2 custom signature Greek prefix: " +
+        reply.messages[0].text);
+    reply = await postEventAs(mudkipPvp,
+      "token-mudkip-pvp-bot2-sig", "Usigel", 2);
+    text = reply.messages[0].text;
+    assert.ok(text.includes("Από：🦀彩虹艾美術🦀") &&
+      !text.includes("फ़्रॉम"),
+      "bot2 custom signature in spawn: " + text);
+    // 三湖神固定希臘文＋圓陸鯊舊格式
+    const { createRequire } = await import("node:module");
+    const parser = createRequire(import.meta.url)("../lib/parser.cjs");
+    assert.strictEqual(parser.greek("Uxie"), "Γιούξι");
+    assert.strictEqual(parser.greek("Mesprit"), "Μέσπριτ");
+    assert.strictEqual(parser.greek("Azelf"), "Άζελφ");
+    assert.strictEqual(parser.greek("Gible"), "Γκιμπλ");
+    assert.strictEqual(parser.greek("Treecko"), "Τρίκο");
+    console.log("bot2 Greek PvP/custom signature, bot1 unchanged ✓");
+  }
 
   // LVL 格式多筆：逐筆分開、等級/CP/地名/座標不串
   reply = await postEvent(
