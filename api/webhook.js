@@ -41,6 +41,14 @@ const GEO_BUDGET_MS = 20000; // 反查基礎預算（有地名批次不放大）
 const GEO_MAX_BUDGET_MS = 45000; // 無地名大批次放大上限，reply token 60 秒內
 const GEO_PER_REQUEST_MS = 3000; // 有地名單筆反查逾時
 const GEO_CONCURRENCY = 4; // 平行反查數（快取命中不打 Nominatim）
+// Nominatim 公開服務上限 1 request/秒：首查平行快速不節流，
+// 只有首查失敗的無地名座標進恢復輪次時，Nominatim 重試才用
+// 這個啟動間隔（2027-01-02 32 筆前 20 成功、後 12 快速失敗例，
+// 只節流失敗的 12 筆）。測試可用環境變數關閉。
+const GEO_REVERSE_PACING_MS =
+  process.env.GEO_REVERSE_PACING_MS != null
+    ? Math.max(0, Number(process.env.GEO_REVERSE_PACING_MS) || 0)
+    : 1100;
 const GEO_CACHE_TTL_SECONDS = 30 * 24 * 3600;
 const geoMemoryCache = new Map(); // warm lambda 內快取，key=lat,lon(5dp)
 
@@ -478,6 +486,37 @@ async function cachedReverseGeocode(co, timeoutMs) {
   return null;
 }
 
+// 備援反查 fetcher：Nominatim 限流／失敗時，無地名怪改打
+// BigDataCloud keyed server-side endpoint（free client endpoint
+// fair-use 禁 server／預存座標，不可用）。沒設
+// BIGDATACLOUD_API_KEY 就回 null，靠節流退避重試 Nominatim。
+// 成功結果一樣進記憶體／Redis 快取，空 geo 不進快取。
+async function cachedReverseGeocodeFallback(co, timeoutMs) {
+  const apiKey = process.env.BIGDATACLOUD_API_KEY;
+  if (!apiKey) return null;
+  const key = geoKey(co);
+  if (geoMemoryCache.has(key)) {
+    const mem = geoMemoryCache.get(key);
+    if (geoUsable(mem)) return JSON.parse(JSON.stringify(mem));
+    geoMemoryCache.delete(key);
+  }
+  const cached = await cachedJson("geo:" + key);
+  if (geoUsable(cached)) {
+    geoMemoryCache.set(key, cached);
+    return cached;
+  }
+  const geo = await raceTimeout(
+    parser.reverseGeocodeFallback(co,
+      timeoutMs != null ? timeoutMs : GEO_PER_REQUEST_MS, apiKey),
+    timeoutMs != null ? timeoutMs : GEO_PER_REQUEST_MS);
+  if (geoUsable(geo)) {
+    geoMemoryCache.set(key, geo);
+    storeJson("geo:" + key, geo);
+    return geo;
+  }
+  return null;
+}
+
 // 正查 fetcher（原文地點距離驗證）：記憶體 → Redis fwd3:CC|query
 // → Nominatim search。快取鍵版本 fwd3（2026-12-31 bump）：舊
 // fwd:/fwd2: 存的是候選偏好修正前選到的結果（如 Oldham 選到
@@ -600,7 +639,10 @@ async function parseSpawnText(raw, now, signature, opts) {
           opts.perRequestMs != null ? opts.perRequestMs : GEO_PER_REQUEST_MS,
         concurrency: opts.concurrency || GEO_CONCURRENCY,
         geoRetryDelayMs: opts.geoRetryDelayMs,
+        reversePacingMs: opts.reversePacingMs != null
+          ? opts.reversePacingMs : GEO_REVERSE_PACING_MS,
         reverseGeocode: cachedReverseGeocode,
+        reverseGeocodeFallback: cachedReverseGeocodeFallback,
         forwardGeocode: cachedForwardGeocode,
       }) || [];
     } catch (e) {
