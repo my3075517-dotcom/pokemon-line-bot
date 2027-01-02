@@ -494,9 +494,11 @@ global.fetch = async (url, opts) => {
 const handlerModule = await import("../api/webhook.js");
 const handler = handlerModule.default;
 const _test = handlerModule._test;
-assert.strictEqual(handlerModule.config, undefined, "node runtime, no edge config");
+assert.deepStrictEqual(handlerModule.config, { api: { bodyParser: false } },
+  "raw body: Vercel bodyParser disabled");
 
-// 模擬 Vercel Node：req.body 已被預解析成 object，原始 bytes 遺失
+// 模擬 Vercel Node：bodyParser 關閉後 req 是原始 bytes stream；
+// 舊已解析 object 路徑仍保留相容測試
 function mockRes() {
   return {
     statusCode: null, headers: {}, body: null,
@@ -583,6 +585,60 @@ async function postEventAs(text, replyToken, userId, bot) {
   assert.strictEqual(res.statusCode, 401);
   assert.strictEqual(replies.length, 0);
   console.log("bad signature 401 ✓");
+
+  // 原始 bytes 簽名（2027-01-02 candidates=72 全不中例）：
+  // pretty 空白＋unicode/html/slash 跳脫，JSON.stringify 重序列化必不同，
+  // 但 raw HMAC 正確 → bot1/bot2 都 trusted、用各自 token reply
+  {
+    const rawRequest = (raw, sig) => ({
+      method: "POST",
+      headers: { "x-line-signature": sig, "Content-Type": "application/json" },
+      [Symbol.asyncIterator]: async function* () {
+        // 分兩塊送，確認逐塊拼回原始 bytes
+        yield Buffer.from(raw.slice(0, 17));
+        yield Buffer.from(raw.slice(17));
+      },
+    });
+    for (const bot of [1, 2]) {
+      const obj = {
+        destination: bot === 2 ? "Ubot2" : "Ubot1",
+        events: [{
+          type: "message", replyToken: "token-raw-" + bot,
+          timestamp: Date.now(),
+          source: { type: "user", userId: "Uraw" + bot },
+          message: { type: "text", id: "raw" + bot,
+                     text: "說明 🦀 <IV> / 🇦🇪" },
+        }],
+      };
+      const raw = JSON.stringify(obj, null, 3)
+        .replace(/[\u0080-\uffff]/g, (ch) =>
+          "\\u" + ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0"))
+        .replace(/</g, "\\u003C").replace(/>/g, "\\u003E")
+        .replace(/\//g, "\\/") + "\n";
+      assert.notStrictEqual(raw, JSON.stringify(JSON.parse(raw)),
+        "raw differs from reserialized");
+      const sig = crypto.createHmac(
+        "sha256", bot === 2 ? "test-secret-2" : "test-secret")
+        .update(raw).digest("base64");
+      const before = replies.length;
+      const rawRes = await callHandler(rawRequest(raw, sig));
+      assert.strictEqual(rawRes.statusCode, 200, "raw bot" + bot + " accepted");
+      assert.strictEqual(replies.length, before + 1, "raw bot" + bot + " replied");
+      assert.strictEqual(replies[replies.length - 1]._auth,
+        bot === 2 ? "Bearer test-token-2" : "Bearer test-token",
+        "raw bot" + bot + " reply token channel");
+    }
+    // 原始 bytes 簽名錯誤且無 destination → 401、不 reply 不 push
+    const badObj = { events: [] };
+    const badRaw = JSON.stringify(badObj, null, 2);
+    const repliesBefore = replies.length;
+    const pushesBefore = pushes.length;
+    const badRawRes = await callHandler(rawRequest(badRaw, "bad-raw"));
+    assert.strictEqual(badRawRes.statusCode, 401, "raw invalid signature 401");
+    assert.strictEqual(replies.length, repliesBefore, "raw invalid no reply");
+    assert.strictEqual(pushes.length, pushesBefore, "raw invalid no push");
+    console.log("raw body HMAC bot1/bot2 + invalid rejected ✓");
+  }
 
   // Node 預解析 body：LINE 原始 JSON 把 emoji/中文 \u 跳脫，
   // 序列化候選（unicode 跳脫）驗證對上 → 200
