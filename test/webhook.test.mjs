@@ -2113,6 +2113,59 @@ async function postEventAs(text, replyToken, userId, bot) {
     console.log("Matsubushi locality fallback + upper-segment guard ✓");
   }
 
+  // Dubay 轉寫（2027-01-02 Treecko 兩隻例）：原文 Umm Al Sheif,
+  // Dubay，座標在杜拜但反查小地名不同、城市寫 Dubai；dubay 須
+  // 對上 dubai 才配得到。Valencia, California 不可被同一座標配走，
+  // 未配在前、配到的在最後。遠的 UAE 座標（Abu Dhabi）照拒。
+  GEO["25.10792,55.21060"] = {
+    display_name: "Al Safa, Dubai, United Arab Emirates",
+    address: { suburb: "Al Safa", city: "Dubai", state: "Dubai",
+      country: "United Arab Emirates", country_code: "ae" },
+  };
+  GEO["24.45390,54.37730"] = {
+    display_name: "Abu Dhabi, United Arab Emirates",
+    address: { city: "Abu Dhabi", state: "Abu Dhabi",
+      country: "United Arab Emirates", country_code: "ae" },
+  };
+  const treeckoDubay =
+    "### Treecko <:malesign:1516318602201141329>\n" +
+    "<:IV:1516296225471729727> 100% (15/15/15) · <:level:1516295705927487548> 30 · <:power:1516295294944280777> 902\n" +
+    "<:moveset:1516296788250988604> Bullet Seed / Grass Knot\n" +
+    "Despawns <t:1798891047:R> (<t:1798891047:t>)\n" +
+    "🇺🇸 Valencia, California, United States\n" +
+    "### Treecko <:malesign:1516318602201141329>\n" +
+    "<:IV:1516296225471729727> 100% (15/15/15) · <:level:1516295705927487548> 30 · <:power:1516295294944280777> 902\n" +
+    "<:moveset:1516296788250988604> Pound / Aerial Ace\n" +
+    "Despawns <t:1798890611:R> (<t:1798890611:t>)\n" +
+    "🇦🇪 Umm Al Sheif, Dubay, United Arab Emirates\n" +
+    "-# use </setup:1529535212516540512> to update filter\n" +
+    "25.10792,55.2106";
+  reply = await postEvent(treeckoDubay,
+    "token-treecko-dubay", "Udubay");
+  text = reply.messages.map((m) => m.text).join("\n");
+  console.log("--- Treecko Valencia + Umm Al Sheif, Dubay ---\n" + text);
+  assert.strictEqual(reply.messages.length, 2,
+    "no warning, 2 spawns: " + text);
+  assert.ok(reply.messages[0].text.includes("🇺🇸 Valencia, California") &&
+    reply.messages[0].text.includes("座標未提供"),
+    "Valencia unpaired first: " + text);
+  assert.ok(reply.messages[1].text.includes(
+      "🇦🇪 Umm Al Sheif, Dubay  𝑼𝑻𝑪+4") &&
+    reply.messages[1].text.endsWith("25.10792,55.21060"),
+    "Dubay paired last: " + text);
+  console.log("Treecko Dubay alias paired, Valencia unpaired ✓");
+  reply = await postEvent(
+    treeckoDubay.replace("25.10792,55.2106", "24.4539,54.3773"),
+    "token-treecko-dubay-far", "Udubay2");
+  text = reply.messages.map((m) => m.text).join("\n");
+  const dubayFarSpawn = reply.messages.map((m) => m.text)
+    .find((t) => t.includes("Umm Al Sheif, Dubay")) || "";
+  assert.ok(dubayFarSpawn.includes("座標未提供"),
+    "Abu Dhabi coord not force-paired to Dubay: " + text);
+  assert.ok(reply.messages[0].text.includes("24.45390,54.37730"),
+    "far UAE coord warned first: " + text);
+  console.log("Treecko Dubay far UAE coord strict reject ✓");
+
   // LVL 格式多筆：逐筆分開、等級/CP/地名/座標不串
   reply = await postEvent(
     "<a:206:1015931686896287785> **Dunsparce** <:Normal:700344260280451123> 💯 " +
