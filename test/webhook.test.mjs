@@ -2406,11 +2406,11 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
     "Izmir coord warned first: " + text);
   const hash3Expect = [
     ["𝑪𝑷 947   𝑳𝑽 33", "🌿種子機關槍 / 🪽燕返",
-     "⌚ Εξαφανίζεται σε 18 λεπτά ⌚", "🇹🇷 Düzce"],
+     "⏳ Εξαφανίζεται σε 18 λεπτά", "🇹🇷 Düzce"],
     ["𝑪𝑷 902   𝑳𝑽 30", "🌿種子機關槍 / 🌿能量球",
-     "⌚ Εξαφανίζεται σε 6 λεπτά ⌚", "🇸🇦 Riyadh"],
+     "⏳ Εξαφανίζεται σε 6 λεπτά", "🇸🇦 Riyadh"],
     ["𝑪𝑷 977   𝑳𝑽 35🈵", "⚪拍擊 / 🌿能量球",
-     "⌚ Εξαφανίζεται σε 5 λεπτά ⌚", "🇬🇷 Ílion, Attiki"],
+     "⏳ Εξαφανίζεται σε 5 λεπτά", "🇬🇷 Ílion, Attiki"],
   ];
   hash3Expect.forEach((parts, i) => {
     const spawn = reply.messages[i + 1].text;
@@ -2459,7 +2459,7 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
       "bot2 Greek species: " + text);
     assert.ok(text.includes("GL#1 as 巨沼怪 Σουάμπερτ · 1498 @ L19"),
       "bot2 Greek PvP evolution: " + text);
-    assert.ok(text.includes("⌚ Εξαφανίζεται σε 26 λεπτά ⌚"),
+    assert.ok(text.includes("⏳ Εξαφανίζεται σε 26 λεπτά"),
       "bot2 Greek remaining: " + text);
     assert.ok(text.includes("Από：🌈彩虹巨星阿仁的經紀人🌈"),
       "bot2 Greek signature: " + text);
@@ -8791,11 +8791,11 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
     delayParsed.spawns.forEach((sp) => { sp.coord = { lat: 34.53, lon: 69.17 }; });
     const greekMins = delayParsed.spawns.map((sp) =>
       parser.formatSpawn(sp, "sig", "el", delayNow)
-        .split("\n").find((l) => l.includes("⌚")));
+        .split("\n").find((l) => l.includes("⏳")));
     assert.deepStrictEqual(greekMins, [
-      "⌚ Εξαφανίζεται σε 13 λεπτά ⌚",
-      "⌚ Εξαφανίζεται σε 10 λεπτά ⌚",
-      "⌚ Εξαφανίζεται σε 4 λεπτά ⌚"], "bot2 Greek delay deducted");
+      "⏳ Εξαφανίζεται σε 13 λεπτά",
+      "⏳ Εξαφανίζεται σε 10 λεπτά",
+      "⏳ Εξαφανίζεται σε 4 λεπτά"], "bot2 Greek delay deducted");
     const devaMins = delayParsed.spawns.map((sp) =>
       parser.formatSpawn(sp, "sig", undefined, delayNow)
         .split("\n").find((l) => l.includes("⏰")));
@@ -8835,8 +8835,8 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
         "Clefairy :femalesign: :IV~3: 100% (15/15/15) :level: 31 :power: 1007\n" +
         "Despawns " + mins + " 分鐘後\n🇦🇫 Kabul, Afghanistan", delayNow);
       assert.ok(parser.formatSpawn(one.spawns[0], "sig", "el", delayNow)
-        .includes("⌚ Εξαφανίζεται σε " + greek + " ⌚"),
-        "Greek singular/plural " + mins);
+        .split("\n").includes("⏳ Εξαφανίζεται σε " + greek),
+        "Greek singular/plural front-only " + mins);
       assert.ok(parser.formatSpawn(one.spawns[0], "sig", undefined, delayNow)
         .includes("⏰ " + mins + " मिनट में गायब होगा ⏰"),
         "Devanagari unchanged " + mins);
