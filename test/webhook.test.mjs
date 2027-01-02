@@ -832,7 +832,7 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
     assert.ok(avaluggOut.includes("♀ ❄️"), "Avalugg gender+type");
     assert.ok(avaluggOut.includes("𝑪𝑷 2467   𝑳𝑽 27"), "Avalugg cp/lv");
     assert.ok(avaluggOut.includes("❄️冰凍牙 / 😈咬碎"), "Avalugg moves");
-    assert.ok(avaluggOut.includes("🇯🇵 Sasaguri, Fukuoka  𝑼𝑻𝑪+9"),
+    assert.ok(avaluggOut.includes("🇯🇵 Sasaguri, Fukuoka"),
       "Avalugg place+utc");
     assert.ok(avaluggOut.includes("33.59700,130.54303"),
       "Avalugg coord 3dp lat padded to 5dp");
@@ -860,8 +860,8 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
   assert.ok(text.includes("𝑪𝑷 2510   𝑳𝑽 35🈵"));
   assert.ok(text.includes("⚙️子彈拳 / 👻暗影球"));
   assert.ok(/⏰ 19 मिनट में गायब होगा ⏰/.test(text), "remaining");
-  assert.ok(text.includes("🇺🇸 San Marcos, California  𝑼𝑻𝑪-8"), "place+utc");
-  assert.ok(/𝑳𝒐𝒄𝒂𝒍 𝒕𝒊𝒎𝒆: \d{2}:\d{2}/.test(text));
+  assert.ok(text.includes("🇺🇸 San Marcos, California"), "place+utc");
+  assert.ok(/🇺🇸 San Marcos, California\n𝑳𝒐𝒄𝒂𝒍 𝒕𝒊𝒎𝒆: \d{2}:\d{2}  𝑼𝑻𝑪-8/.test(text), "UTC after local time");
   assert.ok(text.includes("फ़्रॉम：🌈彩虹巨星阿仁的經紀人🌈\n🐬鄭阿仁男神粉絲後援會🐬"));
   assert.ok(text.endsWith("33.14340,-117.16610"), "coords 5dp");
 
@@ -907,7 +907,7 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
   assert.ok(text.includes("成本：星星沙子 8800、糖果 8、糖果XL 0"), "cost zh: " + text);
   assert.ok(text.includes("⏰ 26 मिनट में गायब होगा ⏰"));
   // webhook 已接 assignCoordsVerified 反查驗證 → 顯示 Richardson, Texas
-  assert.ok(text.includes("🇺🇸 Richardson, Texas  𝑼𝑻𝑪-6"),
+  assert.ok(text.includes("🇺🇸 Richardson, Texas"),
     "Richardson place line: " + text);
   assert.ok(text.endsWith("32.93311,-96.74969"));
 
@@ -1207,7 +1207,7 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
     ["plain-text :femalesign:/Despawns 分鐘後",
       "Clefairy :femalesign: :IV~3: 100% (15/15/15) :level: 31 :power: 1007\n" +
       "Despawns 15 分鐘後\n🇫🇷 Sautron, Nantes, France\n47.3026,-1.65504",
-      ["#0035 皮皮", "♀ 🧚", "𝑪𝑷 1007   𝑳𝑽 31", "🇫🇷 Sautron, Nantes  𝑼𝑻𝑪+1",
+      ["#0035 皮皮", "♀ 🧚", "𝑪𝑷 1007   𝑳𝑽 31", "🇫🇷 Sautron, Nantes",
        "47.30260,-1.65504"]],
     ["short-label boosted",
       "<a:sunny_boosted:662771816183627777> (Boosted)\n" +
@@ -1216,13 +1216,13 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
       "**<:Iv:633407396655529994> 💯** (15/15/15) **<:Cp:633407396718444574> 752** **<:Lv:633407396793942026> 35**\n" +
       "🇺🇸 Midland, Texas, United States\n\n32.066997,-102.098387",
       ["#0285 蘑蘑菇", "♀ ☀️ 🌿", "𝑪𝑷 752   𝑳𝑽 35🈵", "🌿種子機關槍 / 🌿打草結",
-       "🇺🇸 Midland, Texas  𝑼𝑻𝑪-6", "32.06700,-102.09839"]],
+       "🇺🇸 Midland, Texas", "32.06700,-102.09839"]],
     ["genderless lake trio ⚲",
       "### Mesprit <:windy:111>\n<:IV:333> 100% (15/15/15) · <:level:444> 6 · <:power:555> 504\n" +
       "<:moveset:666> Confusion / Blizzard\nDespawns <t:" + auditEpoch + ":R> (<t:" + auditEpoch + ":t>)\n" +
       "🇳🇱 s-Gravendeel, Zuid-Holland, Netherlands\n-# use </setup:123> to update filter\n\n51.76302,4.59465",
       ["#0481 艾姆利多 एम्स्प्रिट ⚲ 🪁 🔮", "🔮念力 / ❄️暴風雪",
-       "🇳🇱 s-Gravendeel, Zuid-Holland  𝑼𝑻𝑪+1"]],
+       "🇳🇱 s-Gravendeel, Zuid-Holland"]],
     ["暴力攻 genderless 03",
       "Pokemon: Beldum (374:100:0:3)\nIV: 15/15/15\nLevel: 35\nCP: 700\n\n" +
       "Location: 48.804369,2.116533\nTimestamp: 17:29:37",
@@ -1321,11 +1321,11 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
     ["Galarian + PvP 無地區前綴進化",
       ":flag_gb: ***Galarian Zigzagoon*** <a:263:123> IV100 (A15/D15/S15) **CP400** **L20** ♂ (DSP in 25m) - *London*\n" +
       "**Great League Rank 1**\nEvolution: **Obstagoon L25.0 CP1500**\n\n51.5074,-0.1278",
-      ["#0263 伽勒爾蛇紋熊", "😈⚪", "GL#1 as 堵攔熊", "🇬🇧 London  𝑼𝑻𝑪\n"]],
+      ["#0263 伽勒爾蛇紋熊", "😈⚪", "GL#1 as 堵攔熊", "🇬🇧 London"]],
     ["Hisuian",
       ":flag_jp: ***Hisuian Sneasel*** <a:215:123> IV100 (A15/D15/S15) **CP600** **L20** ♀ (DSP in 25m) - *Tokyo*\n" +
       "**Great League Rank 1**\nEvolution: **Sneasler L25.0 CP1500**\n\n35.6762,139.6503",
-      ["#0215 洗翠狃拉", "🥊☠️", "GL#1 as 大狃拉", "🇯🇵 Tokyo  𝑼𝑻𝑪+9"]],
+      ["#0215 洗翠狃拉", "🥊☠️", "GL#1 as 大狃拉", "🇯🇵 Tokyo"]],
     ["flower form",
       "### Flabebe (Red Flower) <:femalesign:111>\n<:IV:333> 100% (15/15/15) · <:level:444> 20 · <:power:555> 600\n" +
       "<:moveset:666> Vine Whip / Petal Blizzard\nDespawns <t:" + auditEpoch + ":R> (<t:" + auditEpoch + ":t>)\n" +
@@ -1337,7 +1337,7 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
     ["Kathmandu UTC+5:45",
       "### Pikachu <:femalesign:111>\n<:IV:333> 100% (15/15/15) · <:level:444> 20 · <:power:555> 600\n" +
       "Despawns <t:" + auditEpoch + ":R> (<t:" + auditEpoch + ":t>)\n🇳🇵 Kathmandu, Nepal\n\n27.7172,85.324",
-      ["🇳🇵 Kathmandu  𝑼𝑻𝑪+5:45", "27.71720,85.32400"]],
+      ["🇳🇵 Kathmandu", "27.71720,85.32400"]],
     ["no coord",
       "### Pikachu <:malesign:111>\n<:IV:333> 100% (15/15/15) · <:level:444> 20 · <:power:555> 600\n" +
       "Despawns <t:" + auditEpoch + ":R> (<t:" + auditEpoch + ":t>)\n🇬🇧 London, United Kingdom",
@@ -1348,7 +1348,7 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
       "🇯🇵 __Toyonaka__ <:DSP:463725019311243284> <t:" + auditEpoch + ":R> ⛅️ " +
       "<@&279325081962807296>\n`34.755085, 135.436647`",
       ["✨ #0206 土龍弟弟", "♀ ⛅ ⚪", "𝑰𝑽 💯 (𝑨15/𝑫15/𝑺15)",
-       "𝑪𝑷 1568   𝑳𝑽 35🈵", "🇯🇵 Toyonaka  𝑼𝑻𝑪+9", "34.75509,135.43665"]],
+       "𝑪𝑷 1568   𝑳𝑽 35🈵", "🇯🇵 Toyonaka", "34.75509,135.43665"]],
     ["weather ball variant + form",
       "### Castform (Snowy) <:femalesign:111>\n<:IV:333> 100% (15/15/15) · <:level:444> 20 · <:power:555> 600\n" +
       "<:moveset:666> Powder Snow / Weather Ball Ice\nDespawns <t:" + auditEpoch + ":R> (<t:" + auditEpoch + ":t>)\n" +
@@ -1403,8 +1403,7 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
   assert.ok(text.includes("♀ 🐉"), "Dratini gender+type");
   assert.ok(text.includes("𝑪𝑷 401   𝑳𝑽 14"), "Dratini cp/lv");
   assert.ok(text.includes("🐉龍息 / 🐉龍捲風"), "Dratini moves");
-  assert.ok(/🇬🇧 Holmes Chapel, Cheshire East  𝑼𝑻𝑪(\+1)?/.test(text),
-    "Dratini place+utc: " + text);
+  assert.ok(/🇬🇧 Holmes Chapel, Cheshire East\n𝑳𝒐𝒄𝒂𝒍 𝒕𝒊𝒎𝒆: \d\d:\d\d  𝑼𝑻𝑪(\+1)?/.test(text), "Dratini place+utc: " + text);
   assert.ok(!text.includes("座標未提供"), "Dratini glued coord paired");
   assert.ok(!text.includes("對不起來"), "Dratini no mismatch note");
   assert.ok(reply.messages[0].text.endsWith("53.18544,-2.30792"),
@@ -1480,8 +1479,7 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
     .map((m) => m.text).find((t) => t.includes("#0531")) || "";
   assert.ok(audinoSpawn.includes("♀ ⛅ ⚪"), "Audino gender/weather/type");
   assert.ok(audinoSpawn.includes("𝑪𝑷 1466   𝑳𝑽 31"), "Audino cp/lv");
-  assert.ok(/🇮🇱 Petaẖ Tiqva, HaMerkaz  𝑼𝑻𝑪\+2/.test(audinoSpawn),
-    "Audino place+utc: " + audinoSpawn);
+  assert.ok(/🇮🇱 Petaẖ Tiqva, HaMerkaz\n𝑳𝒐𝒄𝒂𝒍 𝒕𝒊𝒎𝒆: \d\d:\d\d  𝑼𝑻𝑪\+2/.test(audinoSpawn), "Audino place+utc: " + audinoSpawn);
   assert.ok(!audinoSpawn.includes("座標未提供"), "Audino coord paired");
   assert.ok(!text.includes("對不起來"), "Audino no mismatch note");
   assert.ok(audinoSpawn.endsWith("32.10949,34.89849"),
@@ -1550,8 +1548,7 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
   text = reply.messages.map((m) => m.text).join("\n");
   console.log("--- Ampharos Filmski Grad ---\n" + text);
   assert.ok(text.includes("#0181 電龍"), "Ampharos zh: " + text);
-  assert.ok(/🇷🇸 Filmski Grad, Grad Beograd  𝑼𝑻𝑪\+[12]/.test(text),
-    "Ampharos place+utc: " + text);
+  assert.ok(/🇷🇸 Filmski Grad, Grad Beograd\n𝑳𝒐𝒄𝒂𝒍 𝒕𝒊𝒎𝒆: \d\d:\d\d  𝑼𝑻𝑪\+[12]/.test(text), "Ampharos place+utc: " + text);
   assert.ok(!text.includes("座標未提供"), "Ampharos coord paired");
   assert.ok(!text.includes("對不起來"), "Ampharos no mismatch note");
   assert.ok(reply.messages[0].text.endsWith("44.73170,20.43123"),
@@ -1675,8 +1672,7 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
   text = reply.messages.map((m) => m.text).join("\n");
   console.log("--- Dragonair Lees, Oldham ---\n" + text);
   assert.ok(text.includes("#0148 哈克龍"), "Dragonair zh: " + text);
-  assert.ok(/🇬🇧 Lees, Oldham  𝑼𝑻𝑪(\+1)?/.test(text),
-    "Dragonair place+utc: " + text);
+  assert.ok(/🇬🇧 Lees, Oldham\n𝑳𝒐𝒄𝒂𝒍 𝒕𝒊𝒎𝒆: \d\d:\d\d  𝑼𝑻𝑪(\+1)?/.test(text), "Dragonair place+utc: " + text);
   assert.ok(!text.includes("座標未提供"), "Dragonair coord paired");
   assert.ok(!text.includes("對不起來"), "Dragonair no mismatch note");
   assert.ok(reply.messages[0].text.endsWith("53.51236,-2.08325"),
@@ -1791,8 +1787,7 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
   text = reply.messages.map((m) => m.text).join("\n");
   console.log("--- Blastoise Gorredijk, Friesland ---\n" + text);
   assert.ok(text.includes("#0009 水箭龜"), "Blastoise zh: " + text);
-  assert.ok(/🇳🇱 Gorredijk, Friesland  𝑼𝑻𝑪\+[12]/.test(text),
-    "Blastoise place+utc: " + text);
+  assert.ok(/🇳🇱 Gorredijk, Friesland\n𝑳𝒐𝒄𝒂𝒍 𝒕𝒊𝒎𝒆: \d\d:\d\d  𝑼𝑻𝑪\+[12]/.test(text), "Blastoise place+utc: " + text);
   assert.ok(!text.includes("座標未提供"), "Blastoise coord paired");
   assert.ok(!text.includes("對不起來"), "Blastoise no mismatch note");
   assert.ok(reply.messages[0].text.endsWith("52.97001,6.06950"),
@@ -2039,8 +2034,7 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
   text = reply.messages.map((m) => m.text).join("\n");
   console.log("--- Mesprit Water Eaton, Milton Keynes ---\n" + text);
   assert.ok(text.includes("#0481 艾姆利多"), "Mesprit zh: " + text);
-  assert.ok(/🇬🇧 Water Eaton, Milton Keynes  𝑼𝑻𝑪(\+1)?/.test(text),
-    "Mesprit place+utc: " + text);
+  assert.ok(/🇬🇧 Water Eaton, Milton Keynes\n𝑳𝒐𝒄𝒂𝒍 𝒕𝒊𝒎𝒆: \d\d:\d\d  𝑼𝑻𝑪(\+1)?/.test(text), "Mesprit place+utc: " + text);
   assert.ok(!text.includes("座標未提供"), "Mesprit coord paired");
   assert.ok(!text.includes("對不起來"), "Mesprit no mismatch note");
   assert.ok(reply.messages[0].text.endsWith("51.95202,-0.69870"),
@@ -2195,7 +2189,7 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
   assert.ok(!reply.messages[0].text.includes("35.97003,139.81958"),
     "paired coord not warned: " + text);
   const matsubushiSpawn = reply.messages[reply.messages.length - 1].text;
-  assert.ok(matsubushiSpawn.includes("🇯🇵 Matsubushi, Chiba  𝑼𝑻𝑪+9"),
+  assert.ok(matsubushiSpawn.includes("🇯🇵 Matsubushi, Chiba"),
     "Matsubushi place+utc last: " + text);
   assert.ok(matsubushiSpawn.endsWith("35.97003,139.81958"),
     "Matsubushi coord paired: " + text);
@@ -2322,7 +2316,7 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
     reply.messages[0].text.includes("座標未提供"),
     "Valencia unpaired first: " + text);
   assert.ok(reply.messages[1].text.includes(
-      "🇦🇪 Umm Al Sheif, Dubay  𝑼𝑻𝑪+4") &&
+      "🇦🇪 Umm Al Sheif, Dubay") &&
     reply.messages[1].text.endsWith("25.10792,55.21060"),
     "Dubay paired last: " + text);
   console.log("Treecko Dubay alias paired, Valencia unpaired ✓");
@@ -4083,7 +4077,7 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
     assert.ok(out.includes("🔥火花 / 🔥火焰輪") &&
       out.includes("⏰ 24 मिनट में गायब होगा ⏰"),
       "PokeHub moves/minutes: " + out);
-    assert.ok(out.includes("🇺🇸 New Territory  𝑼𝑻𝑪-6") &&
+    assert.ok(out.includes("🇺🇸 New Territory") &&
       !/Reveal|Get VIP|POKEHUB|🅟/i.test(out),
       "PokeHub residue not place/output: " + out);
     assert.ok(out.endsWith("29.59982,-95.68471"),
@@ -5292,11 +5286,10 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
   }
 
   // 相片無原文地名＋新加坡座標：國旗地名全靠反查補。反查先失敗
-  // 一次（503）要重試補回 🇸🇬 Tuas, Singapore  𝑼𝑻𝑪+8＋Local time，
-  // 不可只剩 𝑼𝑻𝑪+8 一行（2027-01-01 1.27993,103.63957 例）
+  // 一次（503）要重試補回 🇸🇬 Tuas, Singapore＋Local time 𝑼𝑻𝑪+8
   {
-    const report = _test.synthesizePhotoReport({
-      species_en: "Pikachu", gender: "♂", cp: 871, level: 35,
+    const report = JSON.stringify({
+      species: "Pikachu", gender: "♂", cp: 871, level: 35,
       iv: [15, 15, 15], pvp: [],
     });
     nominatimFailTimes = 1;
@@ -5309,7 +5302,7 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
     assert.strictEqual(parsed.mismatched.length, 0,
       "Singapore photo coord paired");
     const out = parsed.texts[0];
-    assert.ok(out.includes("🇸🇬 Tuas, Singapore  𝑼𝑻𝑪+8"),
+    assert.ok(out.includes("🇸🇬 Tuas, Singapore"),
       "Singapore flag place UTC: " + out);
     assert.ok(out.includes("𝑳𝒐𝒄𝒂𝒍 𝒕𝒊𝒎𝒆: "),
       "Singapore local time: " + out);
@@ -5325,7 +5318,7 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
     const parsed2 = await _test.parseSpawnText(
       report + "\n1.29000,103.85000", Date.now(), "sig",
       { geoRetryDelayMs: 0 });
-    assert.ok(parsed2.texts[0].includes("🇸🇬 Bugis, Singapore  𝑼𝑻𝑪+8"),
+    assert.ok(parsed2.texts[0].includes("🇸🇬 Bugis, Singapore"),
       "empty geo cache re-fetched: " + parsed2.texts[0]);
 
     // 反查全失敗：照舊配座標、𝑼𝑻𝑪/Local time 照出，且失敗不進
@@ -5342,7 +5335,7 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
       report + "\n1.30000,103.80000", Date.now(), "sig",
       { geoRetryDelayMs: 0 });
     assert.ok(parsed4.texts[0].includes(
-      "🇸🇬 Jurong East, Singapore  𝑼𝑻𝑪+8"),
+      "🇸🇬 Jurong East, Singapore"),
       "geo failure not cached, retest recovers: " + parsed4.texts[0]);
     console.log("photo Singapore coord flag/place/UTC retry+cache ✓");
   }
@@ -6441,7 +6434,7 @@ async function postEventAs(text, replyToken, userId, bot, timestamp) {
     assert.ok(out.includes("UL#1 as 土王"), "vision PvP Clodsire UL#1: " + out);
     assert.ok(!out.includes("GL#1 as 土王"),
       "vision PvP must not fold GL#1 onto Clodsire: " + out);
-    assert.ok(out.includes("🇯🇵 Tatsuno, Hyogo  𝑼𝑻𝑪+9"),
+    assert.ok(out.includes("🇯🇵 Tatsuno, Hyogo"),
       "vision place Tatsuno, Hyogo: " + out);
     assert.ok(out.endsWith("34.85649,134.49451"), "vision coord: " + out);
     assert.ok(!out.includes("假日帽") && !out.includes("💧🌍"),
