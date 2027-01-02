@@ -1,7 +1,12 @@
 // LINE 機器人 webhook：貼報怪 → 回解析好的文字（每隻一則）
 // 環境變數（在 Vercel 設定，勿寫進程式碼）：
-//   LINE_CHANNEL_SECRET        Messaging API channel secret（驗證簽名）
-//   LINE_CHANNEL_ACCESS_TOKEN  Messaging API channel access token（回覆訊息）
+//   LINE_CHANNEL_SECRET        第一隻 Messaging API channel secret（驗證簽名）
+//   LINE_CHANNEL_ACCESS_TOKEN  第一隻 channel access token（回覆訊息）
+//   LINE_CHANNEL_SECRET_2      第二隻 channel secret（驗證簽名）
+//   LINE_CHANNEL_ACCESS_TOKEN_2 第二隻 channel access token
+//     （超過 5 則的後續批次自動 push；兩隻規定／解析完全相同）
+//   LINE_DESTINATION / LINE_DESTINATION_2（選填）
+//     各機器人 destination（bot userId），簽名候選全不中時辨認來源
 //   UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN
 //     每位使用者自訂署名儲存（Upstash Redis REST）；
 //     也接受 Vercel KV 的 KV_REST_API_URL / KV_REST_API_TOKEN。
@@ -10,8 +15,9 @@
 // Invalid proxied address，故不用 Edge）。
 // Node functions 會預解析 req.body 成 object，原始 bytes 遺失，
 // emoji/中文訊息重新序列化後 HMAC 可能對不上 → 先用多種序列化候選驗證；
-// 候選全不中但 payload 有 destination 時，仍處理但只用 reply 回覆
-// （reply token 本身即真實性證明），絕不 push，狀態變更也等 reply 成功才寫。
+// 候選全不中但 payload 有 destination 時，仍處理但先用 reply 回覆
+// （reply token 本身即真實性證明）；reply 失敗絕不 push，
+// 狀態變更與超過 5 則的後續 push 都等 reply 成功才做。
 import crypto from "node:crypto";
 import parser from "../lib/parser.cjs";
 
@@ -28,7 +34,7 @@ const USAGE =
   "・打「我的署名」查看目前署名\n" +
   "・打「清除署名」改回預設署名\n" +
   "・打「說明」看這個說明\n" +
-  "・一次貼超過 4 隻時，打「繼續」領下一批";
+  "・一次貼多隻會自動一隻一則全部送完";
 const STORAGE_UNAVAILABLE =
   "署名登記暫時無法使用，先用預設署名解析。\n預設署名：\n" +
   formatSignature(DEFAULT_SIGNATURE);
@@ -691,43 +697,46 @@ function mismatchNote(mismatched) {
 }
 
 // LINE reply 一次最多 5 則，push 有月額度（2027-01-02 17 隻例：
-// reply 5 隻後 push 全被 429 monthly limit 擋下，後 12 隻消失）。
-// 改走「繼續」領取：還有剩餘時每批回 4 則＋1 則提示，剩餘存
-// Redis（10 分鐘）等使用者打「繼續」，全程只用 reply、不吃 push 額度。
-// 提示獨立一則，不污染可複製的怪訊文字；提醒（沒配到座標／邊境）
-// 仍排最前面，順序不變。
-const QUEUE_TTL_SECONDS = 600;
-const queueKey = (userId) => "queue:" + userId;
-const queueMemory = new Map(); // userId -> {entries, expiry} Redis 備援
+// 第一隻 reply 5 隻後 push 全被 429 monthly limit 擋下）。
+// 雙機器人自動送完：貼給哪隻就用哪隻 reply 前 5 則，後續每批
+// 5 則由第二隻 push（貼第二隻時後續也用第二隻 push），
+// 一隻一則、不塞版、不用打「繼續」。兩隻共用同一支程式，
+// 解析／相片／署名／順序規定完全相同；同 provider 下 userId 相同，
+// 第二隻 push 得到同一位使用者（需先加第二隻好友）。
+// 第二隻 token 未設定時後續改用來源機器人 push 並寫 log。
+function lineChannels() {
+  return [
+    {
+      id: 1,
+      secret: process.env.LINE_CHANNEL_SECRET,
+      token: process.env.LINE_CHANNEL_ACCESS_TOKEN,
+      tokenEnv: "LINE_CHANNEL_ACCESS_TOKEN",
+      destination: process.env.LINE_DESTINATION,
+    },
+    {
+      id: 2,
+      secret: process.env.LINE_CHANNEL_SECRET_2,
+      token: process.env.LINE_CHANNEL_ACCESS_TOKEN_2,
+      tokenEnv: "LINE_CHANNEL_ACCESS_TOKEN_2",
+      destination: process.env.LINE_DESTINATION_2,
+    },
+  ];
+}
+function channelById(id) {
+  return lineChannels().find((c) => c.id === id) || lineChannels()[0];
+}
+function originChannel(opts) {
+  return channelById(opts && opts.channelId);
+}
+function overflowChannel(opts) {
+  const second = channelById(2);
+  return second.token ? second : originChannel(opts);
+}
 
 function buildSpawnEntries(texts, mismatched, prefixNote, extraNote) {
   const note = mismatchNote(mismatched);
-  return (prefixNote ? [{ text: prefixNote, spawn: false }] : [])
-    .concat(note ? [{ text: note, spawn: false }] : [],
-      extraNote ? [{ text: extraNote, spawn: false }] : [],
-      texts.map((text) => ({ text, spawn: true })));
-}
-
-function continuationNotice(remainingEntries) {
-  const n = remainingEntries.filter((e) => e.spawn).length;
-  return "還有 " + n + " 隻，傳「繼續」領下一批";
-}
-
-// 一批訊息＋剩餘佇列：剩餘不為空時 4 則＋提示，否則最多 5 則全出
-function takeContinuationBatch(entries) {
-  if (entries.length <= MAX_MESSAGES_PER_REPLY) {
-    return {
-      messages: entries.map((e) => ({ type: "text", text: e.text })),
-      remaining: [],
-    };
-  }
-  const head = entries.slice(0, MAX_MESSAGES_PER_REPLY - 1);
-  const remaining = entries.slice(MAX_MESSAGES_PER_REPLY - 1);
-  return {
-    messages: head.map((e) => ({ type: "text", text: e.text }))
-      .concat([{ type: "text", text: continuationNotice(remaining) }]),
-    remaining,
-  };
+  return (prefixNote ? [prefixNote] : [])
+    .concat(note ? [note] : [], extraNote ? [extraNote] : [], texts);
 }
 
 function buildMessageBatches(texts, mismatched, prefixNote, extraNote) {
@@ -737,12 +746,11 @@ function buildMessageBatches(texts, mismatched, prefixNote, extraNote) {
       : [{ type: "text", text: USAGE }];
     return [msgs];
   }
+  const entries = buildSpawnEntries(texts, mismatched, prefixNote, extraNote);
   const batches = [];
-  let entries = buildSpawnEntries(texts, mismatched, prefixNote, extraNote);
-  while (entries.length) {
-    const batch = takeContinuationBatch(entries);
-    batches.push(batch.messages);
-    entries = batch.remaining;
+  for (let i = 0; i < entries.length; i += MAX_MESSAGES_PER_REPLY) {
+    batches.push(entries.slice(i, i + MAX_MESSAGES_PER_REPLY)
+      .map((text) => ({ type: "text", text })));
   }
   return batches;
 }
@@ -751,14 +759,14 @@ function buildReplyMessages(texts, mismatched) {
   return buildMessageBatches(texts, mismatched)[0];
 }
 
-async function lineApi(url, body) {
-  const token = process.env.LINE_CHANNEL_ACCESS_TOKEN;
-  if (!token) throw new Error("LINE_CHANNEL_ACCESS_TOKEN not set");
+async function lineApi(url, body, channel) {
+  const ch = channel || channelById(1);
+  if (!ch.token) throw new Error(ch.tokenEnv + " not set");
   const res = await fetchWithTimeout(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: "Bearer " + token,
+      Authorization: "Bearer " + ch.token,
     },
     body: JSON.stringify(body),
   }, 10000);
@@ -768,124 +776,74 @@ async function lineApi(url, body) {
   }
 }
 
-async function replyToLine(replyToken, messages) {
-  await lineApi(LINE_REPLY_URL, { replyToken, messages });
+async function replyToLine(replyToken, messages, channel) {
+  await lineApi(LINE_REPLY_URL, { replyToken, messages }, channel);
 }
 
-async function pushToLine(userId, messages) {
-  await lineApi(LINE_PUSH_URL, { to: userId, messages });
+async function pushToLine(userId, messages, channel) {
+  await lineApi(LINE_PUSH_URL, { to: userId, messages }, channel);
 }
 
 // reply token 失效（處理太久）就改 push，確保一定有回覆，不再靜默沒回。
 // replyOnly（簽名候選全不中、靠 reply token 證明真實性）時，單批訊息
 // 不以 push 代替 reply：偽造 payload 沒有有效 reply token，reply 會失敗，
-// 也就送不出任何訊息。多批報怪走「繼續」佇列（見 sendSpawnMessages），
-// 佇列在 reply 成功後才寫，偽造 payload 同樣改不了狀態。
+// 也就送不出任何訊息。多批報怪的後續 push 等第一批 reply 成功
+// （真實性已證明）才送，偽造 payload 同樣 push 不出去。
 async function replyOrPush(event, messages, opts) {
+  const channel = originChannel(opts);
   try {
-    await replyToLine(event.replyToken, messages);
+    await replyToLine(event.replyToken, messages, channel);
   } catch (e) {
     const userId = event.source && event.source.userId;
     if (!userId || (opts && opts.replyOnly)) throw e;
     console.error("reply failed, falling back to push:", e);
-    await pushToLine(userId, messages);
+    await pushToLine(userId, messages, channel);
   }
-}
-
-async function setSpawnQueue(userId, entries) {
-  if (!userId) return;
-  if (!entries.length) {
-    queueMemory.delete(userId);
-    if (redisConfig()) {
-      try { await redisCmd(["DEL", queueKey(userId)]); } catch (e) {}
-    }
-    return;
-  }
-  queueMemory.set(userId, {
-    entries, expiry: Date.now() + QUEUE_TTL_SECONDS * 1000,
-  });
-  if (redisConfig()) {
-    try {
-      await redisCmd(["SET", queueKey(userId), JSON.stringify(entries),
-        "EX", String(QUEUE_TTL_SECONDS)]);
-    } catch (e) {
-      console.error("[queue] redis set failed, memory fallback:",
-        maskUserId(userId), e && e.message);
-    }
-  }
-}
-
-async function getSpawnQueue(userId) {
-  if (!userId) return [];
-  const mem = queueMemory.get(userId);
-  const memEntries = mem && mem.expiry > Date.now() ? mem.entries : null;
-  if (mem && !memEntries) queueMemory.delete(userId);
-  if (redisConfig()) {
-    try {
-      const value = await redisCmd(["GET", queueKey(userId)]);
-      if (value) {
-        const entries = JSON.parse(value);
-        if (Array.isArray(entries) && entries.length) {
-          queueMemory.set(userId, {
-            entries, expiry: Date.now() + QUEUE_TTL_SECONDS * 1000,
-          });
-          return entries;
-        }
-      }
-      // Redis 查無但記憶體有：Redis 寫入曾失敗時靠記憶體續領
-      return memEntries || [];
-    } catch (e) {
-      console.error("[queue] redis get failed, memory fallback:",
-        maskUserId(userId), e && e.message);
-    }
-  }
-  return memEntries || [];
 }
 
 async function sendSpawnMessages(event, texts, mismatched, prefixNote, opts, extraNote) {
   const userId = event.source && event.source.userId;
-  if (!texts.length) {
-    await replyOrPush(event,
-      buildMessageBatches(texts, mismatched, prefixNote, extraNote)[0], opts);
+  const batches = buildMessageBatches(texts, mismatched, prefixNote, extraNote);
+  if (!texts.length || batches.length === 1) {
+    await replyOrPush(event, batches[0], opts);
     return;
   }
-  const entries = buildSpawnEntries(texts, mismatched, prefixNote, extraNote);
-  const batch = takeContinuationBatch(entries);
-  if (!batch.remaining.length) {
-    await replyOrPush(event, batch.messages, opts);
-    // 新怪訊取代舊佇列：這批全出完了，舊的待領作廢
-    if (userId) await setSpawnQueue(userId, []);
+  const origin = originChannel(opts);
+  const overflow = overflowChannel(opts);
+  if (!channelById(2).token) {
+    console.error("[webhook] LINE_CHANNEL_ACCESS_TOKEN_2 not set," +
+      " overflow push via origin bot " + origin.id);
+  }
+  try {
+    await replyToLine(event.replyToken, batches[0], origin);
+  } catch (e) {
+    // reply 失效（trusted）：全部批次改 push 自動送完；
+    // replyOnly 偽造 payload 的 reply 會失敗、絕不 push。
+    if (!userId || (opts && opts.replyOnly)) throw e;
+    console.error("reply failed, pushing all batches via bot " +
+      overflow.id + ":", e);
+    for (let i = 0; i < batches.length; i++) {
+      try {
+        await pushToLine(userId, batches[i], overflow);
+      } catch (pushErr) {
+        console.error("[webhook] push batch " + (i + 1) + "/" +
+          batches.length + " failed:", pushErr && pushErr.message);
+      }
+    }
     return;
   }
   if (!userId) {
-    // 拿不到 userId 無法存佇列：回前 4 則＋提示分批貼上
-    const messages = batch.messages.slice();
-    messages[messages.length - 1] = {
-      type: "text",
-      text: "還有 " +
-        batch.remaining.filter((e) => e.spawn).length +
-        " 隻未顯示，請分批貼上。",
-    };
-    await replyOrPush(event, messages, opts);
+    console.error("[webhook] no userId, cannot push overflow batches");
     return;
   }
-  // 有剩餘：只用 reply（不 push 吃額度），reply 成功才存佇列，
-  // replyOnly 偽造 payload 的 reply 會失敗、佇列不會被寫入或取代。
-  await replyToLine(event.replyToken, batch.messages);
-  await setSpawnQueue(userId, batch.remaining);
-}
-
-// 「繼續」領下一批：reply 成功才更新佇列，失敗佇列不動、可再打一次
-async function handleContinue(event, opts) {
-  const userId = event.source && event.source.userId;
-  const entries = await getSpawnQueue(userId);
-  if (!entries.length) {
-    await replyOrPush(event, textReply("沒有待領的怪訊。"), opts);
-    return;
+  for (let i = 1; i < batches.length; i++) {
+    try {
+      await pushToLine(userId, batches[i], overflow);
+    } catch (pushErr) {
+      console.error("[webhook] push batch " + (i + 1) + "/" +
+        batches.length + " failed:", pushErr && pushErr.message);
+    }
   }
-  const batch = takeContinuationBatch(entries);
-  await replyToLine(event.replyToken, batch.messages);
-  await setSpawnQueue(userId, batch.remaining);
 }
 
 function textReply(text) {
@@ -895,7 +853,7 @@ function textReply(text) {
 // ---- 相片報怪（截圖 OCR／視覺辨識）----
 // LINE 圖片訊息只帶 message.id，內容要另外下載：
 //   GET https://api-data.line.me/v2/bot/message/{id}/content
-//   Authorization: Bearer LINE_CHANNEL_ACCESS_TOKEN（與回覆同一把）
+//   Authorization: Bearer 來源機器人的 channel access token
 // 辨識優先序（環境變數，有設才用，勿把 key 寫進程式碼）：
 //   GEMINI_API_KEY / OPENAI_API_KEY：視覺模型，看得到形態／裝扮／
 //     天氣圖示／性別，準確度最高（需使用者在 Vercel 自行設定）
@@ -918,9 +876,10 @@ const PHOTO_VISION_NOTE =
 const PHOTO_FAIL =
   "這張相片讀不出寶可夢資料，請改貼報怪文字，或換一張清楚一點的截圖。";
 
-async function downloadLineImage(message) {
-  const token = process.env.LINE_CHANNEL_ACCESS_TOKEN;
-  if (!token) throw new Error("LINE_CHANNEL_ACCESS_TOKEN not set");
+async function downloadLineImage(message, opts) {
+  const channel = originChannel(opts);
+  const token = channel.token;
+  if (!token) throw new Error(channel.tokenEnv + " not set");
   const provider = message.contentProvider || {};
   const url = provider.type === "external" && provider.originalContentUrl
     ? provider.originalContentUrl
@@ -4672,7 +4631,7 @@ async function recognizePhoto(event, opts) {
   let pixelInfo = null;
   try {
     const { buf, mime } = opts && opts.image
-      ? opts.image : await downloadLineImage(event.message);
+      ? opts.image : await downloadLineImage(event.message, opts);
     // 像素三檢查先判（特尺橫幅／性別顏色／天氣圖示，本地解圖
     // 快）：先登記給另一張截圖，另一張視覺齊全就只合併這張
     // 像素欄位、停掉這張視覺，不逐對打完 10 台。OCR worker
@@ -5578,11 +5537,6 @@ async function handleEvent(event, opts) {
     await replyOrPush(event, textReply(USAGE), opts);
     return;
   }
-  if (raw === "繼續" || raw.toLowerCase() === "continue") {
-    await handleContinue(event, opts);
-    return;
-  }
-
   // 相片＋座標：只貼一組座標 → 相片處理中就登記等待合併（只出一筆），
   // 相片已出無座標版就補完整版，座標先到就等相片 claim 後合併
   if (userId && COORD_ONLY_RE.test(raw)) {
@@ -5793,9 +5747,9 @@ async function handler(req, res) {
     return;
   }
 
-  const secret = process.env.LINE_CHANNEL_SECRET;
-  if (!secret) {
-    console.error("LINE_CHANNEL_SECRET not set");
+  const channels = lineChannels();
+  if (!channels.some((c) => c.secret)) {
+    console.error("LINE_CHANNEL_SECRET / LINE_CHANNEL_SECRET_2 not set");
     send(500, "server not configured");
     return;
   }
@@ -5803,8 +5757,20 @@ async function handler(req, res) {
   const { payload, candidates, path, bytes } = await readBodyCandidates(req);
   const signature = req.headers &&
     (req.headers["x-line-signature"] || req.headers["X-Line-Signature"]);
-  const matched = candidates.find((c) =>
-    verifySignature(c.body, signature, secret));
+  let matched = null;
+  let matchedChannel = null;
+  for (const channel of channels) {
+    if (!channel.secret) continue;
+    const hit = candidates.find((c) =>
+      verifySignature(c.body, signature, channel.secret));
+    if (hit) { matched = hit; matchedChannel = channel; break; }
+  }
+  // 來源機器人：簽名命中的 secret 為準；候選全不中（reply-only）時
+  // 用 destination 對照選填的 LINE_DESTINATION(_2)，對不到預設第一隻
+  const destinationChannel = payload &&
+    channels.find((c) => c.destination &&
+      c.destination === payload.destination);
+  const origin = matchedChannel || destinationChannel || channels[0];
   // 候選全不中但 payload 有 destination：仍處理、只用 reply 回覆
   // （reply token 證明真實性；偽造 payload 送不出訊息、也改不了署名狀態）
   const replyOnly = !matched &&
@@ -5814,6 +5780,7 @@ async function handler(req, res) {
     " candidates=" + candidates.length +
     " matched=" + (matched ? matched.name : "none") +
     " mode=" + (matched ? "trusted" : replyOnly ? "reply-only" : "reject") +
+    " channel=" + origin.id +
     " bytes=" + bytes);
   if (!matched && !replyOnly) {
     send(401, "invalid signature");
@@ -5858,7 +5825,7 @@ async function handler(req, res) {
         const imageEvents = group.filter(isImageEvent);
         const coordEvent = group.find(isCoordTextEvent);
         await handleEvent(imageEvents[0], {
-          replyOnly,
+          replyOnly, channelId: origin.id,
           coord: coordEvent ? String(coordEvent.message.text).trim() : "",
           extraPhotos: imageEvents.slice(1).map((extraEvent) => ({
             event: extraEvent,
@@ -5866,7 +5833,7 @@ async function handler(req, res) {
         });
         i += group.length - 1;
       } else {
-        await handleEvent(event, { replyOnly });
+        await handleEvent(event, { replyOnly, channelId: origin.id });
       }
     } catch (e) {
       console.error("handleEvent failed:", e);
@@ -5890,12 +5857,8 @@ export const _test = {
   needsGeocode,
   geocodeCoords,
   sendSpawnMessages,
-  handleContinue,
-  takeContinuationBatch,
   buildSpawnEntries,
-  getSpawnQueue,
-  setSpawnQueue,
-  queueMemory,
+  lineChannels,
   geoMemoryCache,
   forwardMemoryCache,
   cachedReverseGeocode,
