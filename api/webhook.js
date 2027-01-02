@@ -30,6 +30,15 @@ export const config = { api: { bodyParser: false } };
 
 const SIGNATURE_WORD = "फ़्रॉम";
 const SIGNATURE_PREFIX = SIGNATURE_WORD + "："; // 全形冒號
+// 第二隻機器人希臘文版（2027-01-02 使用者定案）：物種／進化／PvP
+// 音譯、剩餘時間、署名前綴改希臘文，第一隻天城文完全不變。
+// 兩隻解析規則相同，只差輸出文字系統。
+const SIGNATURE_WORD_EL = "Από";
+const SIGNATURE_PREFIX_EL = SIGNATURE_WORD_EL + "：";
+function scriptOf(opts) {
+  return opts && (opts.script === "el" || opts.channelId === 2)
+    ? "el" : undefined;
+}
 const DEFAULT_SIGNATURE =
   "🌈彩虹巨星阿仁的經紀人🌈\n🐬鄭阿仁男神粉絲後援會🐬";
 const USAGE =
@@ -45,6 +54,10 @@ const USAGE =
 const STORAGE_UNAVAILABLE =
   "署名登記暫時無法使用，先用預設署名解析。\n預設署名：\n" +
   formatSignature(DEFAULT_SIGNATURE);
+function storageUnavailable(opts) {
+  return "署名登記暫時無法使用，先用預設署名解析。\n預設署名：\n" +
+    formatSignature(DEFAULT_SIGNATURE, scriptOf(opts));
+}
 const PENDING_TTL_SECONDS = 600; // 等待輸入署名 10 分鐘
 const MAX_SIGNATURE_LENGTH = 500;
 const LINE_REPLY_URL = "https://api.line.me/v2/bot/message/reply";
@@ -431,17 +444,23 @@ function normalizeSignature(text) {
 // 預設與自訂署名都套用，但不改儲存的原文。保留第一行開頭空格，
 // 前綴放在空格之後；已以 फ़्रॉम：開頭不重複加；
 // 已以 फ़्रॉम（無冒號或半形冒號）開頭只補／換成全形冒號；空署名維持空。
-function formatSignature(signature) {
+function formatSignature(signature, script) {
   const s = String(signature || "");
   if (!s) return s;
+  const word = script === "el" ? SIGNATURE_WORD_EL : SIGNATURE_WORD;
+  const prefix = script === "el" ? SIGNATURE_PREFIX_EL : SIGNATURE_PREFIX;
   const m = s.match(/^([ \t]*)([^\n]*)([\s\S]*)$/);
   if (!m) return s;
-  if (m[2].startsWith(SIGNATURE_PREFIX)) return s;
-  if (m[2].startsWith(SIGNATURE_WORD)) {
-    const rest = m[2].slice(SIGNATURE_WORD.length).replace(/^:/, "");
-    return m[1] + SIGNATURE_PREFIX + rest + m[3];
+  if (m[2].startsWith(prefix)) return s;
+  // 已帶另一隻的前綴（फ़्रॉम：／Από：）換成本隻的，不重複疊
+  for (const other of [SIGNATURE_PREFIX, SIGNATURE_PREFIX_EL,
+                       SIGNATURE_WORD, SIGNATURE_WORD_EL]) {
+    if (m[2].startsWith(other)) {
+      const rest = m[2].slice(other.length).replace(/^[:：]/, "");
+      return m[1] + prefix + rest + m[3];
+    }
   }
-  return m[1] + SIGNATURE_PREFIX + m[2] + m[3];
+  return m[1] + prefix + m[2] + m[3];
 }
 
 // 座標驗證：有座標一律反查核對（結構配對也不跳過），
@@ -659,7 +678,8 @@ async function geocodeCoords(uniq, opts) {
 // 對不上不硬配）→ reconcileSpawnGeo → formatSpawn
 async function parseSpawnText(raw, now, signature, opts) {
   opts = opts || {};
-  const parsed = parser.parseAll(raw, now || Date.now());
+  const script = scriptOf(opts);
+  const parsed = parser.parseAll(raw, now || Date.now(), script);
   // 讀不到寶可夢名稱的段落（sp 為 null）不算報怪，避免閒聊也回一筆假解析
   const spawns = parsed.spawns.filter((s) => s.sp);
   const coords = parsed.coords;
@@ -700,7 +720,8 @@ async function parseSpawnText(raw, now, signature, opts) {
   const resolvedSignature = await signature;
   const texts = parser.orderSpawnsByCoord(spawns).map((s) =>
     parser.formatSpawn(s,
-      formatSignature(resolvedSignature || DEFAULT_SIGNATURE))
+      formatSignature(resolvedSignature || DEFAULT_SIGNATURE, script),
+      script)
   );
   // Pokedex100 單隻邊境救回（地名段對不上、10 公里內給配）：
   // 額外一則提醒飛過去查看確認，避免直接當同一隻怪分享出去
@@ -5167,7 +5188,7 @@ async function processPhotoAsOwner(event, opts, recognized, signaturePromise) {
   const signature = await signaturePromise;
   const { texts, mismatched, borderRescueNote } = await parseSpawnText(
     coord ? report + "\n" + coord : report,
-    event.timestamp || Date.now(), signature || DEFAULT_SIGNATURE);
+    event.timestamp || Date.now(), signature || DEFAULT_SIGNATURE, opts);
   if (!texts.length) {
     await replyOrPush(event, textReply(PHOTO_FAIL), opts);
     if (coord) await setPhotoDone(userId, coord, "failed");
@@ -5487,7 +5508,7 @@ async function handleCoordOnlyEvent(event, opts, coord) {
             await parseSpawnText(
               reportToUse + "\n" + coord,
               event.timestamp || Date.now(),
-              signature || DEFAULT_SIGNATURE);
+              signature || DEFAULT_SIGNATURE, opts);
           await sendSpawnMessages(event, texts, mismatched, null, opts,
                                   borderRescueNote);
           await clearWaitingCoord(userId, coord);
@@ -5567,7 +5588,7 @@ async function handleEvent(event, opts) {
   if (raw === "署名") {
     logSig("prompt-request", userId, { storageReady });
     if (!userId) {
-      await replyOrPush(event, textReply(STORAGE_UNAVAILABLE), opts);
+      await replyOrPush(event, textReply(storageUnavailable(opts)), opts);
       return;
     }
     const prompt = textReply(
@@ -5594,14 +5615,14 @@ async function handleEvent(event, opts) {
         event,
         textReply(
           saved
-            ? "你目前的署名：\n" + formatSignature(saved)
+            ? "你目前的署名：\n" + formatSignature(saved, scriptOf(opts))
             : "你還沒登記署名，目前用預設署名：\n" +
-              formatSignature(DEFAULT_SIGNATURE)
+              formatSignature(DEFAULT_SIGNATURE, scriptOf(opts))
         ), opts
       );
     } catch (e) {
       console.error("[sig] show failed:", maskUserId(userId), e && e.message);
-      await replyOrPush(event, textReply(STORAGE_UNAVAILABLE), opts);
+      await replyOrPush(event, textReply(storageUnavailable(opts)), opts);
     }
     return;
   }
@@ -5616,7 +5637,8 @@ async function handleEvent(event, opts) {
         logSig("cleared", userId);
       };
       const clearedMsg = textReply(
-        "已清除你的署名，改回預設署名：\n" + formatSignature(DEFAULT_SIGNATURE));
+        "已清除你的署名，改回預設署名：\n" +
+          formatSignature(DEFAULT_SIGNATURE, scriptOf(opts)));
       if (opts.replyOnly) {
         await replyOrPush(event, clearedMsg, opts);
         await doClear();
@@ -5654,7 +5676,8 @@ async function handleEvent(event, opts) {
     earlyParsePromise = parseSpawnText(
       raw,
       event.timestamp || Date.now(),
-      statePromise.then((st) => st.signature || DEFAULT_SIGNATURE)
+      statePromise.then((st) => st.signature || DEFAULT_SIGNATURE),
+      opts
     );
     // 預跑失敗在下方正式流程處理，先掛 catch 避免 unhandled rejection
     earlyParsePromise.catch(() => {});
@@ -5723,7 +5746,7 @@ async function handleEvent(event, opts) {
           logSig("saved", userId, { redisSaved, len: signature.length });
         };
         const successMsg = textReply(
-          "署名登記成功\n" + formatSignature(signature));
+          "署名登記成功\n" + formatSignature(signature, scriptOf(opts)));
         if (opts.replyOnly) {
           // 簽名未驗證：reply 成功（token 有效、確實來自 LINE）才存署名，
           // 偽造 payload 的 reply 會失敗，署名不會被寫入
@@ -5763,7 +5786,8 @@ async function handleEvent(event, opts) {
       : await parseSpawnText(
           raw,
           event.timestamp || Date.now(),
-          statePromise.then((st) => st.signature || DEFAULT_SIGNATURE)
+          statePromise.then((st) => st.signature || DEFAULT_SIGNATURE),
+          opts
         );
     await sendSpawnMessages(
       event, texts, mismatched, prefixNote, opts, borderRescueNote);
